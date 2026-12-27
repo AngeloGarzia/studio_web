@@ -133,7 +133,8 @@ export class PrismaEstablishmentRepository {
         name: true,
         rentalKind: true,
         description: true,
-        settings: { select: { city: true, address: true, latitude: true, longitude: true } },
+        monthlyRentCents: true,
+        settings: { select: { city: true, address: true, latitude: true, longitude: true, surfaceM2: true, equipments: true } },
         coverMedia: { select: { id: true, type: true, isPublished: true } },
         portfolioMedia: {
           where: { isPublished: true, type: "image" },
@@ -142,6 +143,14 @@ export class PrismaEstablishmentRepository {
           select: { id: true }
         }
       }
+    });
+  }
+
+  minUpcomingNightPrices(fromDate: Date) {
+    return this.prisma.dayConfig.groupBy({
+      by: ["establishmentId"],
+      where: { date: { gte: fromDate }, priceCents: { gt: 0 }, establishment: { isVisible: true } },
+      _min: { priceCents: true }
     });
   }
 

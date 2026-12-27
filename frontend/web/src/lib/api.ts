@@ -365,6 +365,9 @@ export const api = {
         address: string | null;
         latitude: number | null;
         longitude: number | null;
+        surfaceM2: number | null;
+        equipments: string[];
+        priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null;
         coverUrl: string | null;
         ringImages: string[];
       }>

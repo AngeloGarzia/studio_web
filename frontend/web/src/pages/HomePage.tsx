@@ -5,11 +5,13 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin, { DateClickArg } from "@fullcalendar/interaction";
 import multiMonthPlugin from "@fullcalendar/multimonth";
 
+import { CatalogSearchBar } from "../components/CatalogSearchBar";
 import { EstablishmentsMap } from "../components/EstablishmentsMap";
 import { PeekCarousel } from "../components/PeekCarousel";
 import { RingCarousel } from "../components/RingCarousel";
 import { api, mediaUrl, readApiError, type PublicSettings } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { catalogSearchSummary, readCatalogSearch, type CatalogSearchCriteria } from "../lib/catalogSearch";
 import { isManagerRole } from "../lib/roles";
 
 type CalendarData = {
@@ -169,6 +171,21 @@ function centsAsEuroIntegerStr(cents: number): string {
   return (Math.round(cents) / 100).toFixed(0);
 }
 
+function catalogFacts(surfaceM2: number | null | undefined, equipments: string[] | undefined): string {
+  const parts = [
+    surfaceM2 != null ? `${surfaceM2} m²` : null,
+    ...(equipments ?? []).slice(0, 3)
+  ].filter((part): part is string => Boolean(part));
+  return parts.join(" · ");
+}
+
+function catalogPriceLabel(priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null | undefined): string {
+  if (!priceFrom) return "Tarif sur demande";
+  const euros = centsAsEuroIntegerStr(priceFrom.amountCents);
+  if (priceFrom.period === "WEEK") return `dès ${euros} € / semaine`;
+  return `${euros} € / mois`;
+}
+
 function bookingRequestError(code: unknown): string {
   if (code === "ACCOUNT_EXISTS_LOGIN_REQUIRED") {
     return "Un compte existe déjà avec cet email. Connecte-toi pour réserver, ou utilise une autre adresse.";
@@ -246,11 +263,15 @@ export function HomePage() {
       address: string | null;
       latitude: number | null;
       longitude: number | null;
+      surfaceM2?: number | null;
+      equipments?: string[];
+      priceFrom?: { amountCents: number; period: "WEEK" | "MONTH" } | null;
       coverUrl: string | null;
       ringImages: string[];
     }>
   >([]);
   const [catalogError, setCatalogError] = React.useState<string | null>(null);
+  const [catalogSearch, setCatalogSearch] = React.useState<CatalogSearchCriteria>(() => readCatalogSearch());
   const [choosingId, setChoosingId] = React.useState<string | null>(null);
   /** Admin / propriétaire : true tant qu’aucun établissement n’a été ouvert depuis l’accueil. */
   const [managerPick, setManagerPick] = React.useState(true);
@@ -274,6 +295,16 @@ export function HomePage() {
     }
     void api.publicVisit().then((visit) => setVisitId(visit.establishmentId)).catch(() => setVisitId(null));
   }, [state.status, catalogTick, isManager]);
+
+  React.useEffect(() => {
+    if (location.hash !== "#comment-ca-marche") return;
+    const catalogVisible = (usesPublicLodgingChoice && visitId === null) || (isManager && managerPick);
+    if (!catalogVisible) return;
+    const node = document.getElementById("comment-ca-marche");
+    if (!node) return;
+    const timer = window.setTimeout(() => node.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    return () => window.clearTimeout(timer);
+  }, [location.hash, visitId, managerPick, usesPublicLodgingChoice, isManager, catalog.length]);
 
   React.useEffect(() => {
     if (!usesPublicLodgingChoice || visitId !== null) return;
@@ -816,99 +847,154 @@ export function HomePage() {
   }
 
   if ((usesPublicLodgingChoice && visitId === null) || (isManager && managerPick)) {
+    const proposeLodging = () => {
+      if (isManager) navigate("/admin/etablissements#nouveau");
+      else navigate("/connexion", { state: { next: "/admin/etablissements#nouveau" } });
+    };
+
     return (
-      <div className="sdg-container py-10">
+      <>
         {isManager ? (
-          <>
+          <div className="sdg-container pt-8">
             <h1 className="sdg-title sdg-title-elegant">Mes établissements</h1>
             <p className="mx-auto mt-3 max-w-xl text-center text-sm text-slate-600">
               Choisis un établissement pour l’ouvrir en mode administration.
             </p>
-          </>
+          </div>
         ) : (
-          <aside className="sdg-matchmaker" aria-labelledby="sdg-matchmaker-title">
-            <p className="sdg-matchmaker__eyebrow">Mise en relation</p>
-            <h1 id="sdg-matchmaker-title" className="sdg-matchmaker__lead">
-              Nous mettons en relation les locataires et les propriétaires
-            </h1>
-            <ul className="sdg-matchmaker__points">
-              <li>Nous ne louons aucun bien</li>
-              <li>Nous n’encaissons pas d’argent</li>
-            </ul>
-            <p className="sdg-matchmaker__tagline">
-              100&nbsp;% direct
-              <span className="sdg-matchmaker__sep" aria-hidden>
-                ·
-              </span>
-              100&nbsp;% humain
-              <span className="sdg-matchmaker__sep" aria-hidden>
-                ·
-              </span>
-              100&nbsp;% moins cher
-            </p>
-          </aside>
-        )}
-        {catalogError ? <div className="mx-auto mt-4 max-w-xl rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{catalogError}</div> : null}
-        <div className="mt-6">
-          <RingCarousel
-            items={catalog.map((lodging) => ({
-              id: lodging.id,
-              establishmentId: lodging.id,
-              name: lodging.name,
-              src: lodging.coverUrl ? mediaUrl(lodging.coverUrl) : undefined,
-              kind: "lodging" as const
-            }))}
-            choosingId={choosingId}
-            onSelect={(id) => void (isManager ? chooseManagerLodging(id) : chooseLodging(id))}
-            onPromoSelect={() => {
-              if (isManager) navigate("/admin/etablissements#nouveau");
-              else navigate("/connexion", { state: { next: "/admin/etablissements#nouveau" } });
-            }}
-          />
-        </div>
-        <div className="mt-2">
-          <EstablishmentsMap
-            establishments={catalog}
-            choosingId={choosingId}
-            actionLabel={isManager ? "Ouvrir cet établissement" : "Voir ce logement"}
-            onSelect={(id) => void (isManager ? chooseManagerLodging(id) : chooseLodging(id))}
-          />
-        </div>
-        <div className="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {catalog.map((lodging) => (
-            <div key={lodging.id}>
-              {lodging.city ? (
-                <p className="mb-2 text-[15px] font-extrabold uppercase tracking-[0.14em] text-water-800">{lodging.city}</p>
-              ) : null}
-            <article className="sdg-card overflow-hidden p-0">
-              <div className="relative aspect-[16/10] overflow-hidden bg-gradient-to-br from-water-100 to-sun-50">
-                {lodging.coverUrl ? <img src={mediaUrl(lodging.coverUrl)} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
-              </div>
-              <div className="p-4">
-                <h2 className="text-lg font-extrabold text-slate-900">{lodging.name}</h2>
-                <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-water-800">
-                  {lodging.rentalKind === "UNFURNISHED_MONTHLY" ? "Location au mois" : "Meublé de tourisme"}
-                </p>
-                {lodging.summary ? <p className="mt-2 text-sm leading-relaxed text-slate-700">{lodging.summary}</p> : null}
-                <button
-                  type="button"
-                  className="sdg-btn-primary mt-4"
-                  disabled={choosingId === lodging.id}
-                  onClick={() => void (isManager ? chooseManagerLodging(lodging.id) : chooseLodging(lodging.id))}
-                >
-                  {choosingId === lodging.id ? "Ouverture…" : isManager ? "Ouvrir cet établissement" : "Voir ce logement"}
-                </button>
-              </div>
-            </article>
+          <section className="sdg-catalog-hero" aria-labelledby="sdg-catalog-hero-title">
+            <div className="sdg-container">
+              <h1 id="sdg-catalog-hero-title" className="sdg-catalog-hero__title">
+                Louez en direct à Balaruc-les-Bains,
+                <span>sans commission.</span>
+              </h1>
+              <p className="sdg-catalog-hero__lead">
+                Mise en relation 100&nbsp;% directe et humaine entre locataires et propriétaires.
+                Nous ne louons aucun bien, nous n’encaissons aucun argent.
+              </p>
+              <ul className="sdg-catalog-hero__chips">
+                <li>0&nbsp;€ de frais de plateforme</li>
+                <li>Contact direct propriétaire</li>
+                <li>Vérifié localement</li>
+              </ul>
+              <CatalogSearchBar
+                onSearch={(criteria) => {
+                  setCatalogSearch(criteria);
+                  document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+              />
             </div>
-          ))}
+          </section>
+        )}
+        <div className="sdg-container py-8">
+          {catalogError ? <div className="mx-auto mb-4 max-w-xl rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{catalogError}</div> : null}
+          <div className="mt-2">
+            <RingCarousel
+              items={catalog.map((lodging) => ({
+                id: lodging.id,
+                establishmentId: lodging.id,
+                name: lodging.name,
+                src: lodging.coverUrl ? mediaUrl(lodging.coverUrl) : undefined,
+                kind: "lodging" as const
+              }))}
+              choosingId={choosingId}
+              onSelect={(id) => void (isManager ? chooseManagerLodging(id) : chooseLodging(id))}
+              onPromoSelect={proposeLodging}
+            />
+          </div>
+          <div className="mt-2">
+            <EstablishmentsMap
+              establishments={catalog}
+              choosingId={choosingId}
+              actionLabel={isManager ? "Ouvrir cet établissement" : "Voir ce logement"}
+              onSelect={(id) => void (isManager ? chooseManagerLodging(id) : chooseLodging(id))}
+            />
+          </div>
+          {!isManager ? (
+            <>
+              <h2 id="sdg-catalog" className="sdg-catalog-heading">
+                Studios & Logements disponibles
+              </h2>
+              {catalogSearchSummary(catalogSearch) ? (
+                <p className="sdg-catalog-search-summary">{catalogSearchSummary(catalogSearch)}</p>
+              ) : null}
+            </>
+          ) : (
+            <div id="sdg-catalog" />
+          )}
+          <div className="sdg-catalog-grid">
+            {catalog.map((lodging) => (
+              <article key={lodging.id} className="sdg-listing-card">
+                <div className="sdg-listing-card__media">
+                  {lodging.coverUrl ? <img src={mediaUrl(lodging.coverUrl)} alt="" /> : null}
+                </div>
+                <div className="sdg-listing-card__body">
+                  {lodging.city ? <p className="sdg-listing-card__city">{lodging.city}</p> : null}
+                  <h3 className="sdg-listing-card__title">{lodging.name}</h3>
+                  <p className="sdg-listing-card__kind">
+                    {lodging.rentalKind === "UNFURNISHED_MONTHLY" ? "Location au mois" : "Meublé de tourisme"}
+                  </p>
+                  {lodging.summary ? <p className="sdg-listing-card__summary">{lodging.summary}</p> : null}
+                  {catalogFacts(lodging.surfaceM2, lodging.equipments) ? (
+                    <p className="sdg-listing-card__facts">{catalogFacts(lodging.surfaceM2, lodging.equipments)}</p>
+                  ) : null}
+                  {!isManager ? <p className="sdg-listing-card__price">{catalogPriceLabel(lodging.priceFrom)}</p> : null}
+                  <button
+                    type="button"
+                    className="sdg-btn-primary mt-4"
+                    disabled={choosingId === lodging.id}
+                    onClick={() => void (isManager ? chooseManagerLodging(lodging.id) : chooseLodging(lodging.id))}
+                  >
+                    {choosingId === lodging.id ? "Ouverture…" : isManager ? "Ouvrir cet établissement" : "Voir ce logement"}
+                  </button>
+                </div>
+              </article>
+            ))}
+            {!isManager ? (
+              <article className="sdg-owner-cta">
+                <p className="sdg-owner-cta__kicker">Votre Studio ici ?</p>
+                <h3 className="sdg-owner-cta__title">Proposez votre logement</h3>
+                <p className="sdg-owner-cta__text">
+                  Rejoignez les propriétaires de Balaruc-les-Bains et recevez des demandes 100&nbsp;% en direct, sans
+                  intermédiaire.
+                </p>
+                <button type="button" className="sdg-owner-cta__btn" onClick={proposeLodging}>
+                  Déposer mon annonce
+                </button>
+              </article>
+            ) : null}
+          </div>
+          {catalog.length === 0 && !catalogError ? (
+            <p className="mt-6 text-sm text-slate-600">
+              {isManager ? "Aucun établissement à afficher pour le moment." : "Aucun logement à afficher pour le moment."}
+            </p>
+          ) : null}
+          {!isManager ? (
+            <section id="comment-ca-marche" className="sdg-how" aria-labelledby="sdg-how-title">
+              <h2 id="sdg-how-title" className="sdg-how__title">
+                Comment ça marche
+              </h2>
+              <ol className="sdg-how__list">
+                <li>
+                  <span>1</span>
+                  <h3>Trouver un studio</h3>
+                  <p>Parcours les logements de Balaruc-les-Bains et ouvre celui qui correspond à ton séjour.</p>
+                </li>
+                <li>
+                  <span>2</span>
+                  <h3>Discuter par messagerie</h3>
+                  <p>Écris au propriétaire en direct pour les dates, les questions et les détails du séjour.</p>
+                </li>
+                <li>
+                  <span>3</span>
+                  <h3>Réserver au prix juste</h3>
+                  <p>Envoie ta demande sans commission : le tarif reste celui du propriétaire, sans frais de plateforme.</p>
+                </li>
+              </ol>
+            </section>
+          ) : null}
         </div>
-        {catalog.length === 0 && !catalogError ? (
-          <p className="mt-6 text-sm text-slate-600">
-            {isManager ? "Aucun établissement à afficher pour le moment." : "Aucun logement à afficher pour le moment."}
-          </p>
-        ) : null}
-      </div>
+      </>
     );
   }
 
@@ -930,9 +1016,10 @@ export function HomePage() {
         </div>
       ) : null}
       <div className="sdg-container pt-10 pb-6">
-        <div className="flex flex-col items-center">
-          <img src="/devi.svg" alt="Dévi, la mascotte" className="mb-3 h-16 w-16 md:h-20 md:w-20" />
-          <h1 className="sdg-title sdg-title-elegant">{settings?.studioName ?? "Studio des Grenadiers"}</h1>
+        <div className="sdg-lodging-hero">
+          <img src="/devi.svg" alt="Dévi, la mascotte" className="sdg-lodging-hero__mark" />
+          {settings?.city?.trim() ? <p className="sdg-lodging-hero__city">{settings.city.trim()}</p> : null}
+          <h1 className="sdg-catalog-hero__title">{settings?.studioName ?? "Studio des Grenadiers"}</h1>
           {usesPublicLodgingChoice || isManager ? (
             <button type="button" className="sdg-btn-soft mt-3" onClick={() => void showAllLodgings()}>
               {isManager ? "Tous les établissements" : "Tous les logements"}

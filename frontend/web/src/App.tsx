@@ -54,6 +54,23 @@ function AttentionMark({ className }: { className?: string }) {
   );
 }
 
+function PomegranateMark({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
+      <path
+        d="M20 6.5c1.4 2.2 2.2 3.4 2.2 3.4 2.8-.4 5.8 1.2 7.4 4.1 2.4 4.4 1.2 10.4-2.6 13.6-2.2 1.9-4.8 2.9-7 2.9s-4.8-1-7-2.9C9.2 24.4 8 18.4 10.4 14c1.6-2.9 4.6-4.5 7.4-4.1 0 0 .8-1.2 2.2-3.4Z"
+        fill="#c2410c"
+      />
+      <path d="M18.2 8.2c.6-1.8 1.8-3.2 3.4-3.8-.2 1.8-.8 3.2-1.8 4.4" stroke="#3f6212" strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="16.4" cy="18.2" r="1.15" fill="#fecaca" />
+      <circle cx="20.2" cy="17.2" r="1.15" fill="#fecaca" />
+      <circle cx="23.6" cy="19.1" r="1.15" fill="#fecaca" />
+      <circle cx="18.4" cy="21.6" r="1.15" fill="#fecaca" />
+      <circle cx="22.2" cy="22.2" r="1.15" fill="#fecaca" />
+    </svg>
+  );
+}
+
 function BurgerIcon({ open }: { open: boolean }) {
   if (open) {
     return (
@@ -72,6 +89,7 @@ function BurgerIcon({ open }: { open: boolean }) {
 function Shell({ children }: { children: React.ReactNode }) {
   const { state, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [open, setOpen] = React.useState(false);
   const [burgerChatUnread, setBurgerChatUnread] = React.useState(false);
   const [activeEstablishment, setActiveEstablishment] = React.useState<string | null>(null);
@@ -160,31 +178,91 @@ function Shell({ children }: { children: React.ReactNode }) {
   const burgerAria =
     open ? "Fermer le menu" : showBurgerAttention ? "Ouvrir le menu — message client non lu" : "Ouvrir le menu";
 
+  const isManager = state.status === "authed" && isManagerRole(state.me.role);
+
+  const goCatalog = () => {
+    navigate("/", { state: { catalogTick: Date.now() } });
+  };
+
+  const goHowItWorks = () => {
+    navigate({ pathname: "/", hash: "comment-ca-marche" }, { state: { catalogTick: Date.now() } });
+    setOpen(false);
+  };
+
+  const proposeLodging = () => {
+    if (isManager) navigate("/admin/etablissements#nouveau");
+    else navigate("/connexion", { state: { next: "/admin/etablissements#nouveau" } });
+  };
+
   return (
     <div className="sdg-bg min-h-dvh">
-      {!open ? (
-        <button
-          type="button"
-          className="sdg-nav-burger fixed z-[70] hidden md:flex"
-          style={{
-            top: "max(1rem, env(safe-area-inset-top, 0px))",
-            left: "max(1rem, env(safe-area-inset-left, 0px))"
-          }}
-          aria-label={burgerAria}
-          aria-expanded={false}
-          onClick={() => setOpen(true)}
-        >
-          {showBurgerAttention ? (
-            <span
-              className="sdg-burger-attention-blink pointer-events-none absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-white shadow-md ring-2 ring-white"
-              title={burgerAttentionTitle}
+      <header className="sdg-site-header">
+        <div className="sdg-site-header-inner">
+          {isManager && !open ? (
+            <button
+              type="button"
+              className="sdg-nav-burger sdg-site-admin-burger"
+              aria-label={burgerAria}
+              aria-expanded={false}
+              onClick={() => setOpen(true)}
             >
-              <AttentionMark className="h-3 w-3" />
-            </span>
+              {showBurgerAttention ? (
+                <span
+                  className="sdg-burger-attention-blink pointer-events-none absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-white shadow-md ring-2 ring-white"
+                  title={burgerAttentionTitle}
+                >
+                  <AttentionMark className="h-3 w-3" />
+                </span>
+              ) : null}
+              <BurgerIcon open={false} />
+            </button>
           ) : null}
-          <BurgerIcon open={false} />
-        </button>
-      ) : null}
+
+          <Link className="sdg-site-brand" to="/" onClick={(event) => { event.preventDefault(); goCatalog(); }}>
+            <PomegranateMark className="sdg-site-brand-mark" />
+            <span className="min-w-0">
+              <span className="sdg-site-brand-name">Studio des Grenadiers</span>
+              <span className="sdg-site-brand-city">Balaruc-les-Bains</span>
+            </span>
+          </Link>
+
+          <nav className="sdg-site-nav" aria-label="Navigation principale">
+            <button type="button" className="sdg-site-nav-link" onClick={goCatalog}>
+              Logements
+            </button>
+            <button type="button" className="sdg-site-nav-link" onClick={goHowItWorks}>
+              Comment ça marche
+            </button>
+            <NavLinkItem to="/infos-pratiques" onNavigate={() => setOpen(false)}>
+              Infos curistes
+            </NavLinkItem>
+            <NavLinkItem to="/portfolio" onNavigate={() => setOpen(false)}>
+              Portfolio
+            </NavLinkItem>
+            <NavLinkItem to="/chat" onNavigate={() => setOpen(false)} badge={showBurgerAttention}>
+              Messages
+            </NavLinkItem>
+            {state.status === "authed" && state.me.role === "CLIENT" ? (
+              <NavLinkItem to="/mon-compte" onNavigate={() => setOpen(false)}>
+                Mes réservations
+              </NavLinkItem>
+            ) : null}
+            {state.status === "authed" ? (
+              <button type="button" className="sdg-site-nav-link" onClick={() => void logout()}>
+                Déconnexion
+              </button>
+            ) : (
+              <NavLinkItem to="/connexion" onNavigate={() => setOpen(false)}>
+                Connexion
+              </NavLinkItem>
+            )}
+          </nav>
+
+          <button type="button" className="sdg-site-propose" onClick={proposeLodging}>
+            + Proposer mon logement
+          </button>
+        </div>
+      </header>
 
       {open ? (
         <>
@@ -226,7 +304,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             <div className="border-t border-slate-200 px-4 py-4">
               <div className="flex flex-col gap-0.5">
                 <NavLinkItem to="/" onNavigate={() => setOpen(false)} end>
-                  Accueil
+                  Logements
                 </NavLinkItem>
                 <NavLinks state={state} chatUnread={showBurgerAttention} placement="drawer" onNavigate={() => setOpen(false)} />
               </div>
@@ -241,10 +319,16 @@ function Shell({ children }: { children: React.ReactNode }) {
       <nav className="sdg-nav-bottom md:hidden" aria-label="Navigation">
         <div className="sdg-nav-bottom-scroll">
           <NavLinkItem to="/" onNavigate={() => setOpen(false)} end>
-            Accueil
+            Logements
           </NavLinkItem>
+          <button type="button" className="sdg-nav-link sdg-nav-bar-btn" onClick={goHowItWorks}>
+            Comment ça marche
+          </button>
           <NavLinks state={state} chatUnread={showBurgerAttention} placement="bar" onNavigate={() => setOpen(false)} />
           <AuthActions state={state} layout="bar" onLogout={logout} onNavigate={() => setOpen(false)} />
+          <button type="button" className="sdg-nav-link sdg-nav-bar-btn" onClick={proposeLodging}>
+            Proposer
+          </button>
         </div>
       </nav>
 
@@ -398,7 +482,7 @@ function NavLinks({
   return (
     <>
       <NavLinkItem to="/infos-pratiques" onNavigate={onNavigate}>
-        Infos
+        {placement === "bar" ? "Infos" : "Infos curistes"}
       </NavLinkItem>
       <NavLinkItem to="/portfolio" onNavigate={onNavigate}>
         Portfolio

@@ -99,8 +99,8 @@ export function InfosPratiquesPage() {
 
   return (
     <div className="sdg-container py-10">
-      <h1 className="sdg-title">Infos pratiques</h1>
-      <p className="sdg-subtitle mt-2">Contact, adresse du bien et frais annexes pour ta réservation.</p>
+      <h1 className="sdg-title">Infos curistes</h1>
+      <p className="sdg-subtitle mt-2">Contact, adresse du bien et frais annexes pour ta réservation ou ta cure.</p>
 
       {err ? (
         <div className="sdg-card mt-6 border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{err}</div>

@@ -64,6 +64,24 @@ function summarizeDescription(text: string, max = 180): string {
   return `${base.trimEnd()}…`;
 }
 
+function publicEquipments(values: string[] | null | undefined): string[] {
+  return (values ?? []).map((value) => value.trim()).filter(Boolean);
+}
+
+function publicPriceFrom(
+  rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY",
+  monthlyRentCents: number,
+  minNightCents: number | undefined
+): { amountCents: number; period: "WEEK" | "MONTH" } | null {
+  if (rentalKind === "UNFURNISHED_MONTHLY") {
+    return monthlyRentCents > 0 ? { amountCents: monthlyRentCents, period: "MONTH" } : null;
+  }
+  if (typeof minNightCents === "number" && minNightCents > 0) {
+    return { amountCents: minNightCents * 7, period: "WEEK" };
+  }
+  return null;
+}
+
 function accountView(user: { id: string; email: string; profileName: string | null; phone: string | null; role: AppRole } | null) {
   if (!user) return null;
   return { id: user.id, email: user.email, profileName: user.profileName ?? "", phone: user.phone ?? "", role: user.role };
@@ -134,7 +152,12 @@ export class EstablishmentService {
   }
 
   async listPublicCards() {
-    const rows = await this.establishments.listPublicCards();
+    const fromDate = new Date(`${parisTodayYmd()}T00:00:00.000Z`);
+    const [rows, nightMins] = await Promise.all([
+      this.establishments.listPublicCards(),
+      this.establishments.minUpcomingNightPrices(fromDate)
+    ]);
+    const minNightByEstablishment = new Map(nightMins.map((row) => [row.establishmentId, row._min.priceCents ?? undefined]));
     return rows.map((row) => {
       const chosen = row.coverMedia?.isPublished && row.coverMedia.type === "image" ? row.coverMedia.id : null;
       const coverId = chosen ?? row.portfolioMedia[0]?.id ?? null;
@@ -151,6 +174,9 @@ export class EstablishmentService {
         address: row.settings?.address?.trim() || null,
         latitude: row.settings?.latitude ?? null,
         longitude: row.settings?.longitude ?? null,
+        surfaceM2: row.settings?.surfaceM2 ?? null,
+        equipments: publicEquipments(row.settings?.equipments),
+        priceFrom: publicPriceFrom(row.rentalKind, row.monthlyRentCents, minNightByEstablishment.get(row.id)),
         coverUrl: coverId ? `/api/public/media/${coverId}?variant=thumb` : null,
         ringImages: imageIds.map((id) => `/api/public/media/${id}?variant=thumb`)
       };
