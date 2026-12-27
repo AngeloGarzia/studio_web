@@ -7,6 +7,8 @@ const EnvSchema = z.object({
   APP_ORIGIN: z.string().default("http://localhost:5173"),
   /** Nombre de proxys de confiance (Express `trust proxy`). 0 en local. */
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  /** Durée de conservation des journaux d’accès, en jours. */
+  ACCESS_LOG_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
 
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(16),

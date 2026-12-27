@@ -6,6 +6,7 @@ export const TEST_ENV_DEFAULTS: Record<string, string> = {
   NODE_ENV: "test",
   APP_ORIGIN: "http://localhost:5173",
   TRUST_PROXY: "0",
+  ACCESS_LOG_RETENTION_DAYS: "90",
   DATABASE_URL: DEFAULT_TEST_DATABASE_URL,
   JWT_SECRET: "test-jwt-secret-min-16",
   ADMIN_EMAIL: "admin-test@example.test",
