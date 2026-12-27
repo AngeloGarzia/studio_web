@@ -1,8 +1,8 @@
 import React from "react";
-import { api, mediaUrl } from "../../lib/api";
+import { api, mediaUrl, readApiError, type PortfolioMedia } from "../../lib/api";
 
 export function AdminPortfolioPage() {
-  const [items, setItems] = React.useState<any[]>([]);
+  const [items, setItems] = React.useState<PortfolioMedia[]>([]);
   const [error, setError] = React.useState<string | null>(null);
 
   const [title, setTitle] = React.useState("");
@@ -11,7 +11,7 @@ export function AdminPortfolioPage() {
   const [busy, setBusy] = React.useState(false);
 
   const reload = React.useCallback(async () => {
-    const m = (await api.adminPortfolio()) as any[];
+    const m = await api.adminPortfolio();
     setItems(m);
   }, []);
 
@@ -27,11 +27,17 @@ export function AdminPortfolioPage() {
     }
     try {
       setBusy(true);
+      const maxBytes = type === "video" ? 80 * 1024 * 1024 : 15 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        setError(type === "video" ? "La vidéo dépasse 80 Mo." : "L’image dépasse 15 Mo.");
+        return;
+      }
       const { uploadUrl, media } = await api.adminUploadPortfolio({
         title: title || undefined,
         type,
         filename: file.name,
-        contentType: file.type || (type === "video" ? "video/mp4" : "image/jpeg")
+        contentType: file.type || (type === "video" ? "video/mp4" : "image/jpeg"),
+        byteSize: file.size
       });
 
       let put: Response;
@@ -59,14 +65,16 @@ export function AdminPortfolioPage() {
       setTitle("");
       setFile(null);
       await reload();
-    } catch (e: any) {
-      setError(e?.error ?? e?.message ?? "Erreur");
+    } catch (e: unknown) {
+      const parsed = readApiError(e);
+      const code = parsed.code || parsed.message || "Erreur";
+      setError(code === "FILE_TOO_LARGE" ? "Le fichier est trop volumineux." : code);
     } finally {
       setBusy(false);
     }
   };
 
-  const togglePublish = async (it: any) => {
+  const togglePublish = async (it: PortfolioMedia) => {
     await api.adminUpdateMedia(it.id, { isPublished: !it.isPublished });
     await reload();
   };
@@ -90,7 +98,11 @@ export function AdminPortfolioPage() {
           </div>
           <div className="md:col-span-3">
             <label className="sdg-label">Type</label>
-            <select className="sdg-input" value={type} onChange={(e) => setType(e.target.value as any)}>
+            <select
+              className="sdg-input"
+              value={type}
+              onChange={(e) => setType(e.target.value === "video" ? "video" : "image")}
+            >
               <option value="image">Image</option>
               <option value="video">Vidéo</option>
             </select>

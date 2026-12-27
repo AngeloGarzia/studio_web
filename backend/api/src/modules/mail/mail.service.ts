@@ -388,7 +388,6 @@ export class MailService {
   private dispatch(label: string, fn: () => Promise<void>) {
     if (!this.mail.enabled) return;
     void fn().catch((err) => {
-      // eslint-disable-next-line no-console
       console.error(`[mail] ${label}`, err);
     });
   }

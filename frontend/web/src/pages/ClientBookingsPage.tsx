@@ -1,24 +1,27 @@
 import React from "react";
-import { api } from "../lib/api";
+import { api, type ClientBooking } from "../lib/api";
 
 export function ClientBookingsPage() {
-  const [items, setItems] = React.useState<any[]>([]);
+  const [items, setItems] = React.useState<ClientBooking[]>([]);
   const [lodgingName, setLodgingName] = React.useState<string | null>(null);
+  const [maintenanceMode, setMaintenanceMode] = React.useState(false);
 
   React.useEffect(() => {
     void (async () => {
-      const data = (await api.myBookings()) as any[];
+      const data = await api.myBookings();
       setItems(data);
     })();
     void api
       .publicSettings()
       .then((settings) => {
-        const name = typeof (settings as { studioName?: unknown }).studioName === "string"
-          ? String((settings as { studioName: string }).studioName).trim()
-          : "";
+        const name = settings.studioName.trim();
         setLodgingName(name || null);
+        setMaintenanceMode(Boolean(settings.maintenanceMode));
       })
-      .catch(() => setLodgingName(null));
+      .catch(() => {
+        setLodgingName(null);
+        setMaintenanceMode(false);
+      });
   }, []);
 
   return (
@@ -26,6 +29,11 @@ export function ClientBookingsPage() {
       <h1 className="sdg-title">Mes réservations</h1>
       <p className="sdg-subtitle mt-2">Historique de tes demandes et statuts.</p>
       {lodgingName ? <p className="mt-2 text-sm font-semibold text-water-800">Logement : {lodgingName}</p> : null}
+      {maintenanceMode ? (
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
+          Les réservations sont temporairement suspendues.
+        </div>
+      ) : null}
 
       <div className="sdg-card mt-6 overflow-hidden">
         <div className="overflow-x-auto">
@@ -71,4 +79,3 @@ export function ClientBookingsPage() {
     </div>
   );
 }
-

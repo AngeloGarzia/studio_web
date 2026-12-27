@@ -1,5 +1,5 @@
 import React from "react";
-import { api } from "../lib/api";
+import { api, readApiError, type PublicSettings } from "../lib/api";
 
 type Ancillary = { id: string; label: string; priceCents: number };
 
@@ -78,7 +78,7 @@ function PropertyMap({ address, title }: { address: string; title: string }) {
 }
 
 export function InfosPratiquesPage() {
-  const [settings, setSettings] = React.useState<any>(null);
+  const [settings, setSettings] = React.useState<PublicSettings | null>(null);
   const [fees, setFees] = React.useState<Ancillary[]>([]);
   const [err, setErr] = React.useState<string | null>(null);
 
@@ -89,8 +89,8 @@ export function InfosPratiquesPage() {
         const [s, f] = await Promise.all([api.publicSettings(), api.publicAncillaryFees().catch(() => [])]);
         setSettings(s);
         setFees(Array.isArray(f) ? f : []);
-      } catch (e: any) {
-        setErr(e?.error ?? "Impossible de charger les informations.");
+      } catch (e: unknown) {
+        setErr(readApiError(e).code || "Impossible de charger les informations.");
       }
     })();
   }, []);

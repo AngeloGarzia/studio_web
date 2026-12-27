@@ -263,21 +263,29 @@ export function AdminQuittancePage() {
       const detail = (await api.adminBookingDetail(id)) as {
         booking: StayRow;
         pricing: {
-          totalCents: number;
+          totalCents: number | null;
+          priceOnRequest?: boolean;
           ancillaryTotalCents: number;
           ancillaryFees?: FeeLine[];
         };
       };
-      const rent = detail.pricing.totalCents ?? 0;
       const charges = detail.pricing.ancillaryTotalCents ?? 0;
       setTenantName(detail.booking.user?.profileName?.trim() || "");
       setTenantEmail(detail.booking.user?.email?.trim() || "");
       setTenantAddress(detail.booking.user?.residenceAddress?.trim() || "");
       setPeriodFrom(ymd(detail.booking.startDate));
       setPeriodTo(ymd(detail.booking.endDate));
-      setRentInput(centsToInput(rent));
-      setChargesInput(centsToInput(charges));
-      setReceivedInput(centsToInput(rent + charges));
+      if (detail.pricing.totalCents == null || detail.pricing.priceOnRequest) {
+        setRentInput("");
+        setChargesInput(centsToInput(charges));
+        setReceivedInput("");
+        setLoadError("Tarif sur demande : renseigne le loyer manuellement.");
+      } else {
+        const rent = detail.pricing.totalCents;
+        setRentInput(centsToInput(rent));
+        setChargesInput(centsToInput(charges));
+        setReceivedInput(centsToInput(rent + charges));
+      }
       setFeeLines(Array.isArray(detail.pricing.ancillaryFees) ? detail.pricing.ancillaryFees : []);
       const platform = detail.booking.platform?.trim() || null;
       setBookingPlatform(platform);
@@ -792,7 +800,7 @@ export function AdminQuittancePage() {
             <p>
               {bookingPlatform
                 ? `Je soussigné(e) ${bailleurName || "…"}, bailleur du logement désigné ci-dessus, déclare avoir loué le logement ci-dessus dans la période mentionnée ci-dessus, selon les modalités de la plateforme ${bookingPlatform}.`
-                : `Je soussigné(e) ${bailleurName || "…"}, bailleur du logement désigné ci-dessus, déclare avoir reçu de ${tenantName || "…"} la somme de ${eurosToLetters(receivedCents)} (${formatMoney(receivedCents)} €)${fullPayment ? " au titre du loyer et des charges pour la période indiquée, et lui en donne quittance, sous réserve de tous mes droits." : " à valoir sur le loyer et les charges de la période indiquée."}`}
+                : `Je soussigné(e) ${bailleurName || "…"}, bailleur du logement désigné ci-dessus, déclare avoir reçu de ${tenantName || "…"} la somme de ${receivedCents == null ? "…" : eurosToLetters(receivedCents)} (${receivedCents == null ? "…" : formatMoney(receivedCents)} €)${fullPayment ? " au titre du loyer et des charges pour la période indiquée, et lui en donne quittance, sous réserve de tous mes droits." : " à valoir sur le loyer et les charges de la période indiquée."}`}
             </p>
 
             {bookingPlatform ? null : fullPayment ? (

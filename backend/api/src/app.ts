@@ -1,18 +1,21 @@
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
+import { getEnv } from "./config/env.js";
 import { getAppOrigins } from "./config/appOrigin.js";
 import { optionalAuth } from "./middleware/auth.js";
 import { establishmentContext } from "./middleware/establishment.js";
 import { logAccess } from "./middleware/accessLog.js";
 import { errorHandler } from "./middleware/errorHandler.js";
+import { requireTrustedOrigin } from "./middleware/origin.js";
 import type { AppRouters } from "./compositionRoot.js";
 
 export function createApp(routers: AppRouters) {
   const allowedOrigins = new Set(getAppOrigins());
   const app = express();
+  const trustProxy = getEnv().TRUST_PROXY;
 
-  app.set("trust proxy", true);
+  app.set("trust proxy", trustProxy === 0 ? false : trustProxy);
   app.use(
     cors({
       origin(origin, callback) {
@@ -25,6 +28,7 @@ export function createApp(routers: AppRouters) {
       credentials: true
     })
   );
+  app.use(requireTrustedOrigin);
   app.use(express.json({ limit: "5mb" }));
   app.use(cookieParser());
 

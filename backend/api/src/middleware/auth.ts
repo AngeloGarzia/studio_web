@@ -12,6 +12,7 @@ export type AuthTokenPayload = {
   sub: string;
   role: AppRole;
   email: string;
+  sessionVersion: number;
 };
 
 function cookieOptions() {
@@ -51,23 +52,32 @@ export function getTokenFromReq(req: Request): string | undefined {
 
 export type AuthedRequest = Request & { auth?: AuthTokenPayload };
 
-async function loadSessionUser(userId: string): Promise<AuthTokenPayload | null> {
+function readSessionVersion(payload: AuthTokenPayload): number | null {
+  return typeof payload.sessionVersion === "number" && Number.isInteger(payload.sessionVersion)
+    ? payload.sessionVersion
+    : null;
+}
+
+async function loadSessionUser(payload: AuthTokenPayload): Promise<AuthTokenPayload | null> {
+  const tokenVersion = readSessionVersion(payload);
+  if (tokenVersion === null) return null;
   const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true, email: true, role: true, isGuest: true, lockedUntil: true }
+    where: { id: payload.sub },
+    select: { id: true, email: true, role: true, isGuest: true, lockedUntil: true, sessionVersion: true }
   });
   if (!user) return null;
   if (user.isGuest) return null;
   if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) return null;
-  return { sub: user.id, role: user.role, email: user.email };
+  if (user.sessionVersion !== tokenVersion) return null;
+  return { sub: user.id, role: user.role, email: user.email, sessionVersion: user.sessionVersion };
 }
 
-/** Vérifie le JWT puis recharge l’utilisateur (invité / verrouillé / inconnu refusés). */
+/** Vérifie le JWT puis recharge l’utilisateur (invité / verrouillé / inconnu / session périmée refusés). */
 export async function authenticateToken(token: string | undefined): Promise<AuthTokenPayload | null> {
   if (!token) return null;
   try {
     const payload = jwt.verify(token, getEnv().JWT_SECRET) as AuthTokenPayload;
-    return loadSessionUser(payload.sub);
+    return loadSessionUser(payload);
   } catch {
     return null;
   }
@@ -87,35 +97,23 @@ export function readAuthCookieHeader(cookieHeader: string | undefined): string |
 }
 
 export function optionalAuth(req: AuthedRequest, _res: Response, next: NextFunction) {
-  const env = getEnv();
   const token = getTokenFromReq(req);
   if (!token) return next();
   void (async () => {
-    try {
-      const payload = jwt.verify(token, env.JWT_SECRET) as AuthTokenPayload;
-      const session = await loadSessionUser(payload.sub);
-      if (session) req.auth = session;
-    } catch {
-      // ignore invalid/expired token
-    }
+    const session = await authenticateToken(token);
+    if (session) req.auth = session;
     next();
   })();
 }
 
 export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  const env = getEnv();
   const token = getTokenFromReq(req);
   if (!token) return res.status(401).json({ error: "UNAUTHENTICATED" });
   void (async () => {
-    try {
-      const payload = jwt.verify(token, env.JWT_SECRET) as AuthTokenPayload;
-      const session = await loadSessionUser(payload.sub);
-      if (!session) return res.status(401).json({ error: "UNAUTHENTICATED" });
-      req.auth = session;
-      next();
-    } catch {
-      return res.status(401).json({ error: "UNAUTHENTICATED" });
-    }
+    const session = await authenticateToken(token);
+    if (!session) return res.status(401).json({ error: "UNAUTHENTICATED" });
+    req.auth = session;
+    next();
   })();
 }
 

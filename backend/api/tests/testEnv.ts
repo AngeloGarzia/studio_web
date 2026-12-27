@@ -5,6 +5,7 @@ export const DEFAULT_TEST_DATABASE_URL =
 export const TEST_ENV_DEFAULTS: Record<string, string> = {
   NODE_ENV: "test",
   APP_ORIGIN: "http://localhost:5173",
+  TRUST_PROXY: "0",
   DATABASE_URL: DEFAULT_TEST_DATABASE_URL,
   JWT_SECRET: "test-jwt-secret-min-16",
   ADMIN_EMAIL: "admin-test@example.test",
@@ -85,6 +86,8 @@ export function applyTestEnvForTests(): void {
   if (!isTestDatabaseUrl(process.env.DATABASE_URL)) {
     process.env.DATABASE_URL = DEFAULT_TEST_DATABASE_URL;
   }
+
+  process.env.TRUST_PROXY = "0";
 
   // SMTP réel du .env local : les tests restent en no-op.
   process.env.MAIL_HOST = "";

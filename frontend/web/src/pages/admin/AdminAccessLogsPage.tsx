@@ -1,17 +1,17 @@
 import React from "react";
-import { api } from "../../lib/api";
+import { api, readApiError, type AccessLogRow } from "../../lib/api";
 
 export function AdminAccessLogsPage() {
-  const [items, setItems] = React.useState<any[]>([]);
+  const [items, setItems] = React.useState<AccessLogRow[]>([]);
   const [error, setError] = React.useState<string | null>(null);
 
   const reload = React.useCallback(async () => {
     setError(null);
     try {
-      const data = (await api.adminAccessLogs(200)) as any[];
+      const data = await api.adminAccessLogs(200);
       setItems(data);
-    } catch (e: any) {
-      setError(e?.error ?? "Erreur");
+    } catch (e: unknown) {
+      setError(readApiError(e).code || "Erreur");
     }
   }, []);
 

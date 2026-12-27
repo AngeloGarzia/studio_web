@@ -25,6 +25,5 @@ httpServer.on("request", app);
 
 await ensureAdmin(prisma);
 httpServer.listen(env.PORT, () => {
-  // eslint-disable-next-line no-console
   console.log(`API running on http://localhost:${env.PORT}`);
 });

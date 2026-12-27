@@ -50,7 +50,7 @@ async function startLiveServer(): Promise<LiveServer> {
 }
 
 function authCookie(user: TestUser): string {
-  const token = signAuthToken({ sub: user.id, role: user.role, email: user.email });
+  const token = signAuthToken({ sub: user.id, role: user.role, email: user.email, sessionVersion: 0 });
   return `sdg_token=${token}`;
 }
 

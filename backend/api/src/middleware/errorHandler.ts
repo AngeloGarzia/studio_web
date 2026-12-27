@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
 import { AppError } from "../shared/http.js";
+import { isExclusionViolation } from "../shared/lodgingLock.js";
 
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof ZodError) {
@@ -9,7 +10,9 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err instanceof AppError) {
     return res.status(err.status).json({ error: err.code });
   }
-  // eslint-disable-next-line no-console
+  if (isExclusionViolation(err)) {
+    return res.status(409).json({ error: "DATES_UNAVAILABLE" });
+  }
   console.error(err);
   return res.status(500).json({ error: "INTERNAL_SERVER_ERROR" });
 }

@@ -1,8 +1,12 @@
-import type { CalendarBlock, DayConfig, PrismaClient } from "@prisma/client";
+import type { CalendarBlock, DayConfig, Prisma, PrismaClient } from "@prisma/client";
 import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
+import { lockLodging } from "../../shared/lodgingLock.js";
+
+type DbClient = PrismaClient | Prisma.TransactionClient;
 
 export interface CalendarRepository {
+  withLodgingLock<T>(fn: (calendar: CalendarRepository) => Promise<T>): Promise<T>;
   findPublicWindow(
     fromDate: Date,
     toDate: Date
@@ -20,13 +24,13 @@ export interface CalendarRepository {
     }>;
   }>;
   createBlock(data: { startDate: Date; endDate: Date; reason?: string }): Promise<CalendarBlock>;
+  findOverlappingBooking(start: Date, end: Date): Promise<{ id: string } | null>;
   deleteBlock(id: string): Promise<void>;
   deleteBlocksOverlapping(start: Date, end: Date): Promise<number>;
   findBlocksOverlapping(
     dayStart: Date,
     dayEnd: Date
   ): Promise<Array<{ id: string; startDate: Date; endDate: Date; reason: string | null }>>;
-  runTransaction(ops: Promise<unknown>[]): Promise<unknown[]>;
   deleteBlockOp(id: string): Promise<unknown>;
   createBlockOp(data: { startDate: Date; endDate: Date; reason?: string }): Promise<unknown>;
   upsertDayConfigs(
@@ -42,7 +46,15 @@ export interface CalendarRepository {
 }
 
 export class PrismaCalendarRepository implements CalendarRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: DbClient) {}
+
+  async withLodgingLock<T>(fn: (calendar: CalendarRepository) => Promise<T>): Promise<T> {
+    if (!("$transaction" in this.prisma)) return fn(this);
+    return this.prisma.$transaction(async (tx) => {
+      await lockLodging(tx, currentEstablishmentId());
+      return fn(new PrismaCalendarRepository(tx));
+    });
+  }
 
   async findPublicWindow(fromDate: Date, toDate: Date) {
     const [bookings, blocks, dayConfigs] = await Promise.all([
@@ -79,6 +91,18 @@ export class PrismaCalendarRepository implements CalendarRepository {
     return this.prisma.calendarBlock.create({ data: { ...data, establishmentId: currentEstablishmentId() } });
   }
 
+  findOverlappingBooking(start: Date, end: Date) {
+    return this.prisma.booking.findFirst({
+      where: {
+        establishmentId: currentEstablishmentId(),
+        status: { in: ["PENDING", "CONFIRMED"] },
+        startDate: { lt: end },
+        endDate: { gt: start }
+      },
+      select: { id: true }
+    });
+  }
+
   async deleteBlock(id: string) {
     const result = await this.prisma.calendarBlock.deleteMany({
       where: { id, establishmentId: currentEstablishmentId() }
@@ -100,10 +124,6 @@ export class PrismaCalendarRepository implements CalendarRepository {
     });
   }
 
-  runTransaction(ops: Promise<unknown>[]) {
-    return this.prisma.$transaction(ops as never);
-  }
-
   deleteBlockOp(id: string) {
     return this.prisma.calendarBlock.delete({ where: { id } });
   }
@@ -123,30 +143,30 @@ export class PrismaCalendarRepository implements CalendarRepository {
     }
   ) {
     const establishmentId = currentEstablishmentId();
-    return this.prisma.$transaction(
-      nightKeys.map((ymd) =>
-        this.prisma.dayConfig.upsert({
-          where: {
-            establishmentId_date: { establishmentId, date: new Date(`${ymd}T00:00:00.000Z`) }
-          },
-          create: {
-            establishmentId,
-            date: new Date(`${ymd}T00:00:00.000Z`),
-            priceCents: data.priceCents,
-            arrivalAllowed: data.arrivalAllowed,
-            departureAllowed: data.departureAllowed,
-            promoPercent: data.promoPercent,
-            promoLabel: data.promoLabel
-          },
-          update: {
-            priceCents: data.priceCents,
-            arrivalAllowed: data.arrivalAllowed,
-            departureAllowed: data.departureAllowed,
-            promoPercent: data.promoPercent,
-            promoLabel: data.promoLabel
-          }
-        })
-      )
+    const ops = nightKeys.map((ymd) =>
+      this.prisma.dayConfig.upsert({
+        where: {
+          establishmentId_date: { establishmentId, date: new Date(`${ymd}T00:00:00.000Z`) }
+        },
+        create: {
+          establishmentId,
+          date: new Date(`${ymd}T00:00:00.000Z`),
+          priceCents: data.priceCents,
+          arrivalAllowed: data.arrivalAllowed,
+          departureAllowed: data.departureAllowed,
+          promoPercent: data.promoPercent,
+          promoLabel: data.promoLabel
+        },
+        update: {
+          priceCents: data.priceCents,
+          arrivalAllowed: data.arrivalAllowed,
+          departureAllowed: data.departureAllowed,
+          promoPercent: data.promoPercent,
+          promoLabel: data.promoLabel
+        }
+      })
     );
+    if ("$transaction" in this.prisma) return this.prisma.$transaction(ops);
+    return Promise.all(ops);
   }
 }

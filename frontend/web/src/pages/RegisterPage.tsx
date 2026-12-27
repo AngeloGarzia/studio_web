@@ -1,6 +1,6 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, readApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 
 export function RegisterPage() {
@@ -30,13 +30,14 @@ export function RegisterPage() {
       }
       await refresh();
       nav("/");
-    } catch (err: any) {
+    } catch (err: unknown) {
       setPassword("");
-      const code = err?.error;
+      const parsed = readApiError(err);
+      const code = parsed.code;
       if (code === "RATE_LIMITED") {
         setError("Trop de tentatives. Attends quelques minutes puis réessaie.");
-      } else if (code === "VALIDATION_ERROR" && Array.isArray(err?.issues)) {
-        const msg = String(err.issues[0]?.message ?? "");
+      } else if (code === "VALIDATION_ERROR" && parsed.issues.length) {
+        const msg = String(parsed.issues[0]?.message ?? "");
         if (msg.includes("PASSWORD_TOO_SHORT") || msg.includes("Too small")) {
           setError("Mot de passe : 10 caractères minimum.");
         } else if (msg.includes("PASSWORD_NEED")) {
@@ -45,7 +46,7 @@ export function RegisterPage() {
           setError("Données invalides. Vérifie le formulaire.");
         }
       } else {
-        setError(code ?? "Erreur");
+        setError(code || "Erreur");
       }
     }
   };

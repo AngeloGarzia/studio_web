@@ -1,7 +1,13 @@
 import sharp from "sharp";
 import type { ObjectStorage } from "../../infra/s3.js";
 import { AppError } from "../../shared/http.js";
-import { ALLOWED_CONTENT_TYPES, type UpdatePortfolioBody, type UploadPortfolioBody } from "./portfolio.dto.js";
+import {
+  ALLOWED_CONTENT_TYPES,
+  PORTFOLIO_IMAGE_MAX_BYTES,
+  PORTFOLIO_VIDEO_MAX_BYTES,
+  type UpdatePortfolioBody,
+  type UploadPortfolioBody
+} from "./portfolio.dto.js";
 import type { PortfolioRepository } from "./portfolio.repository.js";
 
 async function streamToBuffer(body: unknown): Promise<Buffer> {
@@ -68,6 +74,8 @@ export class PortfolioService {
 
   async upload(body: UploadPortfolioBody) {
     if (!ALLOWED_CONTENT_TYPES.has(body.contentType)) throw new AppError("UNSUPPORTED_MEDIA_TYPE", 400);
+    const maxBytes = body.type === "video" ? PORTFOLIO_VIDEO_MAX_BYTES : PORTFOLIO_IMAGE_MAX_BYTES;
+    if (body.byteSize > maxBytes) throw new AppError("FILE_TOO_LARGE", 400);
 
     const folder = await this.media.ensureMediaFolder();
     const safeName = body.filename.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120);
@@ -82,7 +90,7 @@ export class PortfolioService {
     });
 
     try {
-      const { uploadUrl } = await this.storage.presignPutObject(s3Key, body.contentType);
+      const { uploadUrl } = await this.storage.presignPutObject(s3Key, body.contentType, body.byteSize);
       return { media: toMediaDto(created), uploadUrl };
     } catch (e: unknown) {
       await this.media.delete(created.id).catch(() => {});

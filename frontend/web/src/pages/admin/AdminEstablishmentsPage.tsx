@@ -368,7 +368,7 @@ function QuittanceModal({
 
   const preview = async () => {
     const body = payload();
-    if (!body || body.splitByTenant) return;
+    if (!body || ("splitByTenant" in body && body.splitByTenant)) return;
     await showPreview(body);
   };
 

@@ -45,4 +45,15 @@ export const OTHER_BOOKING_PLATFORMS = [
   "Weekendesk"
 ] as const;
 
-export const DEFAULT_BOOKING_PLATFORM = MAIN_BOOKING_PLATFORMS[0];
+export type BookingPlatform =
+  | (typeof MAIN_BOOKING_PLATFORMS)[number]
+  | (typeof OTHER_BOOKING_PLATFORMS)[number];
+
+export const DEFAULT_BOOKING_PLATFORM: BookingPlatform = MAIN_BOOKING_PLATFORMS[0];
+
+export function isBookingPlatform(value: string): value is BookingPlatform {
+  return (
+    (MAIN_BOOKING_PLATFORMS as readonly string[]).includes(value) ||
+    (OTHER_BOOKING_PLATFORMS as readonly string[]).includes(value)
+  );
+}

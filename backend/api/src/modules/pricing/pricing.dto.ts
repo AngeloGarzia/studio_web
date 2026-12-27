@@ -29,9 +29,10 @@ export type StayPricingSummary = {
     finalCents: number;
     missingConfig: boolean;
   }>;
-  totalBeforePromoCents: number;
-  totalPromoCents: number;
-  totalAfterDayPromosCents: number;
+  priceOnRequest: boolean;
+  totalBeforePromoCents: number | null;
+  totalPromoCents: number | null;
+  totalAfterDayPromosCents: number | null;
   stayPromo: {
     ruleId: string;
     label: string | null;
@@ -41,6 +42,6 @@ export type StayPricingSummary = {
     validFrom: string;
     validToInclusive: string;
   } | null;
-  totalStayPromoCents: number;
-  totalCents: number;
+  totalStayPromoCents: number | null;
+  totalCents: number | null;
 };

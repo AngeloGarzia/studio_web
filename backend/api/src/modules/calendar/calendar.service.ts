@@ -49,11 +49,17 @@ export class CalendarService {
     const start = new Date(body.startDate);
     const end = new Date(body.endDate);
     if (end <= start) throw new AppError("INVALID_RANGE", 400);
-    return this.calendar.createBlock({ startDate: start, endDate: end, reason: body.reason });
+    return this.calendar.withLodgingLock(async (calendar) => {
+      const booking = await calendar.findOverlappingBooking(start, end);
+      if (booking) throw new AppError("DATES_UNAVAILABLE", 409);
+      return calendar.createBlock({ startDate: start, endDate: end, reason: body.reason });
+    });
   }
 
   async deleteBlock(id: string) {
-    await this.calendar.deleteBlock(id);
+    await this.calendar.withLodgingLock(async (calendar) => {
+      await calendar.deleteBlock(id);
+    });
     return { ok: true as const };
   }
 
@@ -62,7 +68,7 @@ export class CalendarService {
     const end = new Date(body.endDate);
     if (isNaN(start.getTime()) || isNaN(end.getTime())) throw new AppError("INVALID_RANGE", 400);
     if (end <= start) throw new AppError("INVALID_RANGE", 400);
-    const deleted = await this.calendar.deleteBlocksOverlapping(start, end);
+    const deleted = await this.calendar.withLodgingLock((calendar) => calendar.deleteBlocksOverlapping(start, end));
     return { ok: true as const, deleted };
   }
 
@@ -72,33 +78,29 @@ export class CalendarService {
     const dayEnd = new Date(dayStart);
     dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
 
-    const overlapping = await this.calendar.findBlocksOverlapping(dayStart, dayEnd);
-    if (overlapping.length === 0) return { ok: true as const, updated: 0 };
+    return this.calendar.withLodgingLock(async (calendar) => {
+      const overlapping = await calendar.findBlocksOverlapping(dayStart, dayEnd);
+      if (overlapping.length === 0) return { ok: true as const, updated: 0 };
 
-    const ops: Promise<unknown>[] = [];
-    for (const blk of overlapping) {
-      ops.push(this.calendar.deleteBlockOp(blk.id));
-      if (blk.startDate < dayStart) {
-        ops.push(
-          this.calendar.createBlockOp({
+      for (const blk of overlapping) {
+        await calendar.deleteBlockOp(blk.id);
+        if (blk.startDate < dayStart) {
+          await calendar.createBlockOp({
             startDate: blk.startDate,
             endDate: dayStart,
             reason: blk.reason ?? undefined
-          })
-        );
-      }
-      if (blk.endDate > dayEnd) {
-        ops.push(
-          this.calendar.createBlockOp({
+          });
+        }
+        if (blk.endDate > dayEnd) {
+          await calendar.createBlockOp({
             startDate: dayEnd,
             endDate: blk.endDate,
             reason: blk.reason ?? undefined
-          })
-        );
+          });
+        }
       }
-    }
-    await this.calendar.runTransaction(ops);
-    return { ok: true as const, updated: overlapping.length };
+      return { ok: true as const, updated: overlapping.length };
+    });
   }
 
   async upsertDayConfig(body: UpsertDayConfigBody) {

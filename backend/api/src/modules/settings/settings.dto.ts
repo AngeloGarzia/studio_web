@@ -37,7 +37,10 @@ export const UpdateSettingsBodySchema = z.object({
     return Number.isFinite(n) ? n : null;
   }, z.number().int().min(0).nullable().optional()),
   equipments: z.array(z.string().min(1)).optional(),
-  socialLinks: z.any().optional().nullable(),
+  socialLinks: z
+    .array(z.object({ label: z.string(), url: z.string() }))
+    .optional()
+    .nullable(),
   minNights: z.preprocess((v) => {
     if (v === "" || v === null || v === undefined) return undefined;
     const n = typeof v === "number" ? v : Number(v);

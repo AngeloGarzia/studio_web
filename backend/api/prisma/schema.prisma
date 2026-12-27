@@ -40,6 +40,9 @@ model User {
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
 
+  /** Incrémenté à chaque changement de mot de passe ou de rôle : invalide les JWT précédents. */
+  sessionVersion Int @default(0)
+
   /** Lien à usage unique pour choisir son mot de passe après création du compte. */
   passwordSetupTokenHash String?   @unique
   passwordSetupExpires   DateTime?

@@ -106,17 +106,14 @@ export function createMailSender(): MailSender {
   const sender = emptyToUndef(env.MAIL_SENDER) ?? emptyToUndef(env.MAIL_FROM_EMAIL);
 
   if (!host || !user || !pass) {
-    // eslint-disable-next-line no-console
     console.warn("[mail] SMTP désactivé (MAIL_HOST / MAIL_USERNAME / MAIL_PASSWORD manquants)");
     return new NoopMailSender();
   }
   if (!sender) {
-    // eslint-disable-next-line no-console
     console.warn("[mail] SMTP désactivé (MAIL_SENDER manquant — email vérifié dans Brevo)");
     return new NoopMailSender();
   }
 
-  // eslint-disable-next-line no-console
   console.log(`[mail] SMTP prêt → ${host}:${port} (sender ${sender})`);
   return new SmtpMailSender({
     host,

@@ -1,10 +1,22 @@
 import React from "react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
-import interactionPlugin, { DateClickArg, DateSelectArg } from "@fullcalendar/interaction";
+import interactionPlugin, { type DateClickArg } from "@fullcalendar/interaction";
+import type { DateSelectArg, EventInput } from "@fullcalendar/core";
 import multiMonthPlugin from "@fullcalendar/multimonth";
-import { api, apiUrl } from "../../lib/api";
-import { DEFAULT_BOOKING_PLATFORM, MAIN_BOOKING_PLATFORMS, OTHER_BOOKING_PLATFORMS } from "../../lib/bookingPlatforms";
+import { api, apiUrl, readApiError, type AdminBooking, type AdminBookingDetail, type PublicCalendar, type StayPromoRule } from "../../lib/api";
+import {
+  DEFAULT_BOOKING_PLATFORM,
+  isBookingPlatform,
+  MAIN_BOOKING_PLATFORMS,
+  OTHER_BOOKING_PLATFORMS,
+  type BookingPlatform
+} from "../../lib/bookingPlatforms";
+
+function calendarError(e: unknown, fallback = "Erreur"): string {
+  const parsed = readApiError(e);
+  return parsed.code || parsed.message || fallback;
+}
 import { DateField } from "../../lib/dateField";
 
 function localDayKey(d: Date) {
@@ -40,7 +52,7 @@ function addDaysLocal(d: Date, days: number) {
   return x;
 }
 
-function bookingCoveringDay(bookings: Array<{ status?: string; startDate: string; endDate: string }>, dayKey: string) {
+function bookingCoveringDay(bookings: AdminBooking[], dayKey: string) {
   let found: (typeof bookings)[number] | null = null;
   for (const b of bookings) {
     if (b.status !== "CONFIRMED" && b.status !== "PENDING") continue;
@@ -108,7 +120,7 @@ function DayClientCard({
   booking,
   fallbackName
 }: {
-  booking: { user?: { profileName?: string | null; email?: string | null; phone?: string | null } } | null;
+  booking: { user?: { profileName?: string | null; email?: string | null; phone?: string | null } | null } | null;
   fallbackName: string;
 }) {
   const name = booking?.user?.profileName?.trim() || fallbackName;
@@ -206,6 +218,9 @@ function countInclusiveWallDays(fromYmd: string, toYmd: string): number {
 
 function addBookingError(code: string): string {
   if (code === "DATES_UNAVAILABLE") return "Ces dates ne sont pas libres.";
+  if (code === "PAST_DATES") return "Les dates passées ne peuvent pas être demandées.";
+  if (code === "MIN_NIGHTS") return "Ce séjour est plus court que la durée minimale du logement.";
+  if (code === "MAINTENANCE_MODE") return "Les réservations sont temporairement suspendues.";
   if (code === "ARRIVAL_NOT_ALLOWED") return "L’arrivée n’est pas autorisée ce jour.";
   if (code === "DEPARTURE_NOT_ALLOWED") return "Le départ n’est pas autorisé ce jour.";
   if (code === "CLIENT_NOT_FOUND") return "Ce client n’est plus en base.";
@@ -259,10 +274,8 @@ function eachNightBetweenWall(startStr: string, endExclusiveStr: string): string
   return nights;
 }
 
-function isoRangeTouchesBlock(startISO: Date, endISO: Date, blocks: unknown[]): boolean {
-  return (blocks ?? []).some(
-    (blk: any) => new Date(blk.startDate) < endISO && new Date(blk.endDate) > startISO
-  );
+function isoRangeTouchesBlock(startISO: Date, endISO: Date, blocks: Array<{ startDate: string; endDate: string }>): boolean {
+  return (blocks ?? []).some((blk) => new Date(blk.startDate) < endISO && new Date(blk.endDate) > startISO);
 }
 
 const ADMIN_DAY_DBLCLICK_KEY = "__sdgAdminDayDblclick__" as const;
@@ -272,12 +285,12 @@ function NoEntryIcon({ title, className }: { title: string; className: string })
     <svg
       aria-label={title}
       role="img"
-      title={title}
       viewBox="0 0 24 24"
       className={`h-4 w-4 ${className}`}
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
+      <title>{title}</title>
       <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" />
       <path d="M7.5 16.5L16.5 7.5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
     </svg>
@@ -290,8 +303,8 @@ export function AdminCalendarPage() {
   /** Évite que `dateClick` annule ou double-traitent juste après un `select` (glisser). */
   const suppressDateClickUntilRef = React.useRef(0);
   const [visibleRange, setVisibleRange] = React.useState<{ from: string; to: string } | null>(null);
-  const [cal, setCal] = React.useState<any>(null);
-  const [bookings, setBookings] = React.useState<any[]>([]);
+  const [cal, setCal] = React.useState<PublicCalendar | null>(null);
+  const [bookings, setBookings] = React.useState<AdminBooking[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [blockReason, setBlockReason] = React.useState("");
   const [periodSelectedYmd, setPeriodSelectedYmd] = React.useState<string[]>([]);
@@ -305,7 +318,7 @@ export function AdminCalendarPage() {
   const [dayWho, setDayWho] = React.useState<string | null>(null);
   const [dayLoading, setDayLoading] = React.useState(false);
   const [bookingModalId, setBookingModalId] = React.useState<string | null>(null);
-  const [bookingModalData, setBookingModalData] = React.useState<any>(null);
+  const [bookingModalData, setBookingModalData] = React.useState<AdminBookingDetail | null>(null);
   const [bookingLoading, setBookingLoading] = React.useState(false);
   const [bookingSearch, setBookingSearch] = React.useState("");
   const [bookingStatusFilter, setBookingStatusFilter] = React.useState<"ALL" | "CONFIRMED" | "PENDING" | "CANCELLED">("ALL");
@@ -343,7 +356,7 @@ export function AdminCalendarPage() {
     phone: "",
     residenceAddress: "",
     platformEnabled: false,
-    platform: DEFAULT_BOOKING_PLATFORM,
+    platform: DEFAULT_BOOKING_PLATFORM as BookingPlatform,
     notes: "",
     hasImage: false
   });
@@ -360,11 +373,11 @@ export function AdminCalendarPage() {
     phone: "",
     residenceAddress: "",
     platformEnabled: false,
-    platform: DEFAULT_BOOKING_PLATFORM,
+    platform: DEFAULT_BOOKING_PLATFORM as BookingPlatform,
     notes: ""
   });
 
-  const [stayPromoRules, setStayPromoRules] = React.useState<any[]>([]);
+  const [stayPromoRules, setStayPromoRules] = React.useState<StayPromoRule[]>([]);
   const [stayPromoErr, setStayPromoErr] = React.useState<string | null>(null);
   const [stayPromoSaving, setStayPromoSaving] = React.useState(false);
   const [stayPromoEditId, setStayPromoEditId] = React.useState<string | null>(null);
@@ -398,7 +411,7 @@ export function AdminCalendarPage() {
     void loadStayPromoRules();
   }, [loadStayPromoRules]);
 
-  const startEditStayPromo = React.useCallback((r: any) => {
+  const startEditStayPromo = React.useCallback((r: StayPromoRule) => {
     setStayPromoEditId(r.id);
     setSpValidFrom(new Date(r.validFrom).toISOString().slice(0, 10));
     setSpValidTo(new Date(r.validToInclusive).toISOString().slice(0, 10));
@@ -439,8 +452,8 @@ export function AdminCalendarPage() {
       }
       resetStayPromoForm();
       await loadStayPromoRules();
-    } catch (e: any) {
-      setStayPromoErr(e?.error ?? e?.message ?? "Erreur");
+    } catch (e: unknown) {
+      setStayPromoErr(calendarError(e));
     } finally {
       setStayPromoSaving(false);
     }
@@ -454,8 +467,8 @@ export function AdminCalendarPage() {
         await api.adminDeleteStayPromoRule(id);
         if (stayPromoEditId === id) resetStayPromoForm();
         await loadStayPromoRules();
-      } catch (e: any) {
-        setStayPromoErr(e?.error ?? "Erreur");
+      } catch (e: unknown) {
+        setStayPromoErr(calendarError(e));
       }
     },
     [loadStayPromoRules, resetStayPromoForm, stayPromoEditId]
@@ -467,8 +480,8 @@ export function AdminCalendarPage() {
       try {
         await api.adminUpdateStayPromoRule(id, { active });
         await loadStayPromoRules();
-      } catch (e: any) {
-        setStayPromoErr(e?.error ?? "Erreur");
+      } catch (e: unknown) {
+        setStayPromoErr(calendarError(e));
       }
     },
     [loadStayPromoRules]
@@ -480,7 +493,7 @@ export function AdminCalendarPage() {
       api.adminBookings()
     ]);
     setCal(c);
-    setBookings(b as any[]);
+    setBookings(b);
   }, [visibleRange]);
 
   React.useEffect(() => {
@@ -492,15 +505,12 @@ export function AdminCalendarPage() {
     const mql = window.matchMedia("(min-width: 768px)");
     const onChange = () => setWide(mql.matches);
     onChange();
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (typeof mql.addEventListener === "function") {
       mql.addEventListener("change", onChange);
       return () => mql.removeEventListener("change", onChange);
     }
     // Safari fallback
-    // eslint-disable-next-line deprecation/deprecation
     mql.addListener(onChange);
-    // eslint-disable-next-line deprecation/deprecation
     return () => mql.removeListener(onChange);
   }, []);
 
@@ -509,14 +519,14 @@ export function AdminCalendarPage() {
   const contiguousPeriodChunks = React.useMemo(() => chunksContiguousWallDays(periodSortedYmd), [periodSortedYmd]);
 
   const events = React.useMemo(() => {
-    const bookingEvents = (bookings ?? []).map((b: any) => ({
+    const bookingEvents: EventInput[] = (bookings ?? []).map((b) => ({
       id: `b:${b.id}`,
       start: b.startDate,
       end: b.endDate,
       display: "background" as const,
       backgroundColor: b.status === "CONFIRMED" ? "#c1121f" : "#f7b801"
     }));
-    const blockEvents = (cal?.blocks ?? []).map((blk: any, i: number) => ({
+    const blockEvents: EventInput[] = (cal?.blocks ?? []).map((blk, i) => ({
       id: `blk:${blk.startDate}:${blk.endDate}:${i}`,
       start: blk.startDate,
       end: blk.endDate,
@@ -528,7 +538,7 @@ export function AdminCalendarPage() {
   }, [cal, bookings]);
 
   const configByDay = React.useMemo(() => {
-    const map = new Map<string, any>();
+    const map = new Map<string, PublicCalendar["dayConfigs"][number]>();
     for (const dc of cal?.dayConfigs ?? []) {
       const utcKey = dbNightYmd(dc.date);
       const locKey = localDayKey(new Date(dc.date));
@@ -617,7 +627,7 @@ export function AdminCalendarPage() {
         const end = addDaysLocal(start, 1);
         const c = await api.publicCalendar(start.toISOString(), end.toISOString());
 
-        const dc = (c as any)?.dayConfigs?.find((x: any) => dbNightYmd(x.date) === dayKey);
+        const dc = c.dayConfigs?.find((x) => dbNightYmd(x.date) === dayKey);
         if (dc) {
           setPrice(((dc.priceCents ?? 0) / 100).toString());
           setArrivalAllowed(dc.arrivalAllowed ?? true);
@@ -633,13 +643,13 @@ export function AdminCalendarPage() {
           setPromoLabel("");
         }
 
-        const blocked = Boolean((c as any)?.blocks?.find((blk: any) => new Date(blk.startDate) < end && new Date(blk.endDate) > start));
+        const blocked = Boolean(c.blocks?.find((blk) => new Date(blk.startDate) < end && new Date(blk.endDate) > start));
         setDayBlocked(blocked);
 
         // Booking label comes from adminBookings (richer than publicCalendar)
         setDayWho(bookingLabelByDay.get(dayKey) ?? null);
-      } catch (e: any) {
-        setError(e?.error ?? e?.message ?? "Erreur");
+      } catch (e: unknown) {
+        setError(calendarError(e));
       } finally {
         setDayLoading(false);
       }
@@ -673,8 +683,8 @@ export function AdminCalendarPage() {
       });
       await reload();
       await loadDayFromDb(dayModalKey);
-    } catch (e: any) {
-      setError(e?.error ?? e?.message ?? "Erreur");
+    } catch (e: unknown) {
+      setError(calendarError(e));
     }
   };
 
@@ -696,8 +706,8 @@ export function AdminCalendarPage() {
       }
       await reload();
       await loadDayFromDb(dayModalKey);
-    } catch (e: any) {
-      setError(e?.error ?? e?.message ?? "Erreur");
+    } catch (e: unknown) {
+      setError(readApiError(e).code === "DATES_UNAVAILABLE" ? "Ces dates chevauchent une réservation." : calendarError(e));
     }
   };
 
@@ -772,8 +782,8 @@ export function AdminCalendarPage() {
       setPeriodSelectedYmd([]);
       setBlockReason("");
       await reload();
-    } catch (e: any) {
-      setError(e?.error ?? "Erreur");
+    } catch (e: unknown) {
+      setError(readApiError(e).code === "DATES_UNAVAILABLE" ? "Ces dates chevauchent une réservation." : calendarError(e));
     }
   };
 
@@ -789,8 +799,8 @@ export function AdminCalendarPage() {
       setPeriodSelectedYmd([]);
       setBlockReason("");
       await reload();
-    } catch (e: any) {
-      setError(e?.error ?? "Erreur");
+    } catch (e: unknown) {
+      setError(calendarError(e));
     }
   };
 
@@ -815,8 +825,8 @@ export function AdminCalendarPage() {
         });
       }
       await reload();
-    } catch (e: any) {
-      setError(e?.error ?? e?.message ?? "Erreur");
+    } catch (e: unknown) {
+      setError(calendarError(e));
     }
   };
 
@@ -834,8 +844,8 @@ export function AdminCalendarPage() {
     try {
       await api.adminSetBookingStatus(id, status);
       await reload();
-    } catch (e: any) {
-      setError(e?.error ?? "Erreur");
+    } catch (e: unknown) {
+      setError(calendarError(e));
     }
   };
 
@@ -916,10 +926,10 @@ export function AdminCalendarPage() {
       if (addForm.platformEnabled && platformFile) {
         try {
           await api.adminUploadBookingPlatformImage(result.booking.id, platformFile);
-        } catch (imageError: any) {
+        } catch (imageError: unknown) {
           setAddOpen(false);
           setAddNotice("Réservation ajoutée, mais l’image n’a pas été enregistrée.");
-          setError(addBookingError(String(imageError?.error ?? "")));
+          setError(addBookingError(readApiError(imageError).code));
           await reload();
           return;
         }
@@ -927,8 +937,8 @@ export function AdminCalendarPage() {
       setAddOpen(false);
       setAddNotice(result.clientCreated ? "Client créé et réservation ajoutée." : "Réservation ajoutée.");
       await reload();
-    } catch (e: any) {
-      setAddError(addBookingError(String(e?.error ?? "")));
+    } catch (e: unknown) {
+      setAddError(addBookingError(readApiError(e).code));
     } finally {
       setAddSaving(false);
     }
@@ -943,8 +953,8 @@ export function AdminCalendarPage() {
       if (bookingModalId === id) setBookingModalId(null);
       setProposal((prev) => (prev?.id === id ? null : prev));
       await reload();
-    } catch (e: any) {
-      setError(e?.error ?? "Erreur");
+    } catch (e: unknown) {
+      setError(calendarError(e));
     }
   };
 
@@ -962,8 +972,8 @@ export function AdminCalendarPage() {
         ? ` · copie ${res.owners.length > 1 ? "aux propriétaires" : "au propriétaire"} ${res.owners.join(", ")}`
         : "";
       setMailStatusById((prev) => ({ ...prev, [id]: `Mail envoyé à ${res.to}${owners}` }));
-    } catch (e: any) {
-      const code = e?.error ?? "Erreur";
+    } catch (e: unknown) {
+      const code = calendarError(e);
       const msg =
         code === "MAIL_DISABLED"
           ? "SMTP non configuré"
@@ -1014,8 +1024,8 @@ export function AdminCalendarPage() {
       });
       setMailStatusById((prev) => ({ ...prev, [proposal.id]: `Contre-proposition envoyée à ${res.to}` }));
       setProposal(null);
-    } catch (e: any) {
-      const code = e?.error ?? "Erreur";
+    } catch (e: unknown) {
+      const code = calendarError(e);
       const msg =
         code === "MAIL_DISABLED"
           ? "SMTP non configuré"
@@ -1071,7 +1081,7 @@ export function AdminCalendarPage() {
         phone: data.booking.user?.phone ?? "",
         residenceAddress: data.booking.user?.residenceAddress ?? "",
         platformEnabled: Boolean(platform),
-        platform: platform || DEFAULT_BOOKING_PLATFORM,
+        platform: isBookingPlatform(platform) ? platform : DEFAULT_BOOKING_PLATFORM,
         notes: data.booking.notes ?? "",
         hasImage: Boolean(data.booking.platformImageType)
       });
@@ -1126,7 +1136,7 @@ export function AdminCalendarPage() {
     }
   };
 
-  const openBookingModal = async (id: string) => {
+  const _openBookingModal = async (id: string) => {
     setError(null);
     setBookingModalId(id);
     setBookingLoading(true);
@@ -1134,8 +1144,8 @@ export function AdminCalendarPage() {
     try {
       const data = await api.adminBookingDetail(id);
       setBookingModalData(data);
-    } catch (e: any) {
-      setError(e?.error ?? e?.message ?? "Erreur");
+    } catch (e: unknown) {
+      setError(calendarError(e));
       setBookingModalId(null);
     } finally {
       setBookingLoading(false);
@@ -1150,7 +1160,7 @@ export function AdminCalendarPage() {
       if (s === "CANCELLED") return "annulé annule cancelled canceled";
       return s;
     };
-    const haystack = (b: any) => {
+    const haystack = (b: AdminBooking) => {
       const start = new Date(b.startDate);
       const end = new Date(b.endDate);
       const parts = [
@@ -1329,7 +1339,7 @@ export function AdminCalendarPage() {
               // Keep API data aligned with currently visible calendar range
               setVisibleRange({ from: arg.start.toISOString(), to: arg.end.toISOString() });
             }}
-            events={events as any}
+            events={events}
             eventDidMount={(info) => {
               // Ensure styling hooks are present even if FullCalendar ignores classNames on background events
               if (typeof info.event.id === "string" && info.event.id.startsWith("blk:")) {
@@ -2184,7 +2194,9 @@ export function AdminCalendarPage() {
                       className="sdg-input mt-2"
                       aria-label="Plateforme de location"
                       value={addForm.platform}
-                      onChange={(e) => setAddForm({ ...addForm, platform: e.target.value })}
+                      onChange={(e) => {
+                        if (isBookingPlatform(e.target.value)) setAddForm({ ...addForm, platform: e.target.value });
+                      }}
                     >
                       <optgroup label="Principales">
                         {MAIN_BOOKING_PLATFORMS.map((name) => (
@@ -2345,7 +2357,9 @@ export function AdminCalendarPage() {
                         className="sdg-input mt-2"
                         aria-label="Plateforme de location"
                         value={editForm.platform}
-                        onChange={(e) => setEditForm({ ...editForm, platform: e.target.value })}
+                        onChange={(e) => {
+                          if (isBookingPlatform(e.target.value)) setEditForm({ ...editForm, platform: e.target.value });
+                        }}
                       >
                         <optgroup label="Principales">
                           {MAIN_BOOKING_PLATFORMS.map((name) => (
@@ -2495,22 +2509,26 @@ export function AdminCalendarPage() {
 
                 <div className="rounded-2xl border border-slate-200 bg-white/60 p-4">
                   <div className="text-sm font-extrabold text-slate-900">Prix total</div>
-                  <div className="mt-2 text-sm text-slate-800">
+                    <div className="mt-2 text-sm text-slate-800">
                     <div>
                       <span className="font-semibold">Nuits:</span> {bookingModalData.pricing.nightsCount}
                     </div>
+                    {bookingModalData.pricing.priceOnRequest || bookingModalData.pricing.totalCents == null ? (
+                      <div className="mt-2 font-extrabold text-amber-900">Tarif sur demande</div>
+                    ) : (
+                      <>
                     <div className="mt-1">
                       <span className="font-semibold">Total (avant promo):</span>{" "}
-                      {(bookingModalData.pricing.totalBeforePromoCents / 100).toFixed(0)}€
+                      {((bookingModalData.pricing.totalBeforePromoCents ?? 0) / 100).toFixed(0)}€
                     </div>
                     <div className="mt-1">
-                      <span className="font-semibold">Promos jour:</span> -{(bookingModalData.pricing.totalPromoCents / 100).toFixed(0)}€
+                      <span className="font-semibold">Promos jour:</span> -{((bookingModalData.pricing.totalPromoCents ?? 0) / 100).toFixed(0)}€
                     </div>
                     <div className="mt-1">
                       <span className="font-semibold">Sous-total (après promos jour):</span>{" "}
                       {(
                         (bookingModalData.pricing.totalAfterDayPromosCents ??
-                          bookingModalData.pricing.totalBeforePromoCents - bookingModalData.pricing.totalPromoCents) /
+                          (bookingModalData.pricing.totalBeforePromoCents ?? 0) - (bookingModalData.pricing.totalPromoCents ?? 0)) /
                         100
                       ).toFixed(0)}€
                     </div>
@@ -2525,6 +2543,8 @@ export function AdminCalendarPage() {
                     <div className="mt-1 text-sm">
                       <span className="font-semibold">Sous-total séjour (nuits):</span> {(bookingModalData.pricing.totalCents / 100).toFixed(0)}€
                     </div>
+                      </>
+                    )}
                     {(bookingModalData.pricing.ancillaryFees ?? []).length > 0 ? (
                       <div className="mt-2 border-t border-slate-200/70 pt-2">
                         <div className="font-semibold">Frais annexes</div>
@@ -2541,7 +2561,9 @@ export function AdminCalendarPage() {
                       </div>
                     ) : null}
                     <div className="mt-2 text-base font-extrabold text-slate-900">
-                      Total: {((bookingModalData.pricing.grandTotalCents ?? bookingModalData.pricing.totalCents) / 100).toFixed(0)}€
+                      {bookingModalData.pricing.priceOnRequest || bookingModalData.pricing.totalCents == null
+                        ? "Total: tarif sur demande"
+                        : `Total: ${((bookingModalData.pricing.grandTotalCents ?? bookingModalData.pricing.totalCents) / 100).toFixed(0)}€`}
                     </div>
                   </div>
 
@@ -2557,16 +2579,20 @@ export function AdminCalendarPage() {
                           </tr>
                         </thead>
                         <tbody>
-                          {bookingModalData.pricing.nights.map((n: any) => (
+                          {bookingModalData.pricing.nights.map((n) => (
                             <tr key={n.day} className="border-b border-slate-200/60 last:border-b-0">
                               <td className="px-3 py-2 font-semibold text-slate-800">{n.day}</td>
-                              <td className="px-3 py-2 text-slate-800">{(n.priceCents / 100).toFixed(0)}€</td>
+                              <td className="px-3 py-2 text-slate-800">
+                                {n.missingConfig ? "tarif sur demande" : `${(n.priceCents / 100).toFixed(0)}€`}
+                              </td>
                               <td className="px-3 py-2 text-slate-800">
                                 {n.promoPercent ? `-${n.promoPercent}%` : "-"}
                                 {n.promoLabel ? ` ${n.promoLabel}` : ""}
                                 {n.missingConfig ? " (pas de config)" : ""}
                               </td>
-                              <td className="px-3 py-2 font-extrabold text-slate-900">{(n.finalCents / 100).toFixed(0)}€</td>
+                              <td className="px-3 py-2 font-extrabold text-slate-900">
+                                {n.missingConfig ? "tarif sur demande" : `${(n.finalCents / 100).toFixed(0)}€`}
+                              </td>
                             </tr>
                           ))}
                         </tbody>

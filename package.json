@@ -1,7 +1,10 @@
 {
   "name": "studio-des-grenadiers",
   "private": true,
-  "workspaces": ["frontend/*", "backend/*"],
+  "workspaces": [
+    "frontend/*",
+    "backend/*"
+  ],
   "scripts": {
     "dev": "concurrently -n API,WEB -c blue,green \"npm run dev -w @sdg/api\" \"npm run dev -w @sdg/web\"",
     "dev:api": "npm run dev -w @sdg/api",
@@ -9,12 +12,23 @@
     "build": "npm run prisma:generate -w @sdg/api && npm run build -w @sdg/api && npm run build -w @sdg/web",
     "build:api": "npm run prisma:generate -w @sdg/api && npm run build -w @sdg/api",
     "build:web": "npm run build -w @sdg/web",
+    "typecheck": "npm run typecheck -w @sdg/api && npm run typecheck -w @sdg/web",
+    "lint": "eslint .",
     "render:build:api": "npm install --include=dev && npm run build:api",
     "render:build:web": "npm install --include=dev && npm run build:web",
     "start": "npm run start -w @sdg/api",
     "start:api": "npm run start -w @sdg/api"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^9.2.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
+    "typescript-eslint": "^8.77.0"
+  },
+  "overrides": {
+    "deepmerge-ts": "8.0.2",
+    "effect": "3.22.6"
   }
 }

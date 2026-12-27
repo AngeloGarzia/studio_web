@@ -42,32 +42,42 @@ export class PricingService {
       for (let d = new Date(fromDate); d <= toDate; d.setUTCDate(d.getUTCDate() + 1)) {
         const day = d.toISOString().slice(0, 10);
         const cfg = byDay.get(day);
+        const missingConfig = !cfg;
         const priceCents = cfg?.priceCents ?? 0;
         const promoPercent = cfg?.promoPercent ?? null;
         const promoLabel = cfg?.promoLabel ?? null;
-        const promoCents = promoPercent ? Math.round((priceCents * promoPercent) / 100) : 0;
-        const finalCents = Math.max(0, priceCents - promoCents);
-        nights.push({ day, priceCents, promoPercent, promoLabel, promoCents, finalCents, missingConfig: !cfg });
+        const promoCents = !missingConfig && promoPercent ? Math.round((priceCents * promoPercent) / 100) : 0;
+        const finalCents = missingConfig ? 0 : Math.max(0, priceCents - promoCents);
+        nights.push({ day, priceCents, promoPercent, promoLabel, promoCents, finalCents, missingConfig });
       }
     }
 
-    const totalBeforePromoCents = nights.reduce((s, n) => s + n.priceCents, 0);
-    const totalPromoCents = nights.reduce((s, n) => s + n.promoCents, 0);
-    const totalAfterDayPromosCents = nights.reduce((s, n) => s + n.finalCents, 0);
+    const priceOnRequest = nights.some((n) => n.missingConfig);
+    const pricedNights = nights.filter((n) => !n.missingConfig);
+    const totalBeforePromoCents = priceOnRequest ? null : pricedNights.reduce((s, n) => s + n.priceCents, 0);
+    const totalPromoCents = priceOnRequest ? null : pricedNights.reduce((s, n) => s + n.promoCents, 0);
+    const totalAfterDayPromosCents = priceOnRequest ? null : pricedNights.reduce((s, n) => s + n.finalCents, 0);
 
     const stayPromoRules = await this.pricing.findAllStayPromoRules();
     const nightKeys = nights.map((n) => n.day);
-    const matchedRule = pickStayPromoRule(nightKeys, stayPromoRules);
-    const totalStayPromoCents = matchedRule
-      ? Math.round((totalAfterDayPromosCents * matchedRule.promoPercent) / 100)
-      : 0;
-    const totalCents = Math.max(0, totalAfterDayPromosCents - totalStayPromoCents);
+    const matchedRule = priceOnRequest ? null : pickStayPromoRule(nightKeys, stayPromoRules);
+    const totalStayPromoCents =
+      priceOnRequest || totalAfterDayPromosCents == null
+        ? null
+        : matchedRule
+          ? Math.round((totalAfterDayPromosCents * matchedRule.promoPercent) / 100)
+          : 0;
+    const totalCents =
+      priceOnRequest || totalAfterDayPromosCents == null || totalStayPromoCents == null
+        ? null
+        : Math.max(0, totalAfterDayPromosCents - totalStayPromoCents);
 
     return {
       nightsCount: nights.length,
       startKey,
       endKey: end.toISOString().slice(0, 10),
       nights,
+      priceOnRequest,
       totalBeforePromoCents,
       totalPromoCents,
       totalAfterDayPromosCents,
@@ -76,7 +86,7 @@ export class PricingService {
             ruleId: matchedRule.id,
             label: matchedRule.label,
             promoPercent: matchedRule.promoPercent,
-            promoCents: totalStayPromoCents,
+            promoCents: totalStayPromoCents ?? 0,
             minStayNights: matchedRule.minStayNights,
             validFrom: bookingNightKeyUtc(matchedRule.validFrom),
             validToInclusive: bookingNightKeyUtc(matchedRule.validToInclusive)
@@ -100,7 +110,7 @@ export class PricingService {
       ...pricing,
       ancillaryFees: feeRows,
       ancillaryTotalCents,
-      grandTotalCents: pricing.totalCents + ancillaryTotalCents
+      grandTotalCents: pricing.totalCents == null ? null : pricing.totalCents + ancillaryTotalCents
     };
   }
 }

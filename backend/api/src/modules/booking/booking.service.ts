@@ -8,6 +8,7 @@ import type { PricingService } from "../pricing/pricing.service.js";
 import type { AdminCreateBookingBody, AdminUpdateBookingBody, CreateBookingBody, ProposeBookingBody, PublicBookingRequestBody, SendQuittanceBody, SetBookingStatusBody } from "./booking.dto.js";
 import type { BookingRepository } from "./booking.repository.js";
 import type { AppRole } from "../../shared/roles.js";
+import { nightCount, parisTodayYmd, utcYmd } from "../../shared/parisDate.js";
 
 export class BookingService {
   constructor(
@@ -73,7 +74,11 @@ export class BookingService {
         lines.push("");
         lines.push("Estimation tarifaire hébergement (nuits, promos jour et promo séjour éventuelles):");
         lines.push(`  Nombre de nuits: ${p.nightsCount}`);
-        lines.push(`  Total hébergement estimé: ${(p.totalCents / 100).toFixed(2)} €`);
+        lines.push(
+          p.priceOnRequest || p.totalCents == null
+            ? "  Total hébergement estimé: tarif sur demande"
+            : `  Total hébergement estimé: ${(p.totalCents / 100).toFixed(2)} €`
+        );
         if (p.stayPromo) {
           lines.push(
             `  Promo séjour: ${p.stayPromo.promoPercent}%${p.stayPromo.label ? ` — ${p.stayPromo.label}` : ""}`
@@ -88,22 +93,36 @@ export class BookingService {
     return lines.join("\n");
   }
 
-  private async assertRangeAndAvailability(start: Date, end: Date, excludeBookingId?: string) {
+  private async assertRangeAndAvailability(
+    bookings: BookingRepository,
+    start: Date,
+    end: Date,
+    excludeBookingId?: string
+  ) {
     if (isNaN(start.getTime())) throw new AppError("INVALID_START", 400);
     if (isNaN(end.getTime())) throw new AppError("INVALID_END", 400);
     if (end <= start) throw new AppError("INVALID_RANGE", 400);
 
     const startKey = start.toISOString().slice(0, 10);
     const checkoutKey = end.toISOString().slice(0, 10);
-    const startCfg = await this.bookings.findDayConfigByDate(new Date(`${startKey}T00:00:00.000Z`));
+    const startCfg = await bookings.findDayConfigByDate(new Date(`${startKey}T00:00:00.000Z`));
     if (startCfg && !startCfg.arrivalAllowed) throw new AppError("ARRIVAL_NOT_ALLOWED", 409);
-    const checkoutCfg = await this.bookings.findDayConfigByDate(new Date(`${checkoutKey}T00:00:00.000Z`));
+    const checkoutCfg = await bookings.findDayConfigByDate(new Date(`${checkoutKey}T00:00:00.000Z`));
     if (checkoutCfg && !checkoutCfg.departureAllowed) throw new AppError("DEPARTURE_NOT_ALLOWED", 409);
 
-    const overlap = await this.bookings.findOverlappingBooking(start, end, excludeBookingId);
+    const overlap = await bookings.findOverlappingBooking(start, end, excludeBookingId);
     if (overlap) throw new AppError("DATES_UNAVAILABLE", 409);
-    const blockOverlap = await this.bookings.findOverlappingBlock(start, end);
+    const blockOverlap = await bookings.findOverlappingBlock(start, end);
     if (blockOverlap) throw new AppError("DATES_UNAVAILABLE", 409);
+  }
+
+  /** Règles des demandes publiques et clients. L’admin garde les séjours passés. */
+  private async assertGuestStayRules(start: Date, end: Date) {
+    const settings = await this.bookings.findSettings();
+    if (settings?.maintenanceMode) throw new AppError("MAINTENANCE_MODE", 409);
+    if (utcYmd(start) < parisTodayYmd()) throw new AppError("PAST_DATES", 400);
+    const minNights = settings?.minNights ?? 1;
+    if (nightCount(start, end) < minNights) throw new AppError("MIN_NIGHTS", 409);
   }
 
   async createPublicRequest(body: PublicBookingRequestBody) {
@@ -111,7 +130,8 @@ export class BookingService {
     const phoneClean = body.phone.trim();
     const start = new Date(body.startDate);
     const end = new Date(body.endDate);
-    await this.assertRangeAndAvailability(start, end);
+    await this.assertGuestStayRules(start, end);
+    await this.assertRangeAndAvailability(this.bookings, start, end);
 
     // Ne jamais rattacher une demande anonyme à un compte réel (anti-takeover).
     // Match email uniquement ; pas de match téléphone → compte existant.
@@ -138,15 +158,18 @@ export class BookingService {
     const feeRows = await this.ancillaryFees.loadActiveOrdered();
     const { ancillaryTotalCents, ancillarySnapshot } = ancillarySnapshotFromFees(feeRows);
 
-    const booking = await this.bookings.createBooking({
-      userId: client.id,
-      startDate: start,
-      endDate: end,
-      notes: body.notes,
-      equipment: body.equipment,
-      status: autoConfirm ? "CONFIRMED" : "PENDING",
-      ancillaryTotalCents,
-      ancillarySnapshot
+    const booking = await this.bookings.withLodgingLock(async (bookings) => {
+      await this.assertRangeAndAvailability(bookings, start, end);
+      return bookings.createBooking({
+        userId: client.id,
+        startDate: start,
+        endDate: end,
+        notes: body.notes,
+        equipment: body.equipment,
+        status: autoConfirm ? "CONFIRMED" : "PENDING",
+        ancillaryTotalCents,
+        ancillarySnapshot
+      });
     });
 
     const conv = await this.bookings.findOrCreateConversation(client.id);
@@ -198,22 +221,26 @@ export class BookingService {
   ) {
     const start = new Date(body.startDate);
     const end = new Date(body.endDate);
-    await this.assertRangeAndAvailability(start, end);
+    if (role === "CLIENT") await this.assertGuestStayRules(start, end);
+    await this.assertRangeAndAvailability(this.bookings, start, end);
 
     const settings = await this.bookings.findSettings();
     const autoConfirm = settings?.bookingAutoConfirm ?? false;
     const feeRows = await this.ancillaryFees.loadActiveOrdered();
     const { ancillaryTotalCents, ancillarySnapshot } = ancillarySnapshotFromFees(feeRows);
 
-    const booking = await this.bookings.createBooking({
-      userId,
-      startDate: start,
-      endDate: end,
-      notes: body.notes,
-      equipment: body.equipment,
-      status: autoConfirm ? "CONFIRMED" : "PENDING",
-      ancillaryTotalCents,
-      ancillarySnapshot
+    const booking = await this.bookings.withLodgingLock(async (bookings) => {
+      await this.assertRangeAndAvailability(bookings, start, end);
+      return bookings.createBooking({
+        userId,
+        startDate: start,
+        endDate: end,
+        notes: body.notes,
+        equipment: body.equipment,
+        status: autoConfirm ? "CONFIRMED" : "PENDING",
+        ancillaryTotalCents,
+        ancillarySnapshot
+      });
     });
 
     if (role === "CLIENT") {
@@ -274,7 +301,7 @@ export class BookingService {
   async createForClient(body: AdminCreateBookingBody) {
     const start = new Date(`${body.startDate}T00:00:00.000Z`);
     const end = new Date(`${body.endDate}T00:00:00.000Z`);
-    await this.assertRangeAndAvailability(start, end);
+    await this.assertRangeAndAvailability(this.bookings, start, end);
 
     const residenceProvided = body.residenceAddress !== undefined;
     const residenceAddress = body.residenceAddress?.trim() || null;
@@ -288,15 +315,18 @@ export class BookingService {
 
     const feeRows = await this.ancillaryFees.loadActiveOrdered();
     const { ancillaryTotalCents, ancillarySnapshot } = ancillarySnapshotFromFees(feeRows);
-    const booking = await this.bookings.createBooking({
-      userId: resolved.user.id,
-      startDate: start,
-      endDate: end,
-      notes: body.notes,
-      platform: body.platform ?? null,
-      status: "CONFIRMED",
-      ancillaryTotalCents,
-      ancillarySnapshot
+    const booking = await this.bookings.withLodgingLock(async (bookings) => {
+      await this.assertRangeAndAvailability(bookings, start, end);
+      return bookings.createBooking({
+        userId: resolved.user.id,
+        startDate: start,
+        endDate: end,
+        notes: body.notes,
+        platform: body.platform ?? null,
+        status: "CONFIRMED",
+        ancillaryTotalCents,
+        ancillarySnapshot
+      });
     });
 
     const conv = await this.bookings.findOrCreateConversation(resolved.user.id);
@@ -339,7 +369,7 @@ export class BookingService {
     if (!existing) throw new AppError("NOT_FOUND", 404);
     const start = new Date(`${body.startDate}T00:00:00.000Z`);
     const end = new Date(`${body.endDate}T00:00:00.000Z`);
-    await this.assertRangeAndAvailability(start, end, id);
+    await this.assertRangeAndAvailability(this.bookings, start, end, id);
     if (existing.user) {
       await this.applyClientProfile(existing.user.id, {
         residenceAddress: body.residenceAddress !== undefined ? body.residenceAddress.trim() || null : undefined,
@@ -351,12 +381,15 @@ export class BookingService {
       }
     }
     const platform = body.platform === undefined ? existing.platform : body.platform;
-    await this.bookings.updateBooking(id, {
-      startDate: start,
-      endDate: end,
-      notes: body.notes?.trim() || null,
-      platform,
-      clearPlatformImage: !platform
+    await this.bookings.withLodgingLock(async (bookings) => {
+      await this.assertRangeAndAvailability(bookings, start, end, id);
+      await bookings.updateBooking(id, {
+        startDate: start,
+        endDate: end,
+        notes: body.notes?.trim() || null,
+        platform,
+        clearPlatformImage: !platform
+      });
     });
     return { ok: true as const };
   }
@@ -454,7 +487,14 @@ export class BookingService {
   }
 
   async setStatus(id: string, body: SetBookingStatusBody) {
-    const updated = await this.bookings.updateStatus(id, body.status);
+    const updated = await this.bookings.withLodgingLock(async (bookings) => {
+      const existing = await bookings.findByIdWithUser(id);
+      if (!existing) throw new AppError("NOT_FOUND", 404);
+      if (body.status === "PENDING" || body.status === "CONFIRMED") {
+        await this.assertRangeAndAvailability(bookings, existing.startDate, existing.endDate, id);
+      }
+      return bookings.updateStatus(id, body.status);
+    });
     const detail = await this.bookings.findByIdWithUser(id);
     if (detail?.user?.email) {
       this.mail.notifyBookingStatusChanged({
@@ -498,8 +538,10 @@ export class BookingService {
         ancillaryTotalCents: detail.ancillaryTotalCents,
         copies
       });
-    } catch (e: any) {
-      if (e?.name === "MAIL_DISABLED" || e?.message === "MAIL_DISABLED") {
+    } catch (e: unknown) {
+      const name = e && typeof e === "object" && "name" in e ? String((e as { name: unknown }).name) : "";
+      const message = e instanceof Error ? e.message : "";
+      if (name === "MAIL_DISABLED" || message === "MAIL_DISABLED") {
         throw new AppError("MAIL_DISABLED", 503);
       }
       throw new AppError("MAIL_SEND_FAILED", 502);
@@ -629,7 +671,7 @@ export class BookingService {
     const ancillaryFees = Array.isArray(snap) ? snap : [];
     const ancillaryTotalCents =
       booking.ancillaryTotalCents ?? ancillaryFees.reduce((s, x) => s + (x.priceCents ?? 0), 0);
-    const grandTotalCents = pricing.totalCents + ancillaryTotalCents;
+    const grandTotalCents = pricing.totalCents == null ? null : pricing.totalCents + ancillaryTotalCents;
 
     return {
       booking,

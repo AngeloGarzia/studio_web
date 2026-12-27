@@ -1,5 +1,46 @@
 import React from "react";
-import { api } from "../../lib/api";
+import { api, parseSocialLinks, readApiError, type AdminSettings, type SocialLink } from "../../lib/api";
+
+type SettingsForm = {
+  studioName: string;
+  heroPoints: string;
+  ownerName: string;
+  address: string;
+  city: string;
+  phone: string;
+  publicEmail: string;
+  lodgingType: string;
+  surfaceM2: string | number;
+  socialLinks: SocialLink[];
+  equipments: string[];
+  minNights: number | string;
+  checkInTime: string;
+  checkOutTime: string;
+  bookingAutoConfirm: boolean;
+  maintenanceMode: boolean;
+};
+
+function formFromSettings(prev: SettingsForm, s: AdminSettings): SettingsForm {
+  return {
+    ...prev,
+    studioName: s.studioName ?? prev.studioName,
+    heroPoints: s.heroPoints ?? prev.heroPoints,
+    ownerName: s.ownerName ?? "",
+    address: s.address ?? "",
+    city: s.city ?? "",
+    phone: s.phone ?? "",
+    publicEmail: s.publicEmail ?? "",
+    lodgingType: s.lodgingType ?? "",
+    surfaceM2: s.surfaceM2 ?? "",
+    socialLinks: parseSocialLinks(s.socialLinks),
+    equipments: Array.isArray(s.equipments) ? s.equipments : [],
+    minNights: s.minNights ?? prev.minNights,
+    checkInTime: s.checkInTime ?? "",
+    checkOutTime: s.checkOutTime ?? "",
+    bookingAutoConfirm: Boolean(s.bookingAutoConfirm),
+    maintenanceMode: Boolean(s.maintenanceMode)
+  };
+}
 
 type AncillaryFeeRow = { id: string; label: string; priceCents: number; sortOrder: number; active: boolean };
 
@@ -146,8 +187,8 @@ function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: 
         active
       });
       onDone();
-    } catch (e: any) {
-      setMsg(e?.error ?? "Erreur");
+    } catch (e: unknown) {
+      setMsg(readApiError(e).code || "Erreur");
     }
   };
 
@@ -157,8 +198,8 @@ function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: 
     try {
       await api.adminDeleteAncillaryFee(row.id);
       onDone();
-    } catch (e: any) {
-      setMsg(e?.error ?? "Erreur");
+    } catch (e: unknown) {
+      setMsg(readApiError(e).code || "Erreur");
     }
   };
 
@@ -196,7 +237,7 @@ function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: 
 }
 
 export function AdminSettingsPage() {
-  const [model, setModel] = React.useState<any>({
+  const [model, setModel] = React.useState<SettingsForm>({
     studioName: "Studio des Grenadiers",
     heroPoints:
       "Réservations en direct propriétaire\nPrise de contact téléphonique\nContrat et bail envoyés par la poste\n100 % humain",
@@ -270,7 +311,7 @@ export function AdminSettingsPage() {
       .filter(Boolean)
       .join(", ");
     await api.adminSaveSettings({ ownerName: ownerName || null });
-    setModel((prev: { ownerName?: string }) => ({ ...prev, ownerName }));
+    setModel((prev) => ({ ...prev, ownerName }));
   };
 
   const changeRentalKind = async (next: RentalKind) => {
@@ -327,10 +368,7 @@ export function AdminSettingsPage() {
     void (async () => {
       const s = await api.adminGetSettings().catch(() => null);
       if (s) {
-        setModel((prev: any) => ({
-          ...prev,
-          ...s
-        }));
+        setModel((prev) => formFromSettings(prev, s));
       }
     })();
   }, []);
@@ -374,25 +412,13 @@ export function AdminSettingsPage() {
       });
       const s = await api.adminGetSettings().catch(() => null);
       if (s) {
-        setModel((prev: any) => ({
-          ...prev,
-          ...s,
-          ownerName: s.ownerName ?? "",
-          address: s.address ?? "",
-          city: s.city ?? "",
-          phone: s.phone ?? "",
-          publicEmail: s.publicEmail ?? "",
-          lodgingType: s.lodgingType ?? "",
-          surfaceM2: s.surfaceM2 ?? "",
-          checkInTime: s.checkInTime ?? "",
-          checkOutTime: s.checkOutTime ?? "",
-          socialLinks: Array.isArray(s.socialLinks) ? s.socialLinks : []
-        }));
+        setModel((prev) => formFromSettings(prev, s));
       }
       setStatus("Enregistré.");
-    } catch (e: any) {
-      const issue = Array.isArray(e?.issues) && e.issues[0] ? `${e.issues[0].path?.join(".")}: ${e.issues[0].message}` : null;
-      setStatus(`Erreur: ${issue ?? e?.error ?? "UNKNOWN"}`);
+    } catch (e: unknown) {
+      const parsed = readApiError(e);
+      const issue = parsed.issues[0] ? `${parsed.issues[0].path?.join(".")}: ${parsed.issues[0].message}` : null;
+      setStatus(`Erreur: ${issue ?? parsed.code ?? "UNKNOWN"}`);
     }
   };
 
@@ -601,13 +627,13 @@ export function AdminSettingsPage() {
               </div>
             </div>
             <div className="mt-3 space-y-2">
-              {(model.socialLinks ?? []).map((l: any, idx: number) => (
+              {(model.socialLinks ?? []).map((l, idx) => (
                 <div key={idx} className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-white/60 p-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="text-sm font-semibold text-slate-900">{l?.label ?? "Lien"}</div>
                   <div className="text-sm text-slate-700">{l?.url ?? ""}</div>
                   <button
                     className="sdg-btn-danger"
-                    onClick={() => setModel({ ...model, socialLinks: (model.socialLinks ?? []).filter((_: any, i: number) => i !== idx) })}
+                    onClick={() => setModel({ ...model, socialLinks: (model.socialLinks ?? []).filter((_, i) => i !== idx) })}
                     type="button"
                   >
                     Supprimer
@@ -717,8 +743,8 @@ export function AdminSettingsPage() {
                     setNewAncSort("0");
                     await reloadAncillaryFees();
                     setAncillaryStatus("Frais ajouté.");
-                  } catch (e: any) {
-                    setAncillaryStatus(e?.error ?? "Erreur");
+                  } catch (e: unknown) {
+                    setAncillaryStatus(readApiError(e).code || "Erreur");
                   }
                 }}
               >

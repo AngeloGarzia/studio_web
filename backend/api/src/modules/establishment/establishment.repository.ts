@@ -637,7 +637,10 @@ export class PrismaEstablishmentRepository {
   }
 
   updateUserPassword(userId: string, passwordHash: string) {
-    return this.prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash, sessionVersion: { increment: 1 } }
+    });
   }
 
   setPasswordSetup(userId: string, tokenHash: string, expires: Date) {
@@ -649,9 +652,23 @@ export class PrismaEstablishmentRepository {
 
   updateUserAccount(
     userId: string,
-    data: { email: string; profileName: string | null; phone: string | null; role: AppRole; passwordHash?: string }
+    data: {
+      email: string;
+      profileName: string | null;
+      phone: string | null;
+      role: AppRole;
+      passwordHash?: string;
+      invalidateSessions?: boolean;
+    }
   ) {
-    return this.prisma.user.update({ where: { id: userId }, data });
+    const { invalidateSessions, ...fields } = data;
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...fields,
+        ...(invalidateSessions ? { sessionVersion: { increment: 1 } } : {})
+      }
+    });
   }
 
   activate(userId: string, establishmentId: string) {

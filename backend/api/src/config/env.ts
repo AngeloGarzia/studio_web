@@ -5,6 +5,8 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().default(4000),
   /** Origine(s) du front. Plusieurs URLs séparées par des virgules (CORS). La 1re sert aux liens mails. */
   APP_ORIGIN: z.string().default("http://localhost:5173"),
+  /** Nombre de proxys de confiance (Express `trust proxy`). 0 en local. */
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(16),
@@ -29,7 +31,6 @@ const EnvSchema = z.object({
     const t = v.trim();
     if (!t) return undefined;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) {
-      // eslint-disable-next-line no-console
       console.warn(`[env] MAIL_SENDER ignoré (pas un email valide): "${t}"`);
       return undefined;
     }
@@ -65,7 +66,6 @@ export type Env = z.infer<typeof EnvSchema>;
 export function getEnv(): Env {
   const parsed = EnvSchema.safeParse(process.env);
   if (!parsed.success) {
-    // eslint-disable-next-line no-console
     console.error(parsed.error.flatten().fieldErrors);
     throw new Error("Invalid environment variables");
   }

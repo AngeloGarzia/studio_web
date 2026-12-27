@@ -1,4 +1,4 @@
-import { asyncHandler, routeParam } from "../../shared/http.js";
+import { AppError, asyncHandler, routeParam } from "../../shared/http.js";
 import { UpdatePortfolioBodySchema, UploadPortfolioBodySchema } from "./portfolio.dto.js";
 import type { PortfolioService } from "./portfolio.service.js";
 
@@ -14,8 +14,11 @@ export class PortfolioController {
     const obj = await this.portfolio.getPublicStream(routeParam(req, "id"), variant);
     if (obj.ContentType) res.setHeader("Content-Type", obj.ContentType);
     res.setHeader("Cache-Control", "public, max-age=3600");
-    // @ts-expect-error Body is a stream in Node
-    return obj.Body.pipe(res);
+    const body = obj.Body;
+    if (!body || typeof body !== "object" || !("pipe" in body) || typeof body.pipe !== "function") {
+      throw new AppError("NOT_FOUND", 404);
+    }
+    return body.pipe(res);
   });
 
   listAdmin = asyncHandler(async (_req, res) => {

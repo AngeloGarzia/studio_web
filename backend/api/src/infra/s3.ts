@@ -11,7 +11,7 @@ import { getEnv } from "../config/env.js";
 
 /** Abstraction stockage objets — les services dépendent de cette interface, pas du SDK S3. */
 export interface ObjectStorage {
-  presignPutObject(key: string, contentType: string): Promise<{ uploadUrl: string }>;
+  presignPutObject(key: string, contentType: string, contentLength: number): Promise<{ uploadUrl: string }>;
   deleteObject(key: string): Promise<void>;
   getObjectStream(key: string): Promise<{ ContentType?: string; Body?: unknown }>;
   putObjectBuffer(key: string, body: Buffer, contentType: string): Promise<void>;
@@ -44,13 +44,14 @@ export function getS3Client() {
   });
 }
 
-export async function presignPutObject(key: string, contentType: string) {
+export async function presignPutObject(key: string, contentType: string, contentLength: number) {
   const env = requireS3();
   const s3 = getS3Client();
   const cmd = new PutObjectCommand({
     Bucket: env.S3_BUCKET!,
     Key: key,
-    ContentType: contentType
+    ContentType: contentType,
+    ContentLength: contentLength
   });
   const uploadUrl = await getSignedUrl(s3, cmd, { expiresIn: 60 * 10 });
   return { uploadUrl };

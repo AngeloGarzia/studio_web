@@ -36,6 +36,11 @@ export function rateLimit(opts: { windowMs: number; max: number; prefix: string;
   };
 }
 
+/** Vide les compteurs (tests). */
+export function resetRateLimitBuckets() {
+  buckets.clear();
+}
+
 /** Nettoyage occasionnel pour éviter la croissance infinie en mémoire. */
 setInterval(() => {
   const now = Date.now();

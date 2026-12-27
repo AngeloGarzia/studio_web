@@ -8,7 +8,7 @@ import multiMonthPlugin from "@fullcalendar/multimonth";
 import { EstablishmentsMap } from "../components/EstablishmentsMap";
 import { PeekCarousel } from "../components/PeekCarousel";
 import { RingCarousel } from "../components/RingCarousel";
-import { api, mediaUrl } from "../lib/api";
+import { api, mediaUrl, readApiError, type PublicSettings } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { isManagerRole } from "../lib/roles";
 
@@ -74,12 +74,12 @@ function NoEntryIcon({ title, className }: { title: string; className: string })
     <svg
       aria-label={title}
       role="img"
-      title={title}
       viewBox="0 0 24 24"
       className={`h-3.5 w-3.5 shrink-0 md:h-4 md:w-4 ${className}`}
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
+      <title>{title}</title>
       <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" />
       <path d="M7.5 16.5L16.5 7.5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
     </svg>
@@ -156,14 +156,6 @@ function eachNightInclusive(aYmd: string, bYmd: string): string[] {
   return nights;
 }
 
-/** Affichage type 02/06/26 (JJ/MM/AA) à partir d'une date YYYY-MM-DD ou ISO. */
-function formatJjMmAa(isoDateStr: string): string {
-  const ymd = isoDateStr.slice(0, 10);
-  const d = new Date(`${ymd}T12:00:00.000Z`);
-  if (!Number.isFinite(d.getTime())) return ymd;
-  return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "2-digit", timeZone: "UTC" });
-}
-
 /** JJ/MM/AAAA (UTC), cohérent avec les nuits stockées à minuit UTC. */
 function formatDdMmYyyyUtc(isoDateStr: string): string {
   const ymd = isoDateStr.slice(0, 10);
@@ -175,6 +167,21 @@ function formatDdMmYyyyUtc(isoDateStr: string): string {
 /** Affiche des centimes comme euros entiers (arrondi comme ailleurs sur le site). */
 function centsAsEuroIntegerStr(cents: number): string {
   return (Math.round(cents) / 100).toFixed(0);
+}
+
+function bookingRequestError(code: unknown): string {
+  if (code === "ACCOUNT_EXISTS_LOGIN_REQUIRED") {
+    return "Un compte existe déjà avec cet email. Connecte-toi pour réserver, ou utilise une autre adresse.";
+  }
+  if (code === "RATE_LIMITED") return "Trop de demandes. Réessaie dans quelques minutes.";
+  if (code === "DATES_UNAVAILABLE") return "Ces dates ne sont plus disponibles.";
+  if (code === "PAST_DATES") return "Les dates passées ne peuvent pas être demandées.";
+  if (code === "MIN_NIGHTS") return "Ce séjour est plus court que la durée minimale du logement.";
+  if (code === "MAINTENANCE_MODE") return "Les réservations sont temporairement suspendues.";
+  if (code === "ARRIVAL_NOT_ALLOWED") return "L’arrivée n’est pas autorisée ce jour.";
+  if (code === "DEPARTURE_NOT_ALLOWED") return "Le départ n’est pas autorisé ce jour.";
+  if (typeof code === "string" && code.trim()) return code;
+  return "La demande n’a pas pu être envoyée.";
 }
 
 export function HomePage() {
@@ -204,7 +211,7 @@ export function HomePage() {
   const [bookingOpen, setBookingOpen] = React.useState(false);
   const calRef = React.useRef<FullCalendar | null>(null);
   const demandeRef = React.useRef<HTMLDivElement>(null);
-  const [settings, setSettings] = React.useState<any>(null);
+  const [settings, setSettings] = React.useState<PublicSettings | null>(null);
   const heroPoints = String(
     settings?.heroPoints ??
       "Réservations en direct propriétaire\nPrise de contact téléphonique\nContrat et bail envoyés par la poste\n100 % humain"
@@ -359,10 +366,10 @@ export function HomePage() {
       setSettings(s);
       const c = await api.publicCalendar();
       if (cancelled) return;
-      setCal(c as any);
-      const p = (await api.publicPortfolio()) as any[];
+      setCal(c);
+      const p = await api.publicPortfolio();
       if (cancelled) return;
-      setPortfolio(p as any);
+      setPortfolio(p);
       try {
         const promos = await api.publicStayPromoRules();
         if (!cancelled) setStayPromos(Array.isArray(promos) ? promos : []);
@@ -380,15 +387,12 @@ export function HomePage() {
     const mql = window.matchMedia("(min-width: 768px)");
     const onChange = () => setWide(mql.matches);
     onChange();
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (typeof mql.addEventListener === "function") {
       mql.addEventListener("change", onChange);
       return () => mql.removeEventListener("change", onChange);
     }
     // Safari fallback
-    // eslint-disable-next-line deprecation/deprecation
     mql.addListener(onChange);
-    // eslint-disable-next-line deprecation/deprecation
     return () => mql.removeListener(onChange);
   }, []);
 
@@ -708,6 +712,19 @@ export function HomePage() {
       setError("La période doit inclure uniquement des nuitées avec tarif affiché.");
       return;
     }
+    if (settings?.maintenanceMode) {
+      setError("Les réservations sont temporairement suspendues.");
+      return;
+    }
+    const minNights = Number(settings?.minNights ?? 1);
+    if (Number.isFinite(minNights) && bookedNights.length < minNights) {
+      setError(
+        minNights <= 1
+          ? "Ce séjour est plus court que la durée minimale du logement."
+          : `Ce logement demande au moins ${minNights} nuits.`
+      );
+      return;
+    }
     const isClientAuthed = state.status === "authed" && state.me.role === "CLIENT";
     if (!isClientAuthed) {
       if (!guestName.trim() || !guestEmail.trim() || !guestPhone.trim()) {
@@ -748,25 +765,16 @@ export function HomePage() {
       setGuestEmail("");
       setGuestPhone("");
       const c = await api.publicCalendar();
-      setCal(c as any);
+      setCal(c);
       await refresh();
-    } catch (e: any) {
-      if (e?.error === "ACCOUNT_EXISTS_LOGIN_REQUIRED") {
-        setError("Un compte existe déjà avec cet email. Connecte-toi pour réserver, ou utilise une autre adresse.");
-        setSubmitting(false);
-        return;
-      }
-      if (e?.error === "RATE_LIMITED") {
-        setError("Trop de demandes. Réessaie dans quelques minutes.");
-        setSubmitting(false);
-        return;
-      }
-      if (Array.isArray(e?.issues) && e.issues.length) {
-        const first = e.issues[0];
+    } catch (e: unknown) {
+      const parsed = readApiError(e);
+      if (parsed.issues.length) {
+        const first = parsed.issues[0];
         const where = first?.path?.length ? ` (${first.path.join(".")})` : "";
         setError(`${first?.message ?? "Validation invalide"}${where}`);
       } else {
-        setError(e?.error ?? "Erreur");
+        setError(bookingRequestError(parsed.code));
       }
     } finally {
       setSubmitting(false);
@@ -944,6 +952,15 @@ export function HomePage() {
           </ul>
         ) : null}
 
+        {settings?.maintenanceMode ? (
+          <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
+            Les réservations sont temporairement suspendues. Le calendrier reste consultable.
+          </div>
+        ) : null}
+        {Number(settings?.minNights) > 1 ? (
+          <p className="mt-3 text-sm text-slate-600">Séjour minimum : {Number(settings?.minNights)} nuits.</p>
+        ) : null}
+
         {stayPromos.length > 0 ? (
           <div className="sdg-card mt-6 border-emerald-200/70 bg-gradient-to-br from-emerald-50/90 via-white to-sun-50/40 p-4 md:p-5">
             <div className="sdg-promo-hero-title px-1">Promotion sur la durée du séjour</div>
@@ -1047,7 +1064,7 @@ export function HomePage() {
             selectable={false}
             dateClick={onDateClick}
             datesSet={onCalendarDatesSet}
-            events={events as any}
+            events={events}
             validRange={{
               start: (() => {
                 const d = new Date();
@@ -1062,10 +1079,10 @@ export function HomePage() {
               const d = new Date(arg.date);
               d.setHours(0, 0, 0, 0);
               const cellYmd = fcCellYmd(arg);
-              const pickingCheckout = !select && Boolean(clickStart);
+              const pickingCheckout = !select && clickStart != null;
               const checkoutBoundaryYmd = pickingCheckout && clickStart ? maxCheckoutHintYmd(clickStart) : null;
               const isCheckoutBoundary =
-                Boolean(checkoutBoundaryYmd && checkoutBoundaryYmd === cellYmd && checkoutBoundaryYmd > clickStart);
+                Boolean(checkoutBoundaryYmd && checkoutBoundaryYmd === cellYmd && clickStart != null && checkoutBoundaryYmd > clickStart);
 
               if (blockedByDay.has(cellYmd)) classes.push("sdg-blocked-day");
               const st = bookingStatusByDay.get(cellYmd);
@@ -1081,10 +1098,10 @@ export function HomePage() {
             dayCellContent={(arg) => {
               const cellYmd = fcCellYmd(arg);
               const bookingSt = bookingStatusByDay.get(cellYmd);
-              const pickingCheckout = !select && Boolean(clickStart);
+              const pickingCheckout = !select && clickStart != null;
               const checkoutBoundaryYmd = pickingCheckout && clickStart ? maxCheckoutHintYmd(clickStart) : null;
               const isCheckoutBoundary =
-                Boolean(checkoutBoundaryYmd && checkoutBoundaryYmd === cellYmd && checkoutBoundaryYmd > clickStart);
+                Boolean(checkoutBoundaryYmd && checkoutBoundaryYmd === cellYmd && clickStart != null && checkoutBoundaryYmd > clickStart);
 
               const hidePrice = blockedByDay.has(cellYmd) || bookingSt != null;
               const priceCents = hidePrice ? undefined : priceByDay.get(cellYmd);
@@ -1220,39 +1237,40 @@ export function HomePage() {
                     <span className="font-semibold">Nuitées :</span> {pricingPreview.nightsCount}
                   </div>
                 </div>
-                {pricingPreview.nights.some((n) => n.missingConfig) ? (
+                {pricingPreview.priceOnRequest || pricingPreview.nights.some((n) => n.missingConfig) ? (
                   <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950">
-                    Certaines dates n’ont pas encore de tarif renseigné : le montant peut être sous-estimé.
+                    Tarif sur demande : une ou plusieurs nuits n’ont pas encore de prix.
                   </div>
                 ) : null}
 
-                {(pricingPreview.totalPromoCents > 0 ||
+                {!pricingPreview.priceOnRequest &&
+                ((pricingPreview.totalPromoCents ?? 0) > 0 ||
                   (pricingPreview.stayPromo && (pricingPreview.totalStayPromoCents ?? 0) > 0)) ? (
                   <div className="mt-4 rounded-xl border border-emerald-200/90 bg-emerald-50/60 px-3 py-2.5">
                     <div className="text-xs font-extrabold uppercase tracking-wide text-emerald-950/90">Promotions</div>
                     <ul className="mt-2 space-y-1.5 text-sm text-slate-800">
-                      {pricingPreview.totalPromoCents > 0 ? (
+                      {(pricingPreview.totalPromoCents ?? 0) > 0 ? (
                         <li className="flex justify-between gap-2">
                           <span>Promotions calendrier (nuits)</span>
                           <span className="shrink-0 font-extrabold tabular-nums text-emerald-800">
-                            −{centsAsEuroIntegerStr(pricingPreview.totalPromoCents)} €
+                            −{centsAsEuroIntegerStr(pricingPreview.totalPromoCents ?? 0)} €
                           </span>
                         </li>
                       ) : null}
-                      {pricingPreview.stayPromo && pricingPreview.totalStayPromoCents > 0 ? (
+                      {pricingPreview.stayPromo && (pricingPreview.totalStayPromoCents ?? 0) > 0 ? (
                         <li className="flex justify-between gap-2">
                           <span>
                             Promo séjour ({pricingPreview.stayPromo.promoPercent}%
                             {pricingPreview.stayPromo.label ? ` · ${pricingPreview.stayPromo.label}` : ""})
                           </span>
                           <span className="shrink-0 font-extrabold tabular-nums text-emerald-800">
-                            −{centsAsEuroIntegerStr(pricingPreview.stayPromo.promoCents)} €
+                            −{centsAsEuroIntegerStr(pricingPreview.stayPromo.promoCents ?? 0)} €
                           </span>
                         </li>
                       ) : null}
                     </ul>
                   </div>
-                ) : (
+                ) : pricingPreview.priceOnRequest ? null : (
                   <p className="mt-3 text-sm text-slate-600">Aucune promotion appliquée sur cette période.</p>
                 )}
 
@@ -1271,10 +1289,16 @@ export function HomePage() {
                 ) : null}
 
                 <div className="mt-4 flex flex-wrap items-baseline justify-end gap-x-3 gap-y-1 border-t border-slate-200/80 pt-4">
-                  {(pricingPreview.ancillaryTotalCents ?? 0) > 0 ? (
+                  {pricingPreview.priceOnRequest || pricingPreview.totalCents == null ? (
+                    <div className="w-full text-right">
+                      <div className="text-[12px] font-extrabold uppercase tracking-wide text-slate-500">Total estimé</div>
+                      <div className="text-2xl font-extrabold text-slate-900">Tarif sur demande</div>
+                    </div>
+                  ) : (pricingPreview.ancillaryTotalCents ?? 0) > 0 ? (
                     <div className="w-full space-y-2 text-right">
                       <div className="flex flex-wrap items-baseline justify-end gap-x-3 gap-y-1">
-                        {pricingPreview.totalCents < pricingPreview.totalBeforePromoCents ? (
+                        {pricingPreview.totalBeforePromoCents != null &&
+                        pricingPreview.totalCents < pricingPreview.totalBeforePromoCents ? (
                           <span className="text-lg font-semibold tabular-nums text-slate-400 line-through decoration-slate-400">
                             {centsAsEuroIntegerStr(pricingPreview.totalBeforePromoCents)} €
                           </span>
@@ -1295,7 +1319,8 @@ export function HomePage() {
                     </div>
                   ) : (
                     <>
-                      {pricingPreview.totalCents < pricingPreview.totalBeforePromoCents ? (
+                      {pricingPreview.totalBeforePromoCents != null &&
+                      pricingPreview.totalCents < pricingPreview.totalBeforePromoCents ? (
                         <span className="text-xl font-semibold tabular-nums text-slate-400 line-through decoration-slate-400">
                           {centsAsEuroIntegerStr(pricingPreview.totalBeforePromoCents)} €
                         </span>
@@ -1354,10 +1379,10 @@ export function HomePage() {
                   <button
                     type="button"
                     className="sdg-btn-primary disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={submitting}
+                    disabled={submitting || Boolean(settings?.maintenanceMode)}
                     onClick={() => void submit()}
                   >
-                    Envoyer la demande
+                    {settings?.maintenanceMode ? "Réservations suspendues" : "Envoyer la demande"}
                   </button>
                   <button type="button" className="sdg-btn-soft" onClick={cancelHomeCalendarSelection}>
                     Annuler

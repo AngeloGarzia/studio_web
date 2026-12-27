@@ -1,10 +1,13 @@
 import type { Booking, BookingStatus, Prisma, PrismaClient, User } from "@prisma/client";
 import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
+import { isExclusionViolation, lockLodging } from "../../shared/lodgingLock.js";
 
 type BookingView = Omit<Booking, "platformImage">;
+type DbClient = PrismaClient | Prisma.TransactionClient;
 
 export interface BookingRepository {
+  withLodgingLock<T>(fn: (bookings: BookingRepository) => Promise<T>): Promise<T>;
   findDayConfigByDate(date: Date): Promise<{ arrivalAllowed: boolean; departureAllowed: boolean } | null>;
   findOverlappingBooking(start: Date, end: Date, excludeId?: string): Promise<{ id: string } | null>;
   findOverlappingBlock(start: Date, end: Date): Promise<{ id: string } | null>;
@@ -33,7 +36,7 @@ export interface BookingRepository {
     residenceAddress?: string | null;
   }): Promise<User>;
   updateUser(id: string, data: Record<string, unknown>): Promise<User>;
-  findSettings(): Promise<{ bookingAutoConfirm: boolean } | null>;
+  findSettings(): Promise<{ bookingAutoConfirm: boolean; minNights: number; maintenanceMode: boolean } | null>;
   createBooking(data: {
     userId: string;
     startDate: Date;
@@ -85,8 +88,21 @@ export interface BookingRepository {
   >;
 }
 
+function rethrowOverlap(error: unknown): never {
+  if (isExclusionViolation(error)) throw new AppError("DATES_UNAVAILABLE", 409);
+  throw error;
+}
+
 export class PrismaBookingRepository implements BookingRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: DbClient) {}
+
+  async withLodgingLock<T>(fn: (bookings: BookingRepository) => Promise<T>): Promise<T> {
+    if (!("$transaction" in this.prisma)) return fn(this);
+    return this.prisma.$transaction(async (tx) => {
+      await lockLodging(tx, currentEstablishmentId());
+      return fn(new PrismaBookingRepository(tx));
+    });
+  }
 
   findDayConfigByDate(date: Date) {
     return this.prisma.dayConfig
@@ -117,7 +133,6 @@ export class PrismaBookingRepository implements BookingRepository {
   }
 
   findUserByEmailInsensitive(email: string) {
-    // Les emails sont stockés en minuscules ; findUnique + fallback insensitive.
     return this.prisma.user
       .findUnique({ where: { email } })
       .then((u) => u ?? this.prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } }))
@@ -167,10 +182,12 @@ export class PrismaBookingRepository implements BookingRepository {
     const s = await this.prisma.siteSettings.findUnique({
       where: { establishmentId: currentEstablishmentId() }
     });
-    return s ? { bookingAutoConfirm: s.bookingAutoConfirm } : null;
+    return s
+      ? { bookingAutoConfirm: s.bookingAutoConfirm, minNights: s.minNights, maintenanceMode: s.maintenanceMode }
+      : null;
   }
 
-  createBooking(data: {
+  async createBooking(data: {
     userId: string;
     startDate: Date;
     endDate: Date;
@@ -181,7 +198,11 @@ export class PrismaBookingRepository implements BookingRepository {
     ancillaryTotalCents: number;
     ancillarySnapshot: Prisma.InputJsonValue;
   }) {
-    return this.prisma.booking.create({ data: { ...data, establishmentId: currentEstablishmentId() } });
+    try {
+      return await this.prisma.booking.create({ data: { ...data, establishmentId: currentEstablishmentId() } });
+    } catch (error) {
+      rethrowOverlap(error);
+    }
   }
 
   async updateBooking(
@@ -199,16 +220,20 @@ export class PrismaBookingRepository implements BookingRepository {
       select: { id: true }
     });
     if (!existing) throw new AppError("NOT_FOUND", 404);
-    await this.prisma.booking.update({
-      where: { id },
-      data: {
-        startDate: data.startDate,
-        endDate: data.endDate,
-        notes: data.notes,
-        platform: data.platform,
-        ...(data.clearPlatformImage ? { platformImage: null, platformImageType: null } : {})
-      }
-    });
+    try {
+      await this.prisma.booking.update({
+        where: { id },
+        data: {
+          startDate: data.startDate,
+          endDate: data.endDate,
+          notes: data.notes,
+          platform: data.platform,
+          ...(data.clearPlatformImage ? { platformImage: null, platformImageType: null } : {})
+        }
+      });
+    } catch (error) {
+      rethrowOverlap(error);
+    }
   }
 
   async findOrCreateConversation(clientId: string) {
@@ -233,7 +258,7 @@ export class PrismaBookingRepository implements BookingRepository {
     });
     if (!existing) throw new AppError("NOT_FOUND", 404);
 
-    await this.prisma.$transaction(async (tx) => {
+    const run = async (tx: DbClient) => {
       const linked = await tx.message.findMany({
         where: { bookingId: id },
         select: { conversationId: true }
@@ -251,7 +276,13 @@ export class PrismaBookingRepository implements BookingRepository {
       if (empty.length) {
         await tx.conversation.deleteMany({ where: { id: { in: empty }, establishmentId } });
       }
-    });
+    };
+
+    if ("$transaction" in this.prisma) {
+      await this.prisma.$transaction(async (tx) => run(tx));
+      return;
+    }
+    await run(this.prisma);
   }
 
   async touchConversation(id: string) {
@@ -300,7 +331,11 @@ export class PrismaBookingRepository implements BookingRepository {
       where: { id, establishmentId: currentEstablishmentId() }
     });
     if (!existing) throw new AppError("NOT_FOUND", 404);
-    return this.prisma.booking.update({ where: { id }, data: { status } });
+    try {
+      return await this.prisma.booking.update({ where: { id }, data: { status } });
+    } catch (error) {
+      rethrowOverlap(error);
+    }
   }
 
   findByIdWithUser(id: string) {

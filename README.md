@@ -20,6 +20,7 @@ Créer `backend/api/.env` (exemple):
 NODE_ENV=development
 PORT=4000
 APP_ORIGIN=http://localhost:5173
+TRUST_PROXY=0
 
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/studio_grenadiers?schema=public
 JWT_SECRET=change_me
@@ -63,7 +64,8 @@ Web: `http://localhost:5173`
 - Root Directory : racine du monorepo
 - Build : `npm install --include=dev && npm run build:api`
 - Start : `npm run start:api` (applique `prisma migrate deploy` puis démarre Node)
-- Variables : `DATABASE_URL`, `JWT_SECRET`, `APP_ORIGIN` (= URL(s) du front, séparées par des virgules ; ex. `https://balaruc.fr,https://www.balaruc.fr`), `ADMIN_*`, `MAIL_*` (sur Render : `MAIL_PORT=2525` + mêmes identifiants Brevo qu’en local), `S3_*`, `NODE_ENV=production`
+- Variables : `DATABASE_URL`, `JWT_SECRET`, `APP_ORIGIN` (= URL(s) du front, séparées par des virgules ; ex. `https://balaruc.fr,https://www.balaruc.fr`), `TRUST_PROXY` (nombre de proxys devant l’API ; sur Render, vérifier la valeur comme ci-dessous), `ADMIN_*`, `MAIL_*` (sur Render : `MAIL_PORT=2525` + mêmes identifiants Brevo qu’en local), `S3_*`, `NODE_ENV=production`
+- `TRUST_PROXY` sur Render : commencer par `3` (Cloudflare + load balancer + saut interne). Journaliser `req.ip`, rejouer la requête avec `X-Forwarded-For: 1.2.3.4`. Si l’IP journalisée devient `1.2.3.4`, baisser la valeur. Si elle reste ton IP publique, c’est bon. Trop bas : tous les visiteurs partagent le quota. Un proxy ajouté (Cloudflare orange, nginx) change le nombre de sauts.
 
 ### Front (Static Site)
 

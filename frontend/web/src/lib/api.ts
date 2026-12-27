@@ -27,6 +27,205 @@ export function mediaUrl(path: string | null | undefined): string {
 
 export type ApiError = { error: string; issues?: Array<{ path?: Array<string | number>; message?: string }> };
 
+export function readApiError(err: unknown): {
+  code: string;
+  message: string;
+  issues: Array<{ path?: Array<string | number>; message?: string }>;
+} {
+  if (err && typeof err === "object") {
+    const rec = err as Record<string, unknown>;
+    const issues = Array.isArray(rec.issues)
+      ? rec.issues.flatMap((issue) => {
+          if (!issue || typeof issue !== "object") return [];
+          const row = issue as { path?: unknown; message?: unknown };
+          const path = Array.isArray(row.path)
+            ? row.path.filter((part): part is string | number => typeof part === "string" || typeof part === "number")
+            : undefined;
+          return [{ path, message: typeof row.message === "string" ? row.message : undefined }];
+        })
+      : [];
+    return {
+      code: typeof rec.error === "string" ? rec.error : "",
+      message: typeof rec.message === "string" ? rec.message : "",
+      issues
+    };
+  }
+  if (err instanceof Error) return { code: "", message: err.message, issues: [] };
+  return { code: "", message: "", issues: [] };
+}
+
+export type SocialLink = { label: string; url: string };
+
+export function parseSocialLinks(raw: unknown): SocialLink[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { label?: unknown; url?: unknown };
+    const label = typeof row.label === "string" ? row.label : "";
+    const url = typeof row.url === "string" ? row.url : "";
+    return label || url ? [{ label, url }] : [];
+  });
+}
+
+export type PublicSettings = {
+  studioName: string;
+  heroPoints: string;
+  ownerName: string | null;
+  address: string | null;
+  city: string | null;
+  phone: string | null;
+  publicEmail: string | null;
+  lodgingType: string | null;
+  surfaceM2: number | null;
+  equipments: string[];
+  socialLinks: unknown;
+  minNights: number;
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  maintenanceMode: boolean;
+};
+
+export type AdminSettings = PublicSettings & {
+  id?: string;
+  bookingAutoConfirm?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+};
+
+export type PublicCalendar = {
+  bookings: Array<{ startDate: string; endDate: string }>;
+  blocks: Array<{ startDate: string; endDate: string }>;
+  dayConfigs: Array<{
+    date: string;
+    priceCents: number;
+    arrivalAllowed?: boolean;
+    departureAllowed?: boolean;
+    promoPercent?: number | null;
+    promoLabel?: string | null;
+  }>;
+};
+
+export type BookingStatus = "PENDING" | "CONFIRMED" | "CANCELLED";
+
+export type ClientBooking = {
+  id: string;
+  startDate: string;
+  endDate: string;
+  status: BookingStatus;
+  notes: string | null;
+  equipment: string | null;
+};
+
+export type AdminBooking = ClientBooking & {
+  platform?: string | null;
+  platformImageType?: string | null;
+  user?: { email: string; profileName: string | null; phone: string | null } | null;
+};
+
+export type AdminBookingDetail = {
+  booking: ClientBooking & {
+    platform?: string | null;
+    platformImageType?: string | null;
+    user?: {
+      id?: string;
+      email: string;
+      profileName: string | null;
+      firstName: string | null;
+      lastName: string | null;
+      phone: string | null;
+      residenceAddress: string | null;
+    } | null;
+  };
+  pricing: {
+    nightsCount: number;
+    priceOnRequest: boolean;
+    totalBeforePromoCents: number | null;
+    totalPromoCents: number | null;
+    totalAfterDayPromosCents: number | null;
+    stayPromo: { label: string | null; promoPercent: number } | null;
+    totalStayPromoCents: number | null;
+    totalCents: number | null;
+    nights: Array<{
+      day: string;
+      priceCents: number;
+      promoPercent: number | null;
+      promoLabel: string | null;
+      promoCents: number;
+      finalCents: number;
+      missingConfig: boolean;
+    }>;
+    ancillaryFees: Array<{ id?: string; label: string; priceCents: number }>;
+    ancillaryTotalCents: number;
+    grandTotalCents: number | null;
+  };
+};
+
+export type StayPromoRule = {
+  id: string;
+  validFrom: string;
+  validToInclusive: string;
+  minStayNights: number;
+  promoPercent: number;
+  label: string | null;
+  active: boolean;
+};
+
+export type PortfolioMedia = {
+  id: string;
+  title: string | null;
+  type: string;
+  publicUrl: string | null;
+  order: number;
+  isPublished: boolean;
+  thumbUrl: string | null;
+  url: string;
+};
+
+export type AccessLogRow = {
+  id: string;
+  createdAt: string;
+  ip: string | null;
+  method: string;
+  path: string;
+  userRole: string | null;
+  userAgent: string | null;
+};
+
+export type ChatConversation = {
+  id: string;
+  clientId: string;
+  client?: { email: string; profileName: string | null } | null;
+  unreadForAdmin?: number;
+};
+
+export type ChatMessage = {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  body: string;
+  createdAt: string;
+  sender?: { role: string; profileName: string | null; email: string };
+};
+
+export type AdminSettingsPayload = {
+  studioName?: string;
+  heroPoints?: string;
+  ownerName?: string | null;
+  address?: string | null;
+  city?: string | null;
+  phone?: string | null;
+  publicEmail?: string | null;
+  lodgingType?: string | null;
+  surfaceM2?: number | null;
+  equipments?: string[];
+  socialLinks?: SocialLink[];
+  minNights?: number;
+  checkInTime?: string | null;
+  checkOutTime?: string | null;
+  bookingAutoConfirm?: boolean;
+  maintenanceMode?: boolean;
+};
+
 export type DirectoryAccount = {
   id: string;
   email: string;
@@ -123,7 +322,7 @@ async function postForm<T>(path: string, payload: unknown, files: File[]): Promi
   return data as T;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${API_PREFIX}${path}`, {
     ...init,
     headers: {
@@ -154,7 +353,7 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
-  publicSettings: () => request("/public/settings"),
+  publicSettings: () => request<PublicSettings>("/public/settings"),
   publicEstablishments: () =>
     request<
       Array<{
@@ -199,16 +398,17 @@ export const api = {
       nightsCount: number;
       startKey: string;
       endKey: string;
-      totalBeforePromoCents: number;
-      totalPromoCents: number;
-      totalAfterDayPromosCents: number;
+      priceOnRequest: boolean;
+      totalBeforePromoCents: number | null;
+      totalPromoCents: number | null;
+      totalAfterDayPromosCents: number | null;
       stayPromo: {
         label: string | null;
         promoPercent: number;
-        promoCents: number;
+        promoCents: number | null;
       } | null;
-      totalStayPromoCents: number;
-      totalCents: number;
+      totalStayPromoCents: number | null;
+      totalCents: number | null;
       nights: Array<{
         day: string;
         priceCents: number;
@@ -219,7 +419,7 @@ export const api = {
       }>;
       ancillaryFees: Array<{ id: string; label: string; priceCents: number }>;
       ancillaryTotalCents: number;
-      grandTotalCents: number;
+      grandTotalCents: number | null;
     }>("/public/booking-pricing-preview", { method: "POST", body: JSON.stringify(payload) }),
   publicBookingRequest: (payload: { startDate: string; endDate: string; name?: string; email?: string; phone?: string; notes?: string; equipment?: string }) =>
     request("/public/booking-request", { method: "POST", body: JSON.stringify(payload) }),
@@ -228,25 +428,14 @@ export const api = {
     if (from) q.set("from", from);
     if (to) q.set("to", to);
     const qs = q.toString();
-    return request<{
-      bookings: Array<{ startDate: string; endDate: string }>;
-      blocks: Array<{ startDate: string; endDate: string }>;
-      dayConfigs: Array<{
-        date: string;
-        priceCents: number;
-        arrivalAllowed?: boolean;
-        departureAllowed?: boolean;
-        promoPercent?: number | null;
-        promoLabel?: string | null;
-      }>;
-    }>(`/public/calendar${qs ? `?${qs}` : ""}`);
+    return request<PublicCalendar>(`/public/calendar${qs ? `?${qs}` : ""}`);
   },
 
   createBooking: (payload: { startDate: string; endDate: string; notes?: string; equipment?: string }) =>
     request("/bookings", { method: "POST", body: JSON.stringify(payload) }),
-  myBookings: () => request("/bookings/me"),
+  myBookings: () => request<ClientBooking[]>("/bookings/me"),
 
-  adminBookings: () => request("/admin/bookings"),
+  adminBookings: () => request<AdminBooking[]>("/admin/bookings"),
   adminClients: () =>
     request<
       Array<{
@@ -292,7 +481,7 @@ export const api = {
     return data as { ok: true };
   },
   adminDeleteBooking: (id: string) => request<{ ok: true }>(`/admin/bookings/${id}`, { method: "DELETE" }),
-  adminBookingDetail: (id: string) => request(`/admin/bookings/${id}`),
+  adminBookingDetail: (id: string) => request<AdminBookingDetail>(`/admin/bookings/${id}`),
   adminSetBookingStatus: (id: string, status: "PENDING" | "CONFIRMED" | "CANCELLED") =>
     request(`/admin/bookings/${id}/status`, { method: "POST", body: JSON.stringify({ status }) }),
   adminSendBookingEmail: (id: string) =>
@@ -330,7 +519,7 @@ export const api = {
   adminUpsertDayConfig: (payload: { from: string; to: string; priceCents: number; arrivalAllowed?: boolean; departureAllowed?: boolean; promoPercent?: number | null; promoLabel?: string | null }) =>
     request("/admin/day-config", { method: "PUT", body: JSON.stringify(payload) }),
 
-  adminStayPromoRules: () => request<any[]>("/admin/stay-promo-rules"),
+  adminStayPromoRules: () => request<StayPromoRule[]>("/admin/stay-promo-rules"),
   adminCreateStayPromoRule: (payload: {
     validFrom: string;
     validToInclusive: string;
@@ -352,16 +541,16 @@ export const api = {
   ) => request(`/admin/stay-promo-rules/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminDeleteStayPromoRule: (id: string) => request(`/admin/stay-promo-rules/${id}`, { method: "DELETE" }),
 
-  adminPortfolio: () => request("/admin/portfolio"),
-  adminUploadPortfolio: (payload: { title?: string; type: "image" | "video"; filename: string; contentType: string; isPublished?: boolean }) =>
-    request<{ media: any; uploadUrl: string }>("/admin/portfolio/upload", { method: "POST", body: JSON.stringify(payload) }),
+  adminPortfolio: () => request<PortfolioMedia[]>("/admin/portfolio"),
+  adminUploadPortfolio: (payload: { title?: string; type: "image" | "video"; filename: string; contentType: string; byteSize: number; isPublished?: boolean }) =>
+    request<{ media: PortfolioMedia; uploadUrl: string }>("/admin/portfolio/upload", { method: "POST", body: JSON.stringify(payload) }),
   adminGenerateThumbnail: (id: string) => request(`/admin/portfolio/${id}/thumbnail`, { method: "POST" }),
   adminUpdateMedia: (id: string, payload: { title?: string; publicUrl?: string | null; order?: number; isPublished?: boolean }) =>
     request(`/admin/portfolio/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminDeleteMedia: (id: string) => request(`/admin/portfolio/${id}`, { method: "DELETE" }),
 
-  adminGetSettings: () => request("/admin/settings"),
-  adminSaveSettings: (payload: any) => request("/admin/settings", { method: "PUT", body: JSON.stringify(payload) }),
+  adminGetSettings: () => request<AdminSettings | null>("/admin/settings"),
+  adminSaveSettings: (payload: AdminSettingsPayload) => request("/admin/settings", { method: "PUT", body: JSON.stringify(payload) }),
 
   adminAncillaryFees: () =>
     request<Array<{ id: string; label: string; priceCents: number; sortOrder: number; active: boolean; createdAt: string; updatedAt: string }>>(
@@ -375,7 +564,7 @@ export const api = {
   ) => request(`/admin/ancillary-fees/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminDeleteAncillaryFee: (id: string) => request(`/admin/ancillary-fees/${id}`, { method: "DELETE" }),
 
-  adminAccessLogs: (take?: number) => request(`/admin/access-logs${take ? `?take=${take}` : ""}`),
+  adminAccessLogs: (take?: number) => request<AccessLogRow[]>(`/admin/access-logs${take ? `?take=${take}` : ""}`),
 
   adminEstablishments: () =>
     request<
@@ -609,9 +798,10 @@ export const api = {
     }>;
   }, files: File[] = []) => postForm<{ ok: true; to: string; owners?: string[] }>("/admin/establishments/monthly-quittance", payload, files),
 
-  chatConversation: () => request("/chat/conversation"),
+  chatConversation: () => request<ChatConversation | ChatConversation[]>("/chat/conversation"),
   chatAdminUnread: () => request<{ count: number }>("/chat/admin-unread"),
-  chatMessages: (conversationId: string) => request(`/chat/messages/${conversationId}`),
-  chatSend: (conversationId: string, body: string) => request(`/chat/messages/${conversationId}`, { method: "POST", body: JSON.stringify({ body }) })
+  chatMessages: (conversationId: string) => request<ChatMessage[]>(`/chat/messages/${conversationId}`),
+  chatSend: (conversationId: string, body: string) =>
+    request<ChatMessage>(`/chat/messages/${conversationId}`, { method: "POST", body: JSON.stringify({ body }) })
 };
 

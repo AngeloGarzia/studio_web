@@ -245,7 +245,7 @@ export class EstablishmentService {
   }
 
   async updateOwner(userId: string, role: AppRole, ownerId: string, body: UpdateOwnerBody) {
-    const existing = await this.assertOwnerInScope(userId, role, ownerId);
+    await this.assertOwnerInScope(userId, role, ownerId);
     const owner = await this.establishments.updateOwner(ownerId, {
       firstName: body.firstName.trim(),
       lastName: body.lastName.trim(),
@@ -325,6 +325,7 @@ export class EstablishmentService {
         profileName: account.profileName.trim() || null,
         phone: account.phone.trim() || null,
         role: account.role,
+        invalidateSessions: existing.role !== account.role || Boolean(account.password),
         ...(account.password ? { passwordHash: await hashPassword(account.password) } : {})
       });
     } catch (error: unknown) {
@@ -616,7 +617,7 @@ export class EstablishmentService {
       const tenants = await this.establishments.countTenants(establishmentId);
       if (tenants > 0) throw new AppError("HAS_TENANTS", 409);
     }
-    let coverMediaId = body.coverMediaId;
+    const coverMediaId = body.coverMediaId;
     if (coverMediaId) {
       const image = await this.establishments.findPublishedImage(establishmentId, coverMediaId);
       if (!image) throw new AppError("COVER_NOT_FOUND", 400);

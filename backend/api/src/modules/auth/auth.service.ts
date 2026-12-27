@@ -73,7 +73,12 @@ export class AuthService {
     }
 
     await this.users.clearLoginFailures(user.id);
-    const token = signAuthToken({ sub: user.id, role: user.role, email: user.email });
+    const token = signAuthToken({
+      sub: user.id,
+      role: user.role,
+      email: user.email,
+      sessionVersion: user.sessionVersion
+    });
     return { user: toView(user), token };
   }
 
@@ -97,7 +102,12 @@ export class AuthService {
       phone: body.phone,
       isGuest: false
     });
-    const token = signAuthToken({ sub: user.id, role: user.role, email: user.email });
+    const token = signAuthToken({
+      sub: user.id,
+      role: user.role,
+      email: user.email,
+      sessionVersion: user.sessionVersion
+    });
     return { user: toView(user), token };
   }
 
@@ -106,7 +116,12 @@ export class AuthService {
     if (!user || !user.passwordSetupExpires) throw new AppError("TOKEN_INVALID", 400);
     if (user.passwordSetupExpires.getTime() < Date.now()) throw new AppError("TOKEN_EXPIRED", 400);
     const updated = await this.users.completePasswordSetup(user.id, await hashPassword(body.password));
-    const token = signAuthToken({ sub: updated.id, role: updated.role, email: updated.email });
+    const token = signAuthToken({
+      sub: updated.id,
+      role: updated.role,
+      email: updated.email,
+      sessionVersion: updated.sessionVersion
+    });
     return { user: toView(updated), token };
   }
 
@@ -138,7 +153,6 @@ export class AuthService {
         }
       } catch (e) {
         if (e instanceof Error && e.name === "MAIL_DISABLED") throw new AppError("MAIL_DISABLED", 503);
-        // eslint-disable-next-line no-console
         console.error("[auth] forgot-password mail failed", e);
         throw new AppError("MAIL_SEND_FAILED", 502);
       }
@@ -159,7 +173,6 @@ export class AuthService {
       });
     } catch (e) {
       // Réponse identique à un e-mail déjà pris, même si l’envoi échoue.
-      // eslint-disable-next-line no-console
       console.error("[auth] guest claim mail failed", e);
     }
   }

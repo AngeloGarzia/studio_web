@@ -1,6 +1,6 @@
 import React from "react";
 import { io } from "socket.io-client";
-import { API_BASE, api } from "../lib/api";
+import { API_BASE, api, type ChatConversation, type ChatMessage } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { isManagerRole } from "../lib/roles";
 
@@ -16,35 +16,27 @@ function AttentionMark({ className }: { className?: string }) {
   );
 }
 
-type ConvRow = {
-  id: string;
-  client?: { profileName?: string | null; email?: string | null } | null;
-  clientId?: string;
-  unreadForAdmin?: number;
-};
-
 export function ChatPage() {
   const { state } = useAuth();
-  const [convs, setConvs] = React.useState<ConvRow[]>([]);
+  const me = state.status === "authed" ? state.me : null;
+  const [convs, setConvs] = React.useState<ChatConversation[]>([]);
   const [activeConvId, setActiveConvId] = React.useState<string | null>(null);
-  const [messages, setMessages] = React.useState<any[]>([]);
+  const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [body, setBody] = React.useState("");
   const [lodgingName, setLodgingName] = React.useState<string | null>(null);
   const [socketError, setSocketError] = React.useState<string | null>(null);
 
   const refreshAdminConvs = React.useCallback(async () => {
-    if (state.status !== "authed" || !isManagerRole(state.me.role)) return;
+    if (!me || !isManagerRole(me.role)) return;
     const c = await api.chatConversation();
-    if (Array.isArray(c)) setConvs(c as ConvRow[]);
-  }, [state.status, state.me.role]);
+    if (Array.isArray(c)) setConvs(c);
+  }, [me]);
 
   React.useEffect(() => {
     void api
       .publicSettings()
       .then((settings) => {
-        const name = typeof (settings as { studioName?: unknown }).studioName === "string"
-          ? String((settings as { studioName: string }).studioName).trim()
-          : "";
+        const name = settings.studioName.trim();
         setLodgingName(name || null);
       })
       .catch(() => setLodgingName(null));
@@ -54,11 +46,11 @@ export function ChatPage() {
     void (async () => {
       const c = await api.chatConversation();
       if (Array.isArray(c)) {
-        setConvs(c as ConvRow[]);
-        setActiveConvId((prev) => prev ?? (c as ConvRow[])[0]?.id ?? null);
+        setConvs(c);
+        setActiveConvId((prev) => prev ?? c[0]?.id ?? null);
       } else {
-        setConvs([c as ConvRow]);
-        setActiveConvId((c as ConvRow).id);
+        setConvs([c]);
+        setActiveConvId(c.id);
       }
     })();
   }, []);
@@ -67,14 +59,14 @@ export function ChatPage() {
     if (!activeConvId) return;
     void (async () => {
       const m = await api.chatMessages(activeConvId);
-      setMessages(m as any[]);
-      if (state.status === "authed" && isManagerRole(state.me.role)) await refreshAdminConvs();
+      setMessages(m);
+      if (me && isManagerRole(me.role)) await refreshAdminConvs();
     })();
-  }, [activeConvId, state.status, state.me.role, refreshAdminConvs]);
+  }, [activeConvId, me, refreshAdminConvs]);
 
   React.useEffect(() => {
-    if (state.status !== "authed") return;
-    if (isManagerRole(state.me.role)) {
+    if (!me) return;
+    if (isManagerRole(me.role)) {
       if (convs.length === 0) return;
     } else if (!activeConvId) {
       return;
@@ -82,7 +74,7 @@ export function ChatPage() {
 
     const socket = io(API_BASE || undefined, { withCredentials: true, transports: ["websocket"] });
     const rooms =
-      isManagerRole(state.me.role)
+      isManagerRole(me.role)
         ? convs.map((c) => `conv:${c.id}`)
         : activeConvId
           ? [`conv:${activeConvId}`]
@@ -95,14 +87,16 @@ export function ChatPage() {
       setSocketError("La messagerie en direct n’a pas pu se connecter. Recharge la page ou reconnecte-toi.");
     });
 
-    socket.on("chat:new_message", (payload: any) => {
-      if (payload?.conversationId === activeConvId) {
-        setMessages((prev) => [...prev, payload.message]);
+    socket.on("chat:new_message", (payload: { conversationId?: string; message?: ChatMessage }) => {
+      if (payload?.conversationId === activeConvId && payload.message) {
+        setMessages((prev) => [...prev, payload.message as ChatMessage]);
       }
-      if (isManagerRole(state.me.role)) void refreshAdminConvs();
+      if (isManagerRole(me.role)) void refreshAdminConvs();
     });
-    return () => socket.disconnect();
-  }, [activeConvId, convs, state.status, state.me.role, refreshAdminConvs]);
+    return () => {
+      socket.disconnect();
+    };
+  }, [activeConvId, convs, me, refreshAdminConvs]);
 
   const send = async () => {
     if (!activeConvId || !body.trim()) return;

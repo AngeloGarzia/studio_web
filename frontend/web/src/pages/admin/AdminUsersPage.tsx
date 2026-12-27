@@ -5,6 +5,8 @@ import { useAuth } from "../../lib/auth";
 import { DateField } from "../../lib/dateField";
 import { isAdminRole, type AppRole } from "../../lib/roles";
 
+type DirectoryAccountDraft = { email: string; profileName: string; phone: string; role: AppRole; password: string };
+
 function roleMark(role: AppRole) {
   if (role === "ADMIN") return " — admin";
   if (role === "OWNER") return " — propriétaire";
@@ -98,9 +100,9 @@ function AccountFields({
 }: {
   userId: string;
   users: DirectoryAccount[];
-  account: { email: string; profileName: string; phone: string; role: AppRole; password: string } | null;
+  account: DirectoryAccountDraft | null;
   onUserId: (userId: string) => void;
-  onAccount: (account: NonNullable<typeof account>) => void;
+  onAccount: (account: DirectoryAccountDraft) => void;
 }) {
   return (
     <div className="mt-4 border-t border-slate-200 pt-3">

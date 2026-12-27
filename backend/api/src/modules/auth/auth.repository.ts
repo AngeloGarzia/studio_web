@@ -11,6 +11,7 @@ export type AuthUserRow = Pick<
   | "isGuest"
   | "failedLoginAttempts"
   | "lockedUntil"
+  | "sessionVersion"
 >;
 
 export interface AuthRepository {
@@ -30,40 +31,33 @@ export interface AuthRepository {
   completePasswordSetup(id: string, passwordHash: string): Promise<AuthUserRow>;
 }
 
+const authUserSelect = {
+  id: true,
+  email: true,
+  passwordHash: true,
+  role: true,
+  profileName: true,
+  phone: true,
+  isGuest: true,
+  failedLoginAttempts: true,
+  lockedUntil: true,
+  sessionVersion: true
+} as const;
+
 export class PrismaAuthRepository implements AuthRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
   findByEmailNormalized(email: string) {
     return this.prisma.user.findUnique({
       where: { email },
-      select: {
-        id: true,
-        email: true,
-        passwordHash: true,
-        role: true,
-        profileName: true,
-        phone: true,
-        isGuest: true,
-        failedLoginAttempts: true,
-        lockedUntil: true
-      }
+      select: authUserSelect
     });
   }
 
   findById(id: string) {
     return this.prisma.user.findUnique({
       where: { id },
-      select: {
-        id: true,
-        email: true,
-        passwordHash: true,
-        role: true,
-        profileName: true,
-        phone: true,
-        isGuest: true,
-        failedLoginAttempts: true,
-        lockedUntil: true
-      }
+      select: authUserSelect
     });
   }
 
@@ -83,17 +77,7 @@ export class PrismaAuthRepository implements AuthRepository {
         profileName: data.profileName ?? undefined,
         phone: data.phone ?? undefined
       },
-      select: {
-        id: true,
-        email: true,
-        passwordHash: true,
-        role: true,
-        profileName: true,
-        phone: true,
-        isGuest: true,
-        failedLoginAttempts: true,
-        lockedUntil: true
-      }
+      select: authUserSelect
     });
   }
 
@@ -115,15 +99,7 @@ export class PrismaAuthRepository implements AuthRepository {
     return this.prisma.user.findUnique({
       where: { passwordSetupTokenHash: hash },
       select: {
-        id: true,
-        email: true,
-        passwordHash: true,
-        role: true,
-        profileName: true,
-        phone: true,
-        isGuest: true,
-        failedLoginAttempts: true,
-        lockedUntil: true,
+        ...authUserSelect,
         passwordSetupExpires: true
       }
     });
@@ -145,19 +121,10 @@ export class PrismaAuthRepository implements AuthRepository {
         passwordSetupExpires: null,
         failedLoginAttempts: 0,
         lockedUntil: null,
-        isGuest: false
+        isGuest: false,
+        sessionVersion: { increment: 1 }
       },
-      select: {
-        id: true,
-        email: true,
-        passwordHash: true,
-        role: true,
-        profileName: true,
-        phone: true,
-        isGuest: true,
-        failedLoginAttempts: true,
-        lockedUntil: true
-      }
+      select: authUserSelect
     });
   }
 }

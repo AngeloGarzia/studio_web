@@ -1,26 +1,32 @@
 import React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, readApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 
 const REMEMBER_KEY = "sdg_remember_login";
 
-type RememberedLogin = { email: string; password: string };
-
-function readRemembered(): RememberedLogin | null {
+/** Relit l’e-mail mémorisé et retire tout mot de passe encore stocké. */
+function readRememberedEmail(): string {
   try {
     const raw = localStorage.getItem(REMEMBER_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<RememberedLogin>;
-    if (typeof parsed.email !== "string" || typeof parsed.password !== "string") return null;
-    return { email: parsed.email, password: parsed.password };
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as { email?: unknown; password?: unknown };
+    const email = typeof parsed.email === "string" ? parsed.email : "";
+    if ("password" in parsed) {
+      if (email) localStorage.setItem(REMEMBER_KEY, JSON.stringify({ email }));
+      else localStorage.removeItem(REMEMBER_KEY);
+    } else if (!email) {
+      localStorage.removeItem(REMEMBER_KEY);
+    }
+    return email;
   } catch {
-    return null;
+    localStorage.removeItem(REMEMBER_KEY);
+    return "";
   }
 }
 
-function writeRemembered(email: string, password: string) {
-  localStorage.setItem(REMEMBER_KEY, JSON.stringify({ email, password }));
+function writeRemembered(email: string) {
+  localStorage.setItem(REMEMBER_KEY, JSON.stringify({ email }));
 }
 
 function clearRemembered() {
@@ -31,13 +37,13 @@ export function LoginPage() {
   const nav = useNavigate();
   const location = useLocation();
   const { refresh } = useAuth();
-  const remembered = React.useMemo(() => readRemembered(), []);
-  const [email, setEmail] = React.useState(remembered?.email ?? "");
-  const [password, setPassword] = React.useState(remembered?.password ?? "");
-  const [remember, setRemember] = React.useState(Boolean(remembered));
+  const rememberedEmail = React.useMemo(() => readRememberedEmail(), []);
+  const [email, setEmail] = React.useState(rememberedEmail);
+  const [password, setPassword] = React.useState("");
+  const [remember, setRemember] = React.useState(Boolean(rememberedEmail));
   const [error, setError] = React.useState<string | null>(null);
   const [forgotOpen, setForgotOpen] = React.useState(false);
-  const [forgotEmail, setForgotEmail] = React.useState(remembered?.email ?? "");
+  const [forgotEmail, setForgotEmail] = React.useState(rememberedEmail);
   const [forgotBusy, setForgotBusy] = React.useState(false);
   const [forgotMsg, setForgotMsg] = React.useState<string | null>(null);
   const [forgotError, setForgotError] = React.useState<string | null>(null);
@@ -47,7 +53,7 @@ export function LoginPage() {
     setError(null);
     try {
       await api.login(email, password);
-      if (remember) writeRemembered(email.trim(), password);
+      if (remember) writeRemembered(email.trim());
       else clearRemembered();
       setPassword("");
       await refresh();
@@ -56,9 +62,9 @@ export function LoginPage() {
           ? String((location.state as { next?: unknown }).next ?? "")
           : "";
       nav(next.startsWith("/") ? next : "/");
-    } catch (err: any) {
+    } catch (err: unknown) {
       setPassword("");
-      const code = err?.error;
+      const code = readApiError(err).code;
       if (code === "ACCOUNT_LOCKED") {
         setError("Compte temporairement verrouillé après trop d’essais. Réessaie dans 15 minutes.");
       } else if (code === "RATE_LIMITED") {
@@ -66,7 +72,7 @@ export function LoginPage() {
       } else if (code === "INVALID_CREDENTIALS") {
         setError("Email ou mot de passe incorrect.");
       } else {
-        setError(code ?? "Erreur de connexion");
+        setError(code || "Erreur de connexion");
       }
     }
   };
