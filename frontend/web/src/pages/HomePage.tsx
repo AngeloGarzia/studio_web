@@ -207,8 +207,6 @@ export function HomePage() {
   const navigate = useNavigate();
   const catalogTick = (location.state as { catalogTick?: number } | null)?.catalogTick ?? 0;
   const isManager = state.status === "authed" && isManagerRole(state.me.role);
-  const isClient = state.status === "authed" && state.me.role === "CLIENT";
-  const usesPublicLodgingChoice = state.status === "anon" || isClient;
 
   const greetFirstName =
     state.status === "authed"
@@ -273,42 +271,29 @@ export function HomePage() {
   const [catalogError, setCatalogError] = React.useState<string | null>(null);
   const [catalogSearch, setCatalogSearch] = React.useState<CatalogSearchCriteria>(() => readCatalogSearch());
   const [choosingId, setChoosingId] = React.useState<string | null>(null);
-  /** Admin / propriétaire : true tant qu’aucun établissement n’a été ouvert depuis l’accueil. */
-  const [managerPick, setManagerPick] = React.useState(true);
-  const lodgingReady =
-    (isManager && !managerPick) || (usesPublicLodgingChoice && typeof visitId === "string");
-
-  React.useEffect(() => {
-    if (state.status !== "authed" || !isManagerRole(state.me.role)) {
-      setManagerPick(true);
-      return;
-    }
-    if (catalogTick) setManagerPick(true);
-  }, [state, catalogTick]);
+  const lodgingReady = typeof visitId === "string";
 
   React.useEffect(() => {
     if (state.status === "loading") return;
-    if (isManager) return;
     if (catalogTick) {
       void api.clearPublicEstablishment().finally(() => setVisitId(null));
       return;
     }
     void api.publicVisit().then((visit) => setVisitId(visit.establishmentId)).catch(() => setVisitId(null));
-  }, [state.status, catalogTick, isManager]);
+  }, [state.status, catalogTick]);
 
   React.useEffect(() => {
     const hash = location.hash.replace(/^#/, "");
     if (hash !== "comment-ca-marche" && hash !== "sdg-catalog" && hash !== "sdg-carte") return;
-    const catalogVisible = (usesPublicLodgingChoice && visitId === null) || (isManager && managerPick);
-    if (!catalogVisible) return;
+    if (visitId !== null) return;
     const node = document.getElementById(hash);
     if (!node) return;
     const timer = window.setTimeout(() => node.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     return () => window.clearTimeout(timer);
-  }, [location.hash, visitId, managerPick, usesPublicLodgingChoice, isManager, catalog.length]);
+  }, [location.hash, visitId, catalog.length]);
 
   React.useEffect(() => {
-    if (!usesPublicLodgingChoice || visitId !== null) return;
+    if (visitId !== null) return;
     void api
       .publicEstablishments()
       .then((rows) => {
@@ -316,31 +301,7 @@ export function HomePage() {
         setCatalogError(null);
       })
       .catch(() => setCatalogError("Les logements n’ont pas pu être chargés."));
-  }, [usesPublicLodgingChoice, visitId]);
-
-  React.useEffect(() => {
-    if (!isManager || !managerPick) return;
-    void api
-      .adminEstablishments()
-      .then((rows) => {
-        setCatalog(
-          rows.map((row) => ({
-            id: row.id,
-            name: row.name,
-            rentalKind: row.rentalKind,
-            summary: row.summary,
-            city: row.city,
-            address: row.address,
-            latitude: row.latitude,
-            longitude: row.longitude,
-            coverUrl: row.coverUrl,
-            ringImages: row.ringImages ?? (row.coverUrl ? [row.coverUrl] : [])
-          }))
-        );
-        setCatalogError(null);
-      })
-      .catch(() => setCatalogError("Les établissements n’ont pas pu être chargés."));
-  }, [isManager, managerPick]);
+  }, [visitId]);
 
   const resetLodgingSurface = () => {
     setCal(null);
@@ -354,6 +315,13 @@ export function HomePage() {
     setChoosingId(id);
     setCatalogError(null);
     try {
+      if (isManager) {
+        try {
+          await api.adminActivateEstablishment(id);
+        } catch {
+          // Un manager peut consulter un logement hors de son périmètre d’administration.
+        }
+      }
       await api.choosePublicEstablishment(id);
       resetLodgingSurface();
       setVisitId(id);
@@ -364,27 +332,7 @@ export function HomePage() {
     }
   };
 
-  const chooseManagerLodging = async (id: string) => {
-    setChoosingId(id);
-    setCatalogError(null);
-    try {
-      await api.adminActivateEstablishment(id);
-      resetLodgingSurface();
-      setManagerPick(false);
-      navigate("/", { replace: true, state: { managerOpened: Date.now() } });
-    } catch {
-      setCatalogError("Cet établissement n’a pas pu être ouvert.");
-    } finally {
-      setChoosingId(null);
-    }
-  };
-
   const showAllLodgings = async () => {
-    if (isManager) {
-      setManagerPick(true);
-      navigate("/", { replace: true, state: { catalogTick: Date.now() } });
-      return;
-    }
     await api.clearPublicEstablishment();
     setVisitId(null);
   };
@@ -843,11 +791,11 @@ export function HomePage() {
     };
   }, []);
 
-  if (state.status === "loading" || (usesPublicLodgingChoice && visitId === undefined)) {
+  if (state.status === "loading" || visitId === undefined) {
     return <div className="sdg-container py-16 text-sm font-semibold text-slate-700">Chargement…</div>;
   }
 
-  if ((usesPublicLodgingChoice && visitId === null) || (isManager && managerPick)) {
+  if (visitId === null) {
     const proposeLodging = () => {
       if (isManager) navigate("/admin/etablissements#nouveau");
       else navigate("/connexion", { state: { next: "/admin/etablissements#nouveau" } });
@@ -855,14 +803,6 @@ export function HomePage() {
 
     return (
       <>
-        {isManager ? (
-          <div className="sdg-container pt-8">
-            <h1 className="sdg-title sdg-title-elegant">Mes établissements</h1>
-            <p className="mx-auto mt-3 max-w-xl text-center text-sm text-slate-600">
-              Choisis un établissement pour l’ouvrir en mode administration.
-            </p>
-          </div>
-        ) : (
           <section className="sdg-photo-hero" aria-labelledby="sdg-catalog-hero-title">
             <div className="sdg-photo-hero__shade" />
             <div className="sdg-container sdg-photo-hero__content">
@@ -873,7 +813,7 @@ export function HomePage() {
                 </span>
               </h1>
               <p className="sdg-photo-hero__lead">
-                Avec Studio des Grenadiers, trouvez ou proposez un logement sans intermédiaire, en toute confiance.
+                Avec balaruc.fr, trouvez ou proposez un logement sans intermédiaire, en toute confiance.
               </p>
               <ul className="sdg-photo-hero__points">
                 <li>
@@ -912,37 +852,34 @@ export function HomePage() {
               />
             </div>
           </section>
-        )}
         <div className="sdg-container py-8">
           {catalogError ? <div className="mx-auto mb-4 max-w-xl rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{catalogError}</div> : null}
-          {!isManager ? (
-            <div className="sdg-path-grid">
-              <article className="sdg-path-card sdg-path-card--tenant">
-                <div className="sdg-path-card__copy">
-                  <h2>Vous êtes locataire ?</h2>
-                  <p>Découvrez notre sélection de logements et contactez directement les propriétaires.</p>
-                  <button
-                    type="button"
-                    className="sdg-path-card__btn"
-                    onClick={() => document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                  >
-                    Trouver un logement
-                  </button>
-                </div>
-                <img src="/path-tenant.jpg" alt="" />
-              </article>
-              <article className="sdg-path-card sdg-path-card--owner">
-                <div className="sdg-path-card__copy">
-                  <h2>Vous êtes propriétaire ?</h2>
-                  <p>Rejoignez une communauté de confiance et louez votre bien en toute simplicité.</p>
-                  <button type="button" className="sdg-path-card__btn" onClick={proposeLodging}>
-                    Proposer mon bien
-                  </button>
-                </div>
-                <img src="/path-owner.jpg" alt="" />
-              </article>
-            </div>
-          ) : null}
+          <div className="sdg-path-grid">
+            <article className="sdg-path-card sdg-path-card--tenant">
+              <div className="sdg-path-card__copy">
+                <h2>Vous êtes locataire ?</h2>
+                <p>Découvrez notre sélection de logements et contactez directement les propriétaires.</p>
+                <button
+                  type="button"
+                  className="sdg-path-card__btn"
+                  onClick={() => document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  Trouver un logement
+                </button>
+              </div>
+              <img src="/path-tenant.jpg" alt="" />
+            </article>
+            <article className="sdg-path-card sdg-path-card--owner">
+              <div className="sdg-path-card__copy">
+                <h2>Vous êtes propriétaire ?</h2>
+                <p>Rejoignez une communauté de confiance et louez votre bien en toute simplicité.</p>
+                <button type="button" className="sdg-path-card__btn" onClick={proposeLodging}>
+                  Proposer mon bien
+                </button>
+              </div>
+              <img src="/path-owner.jpg" alt="" />
+            </article>
+          </div>
           <div className="mt-2">
             <RingCarousel
               items={catalog.map((lodging) => ({
@@ -953,53 +890,45 @@ export function HomePage() {
                 kind: "lodging" as const
               }))}
               choosingId={choosingId}
-              onSelect={(id) => void (isManager ? chooseManagerLodging(id) : chooseLodging(id))}
+              onSelect={(id) => void chooseLodging(id)}
               onPromoSelect={proposeLodging}
             />
           </div>
-          {!isManager ? (
-            <section id="sdg-carte" className="sdg-explore" aria-labelledby="sdg-explore-title">
-              <img src="/explore-region.jpg" alt="" />
-              <div>
-                <h2 id="sdg-explore-title">Explorez la région</h2>
-                <p>Découvrez Balaruc-les-Bains et ses environs sur notre carte interactive.</p>
-                <button
-                  type="button"
-                  className="sdg-explore__btn"
-                  onClick={() => document.getElementById("sdg-carte-map")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                >
-                  Voir la carte
-                </button>
-              </div>
-            </section>
-          ) : (
-            <div id="sdg-carte" />
-          )}
+          <section id="sdg-carte" className="sdg-explore" aria-labelledby="sdg-explore-title">
+            <img src="/explore-region.jpg" alt="" />
+            <div>
+              <h2 id="sdg-explore-title">Explorez la région</h2>
+              <p>Découvrez Balaruc-les-Bains et ses environs sur notre carte interactive.</p>
+              <button
+                type="button"
+                className="sdg-explore__btn"
+                onClick={() => document.getElementById("sdg-carte-map")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              >
+                Voir la carte
+              </button>
+            </div>
+          </section>
           <div id="sdg-carte-map" className="mt-2">
             <EstablishmentsMap
               establishments={catalog}
               choosingId={choosingId}
-              actionLabel={isManager ? "Ouvrir cet établissement" : "Voir ce logement"}
-              onSelect={(id) => void (isManager ? chooseManagerLodging(id) : chooseLodging(id))}
+              actionLabel="Voir ce logement"
+              onSelect={(id) => void chooseLodging(id)}
             />
           </div>
-          {!isManager ? (
-            <div className="sdg-catalog-heading-row">
-              <h2 id="sdg-catalog" className="sdg-catalog-heading">
-                Nos logements en vedette
-              </h2>
-              <button
-                type="button"
-                className="sdg-catalog-heading-link"
-                onClick={() => document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-              >
-                Voir tous les logements
-              </button>
-            </div>
-          ) : (
-            <div id="sdg-catalog" />
-          )}
-          {!isManager && catalogSearchSummary(catalogSearch) ? (
+          <div className="sdg-catalog-heading-row">
+            <h2 id="sdg-catalog" className="sdg-catalog-heading">
+              Nos logements en vedette
+            </h2>
+            <button
+              type="button"
+              className="sdg-catalog-heading-link"
+              onClick={() => document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            >
+              Voir tous les logements
+            </button>
+          </div>
+          {catalogSearchSummary(catalogSearch) ? (
             <p className="sdg-catalog-search-summary">{catalogSearchSummary(catalogSearch)}</p>
           ) : null}
           <div className="sdg-catalog-grid">
@@ -1019,7 +948,7 @@ export function HomePage() {
                 <div className="sdg-listing-card__body">
                   <div className="sdg-listing-card__top">
                     <h3 className="sdg-listing-card__title">{lodging.name}</h3>
-                    {!isManager ? <p className="sdg-listing-card__price">{catalogPriceLabel(lodging.priceFrom)}</p> : null}
+                    <p className="sdg-listing-card__price">{catalogPriceLabel(lodging.priceFrom)}</p>
                   </div>
                   {lodging.city ? <p className="sdg-listing-card__city">{lodging.city}</p> : null}
                   <p className="sdg-listing-card__kind">
@@ -1033,77 +962,69 @@ export function HomePage() {
                     type="button"
                     className="sdg-btn-primary mt-4"
                     disabled={choosingId === lodging.id}
-                    onClick={() => void (isManager ? chooseManagerLodging(lodging.id) : chooseLodging(lodging.id))}
+                    onClick={() => void chooseLodging(lodging.id)}
                   >
-                    {choosingId === lodging.id ? "Ouverture…" : isManager ? "Ouvrir cet établissement" : "Voir ce logement"}
+                    {choosingId === lodging.id ? "Ouverture…" : "Voir ce logement"}
                   </button>
                 </div>
               </article>
             ))}
-            {!isManager ? (
-              <article className="sdg-owner-cta">
-                <p className="sdg-owner-cta__kicker">Votre Studio ici ?</p>
-                <h3 className="sdg-owner-cta__title">Proposez votre logement</h3>
-                <p className="sdg-owner-cta__text">
-                  Rejoignez les propriétaires de Balaruc-les-Bains et recevez des demandes 100&nbsp;% en direct, sans
-                  intermédiaire.
-                </p>
-                <button type="button" className="sdg-owner-cta__btn" onClick={proposeLodging}>
-                  Déposer mon annonce
-                </button>
-              </article>
-            ) : null}
+            <article className="sdg-owner-cta">
+              <p className="sdg-owner-cta__kicker">Votre Studio ici ?</p>
+              <h3 className="sdg-owner-cta__title">Proposez votre logement</h3>
+              <p className="sdg-owner-cta__text">
+                Rejoignez les propriétaires de Balaruc-les-Bains et recevez des demandes 100&nbsp;% en direct, sans
+                intermédiaire.
+              </p>
+              <button type="button" className="sdg-owner-cta__btn" onClick={proposeLodging}>
+                Déposer mon annonce
+              </button>
+            </article>
           </div>
           {catalog.length === 0 && !catalogError ? (
-            <p className="mt-6 text-sm text-slate-600">
-              {isManager ? "Aucun établissement à afficher pour le moment." : "Aucun logement à afficher pour le moment."}
-            </p>
+            <p className="mt-6 text-sm text-slate-600">Aucun logement à afficher pour le moment.</p>
           ) : null}
-          {!isManager ? (
-            <>
-              <section className="sdg-trust" aria-labelledby="sdg-trust-title">
-                <h2 id="sdg-trust-title">Une plateforme de confiance</h2>
-                <ul>
-                  <li>Nous ne louons pas les biens</li>
-                  <li>Nous n’encaissons pas d’argent</li>
-                  <li>Des échanges directs et sécurisés</li>
-                </ul>
-                <p className="sdg-trust__slogan">Une autre façon de louer !</p>
-              </section>
-              <section id="comment-ca-marche" className="sdg-how" aria-labelledby="sdg-how-title">
-                <h2 id="sdg-how-title" className="sdg-how__title">
-                  Comment ça marche
-                </h2>
-                <ol className="sdg-how__list">
-                  <li>
-                    <span>1</span>
-                    <h3>Trouver un studio</h3>
-                    <p>Parcours les logements de Balaruc-les-Bains et ouvre celui qui correspond à ton séjour.</p>
-                  </li>
-                  <li>
-                    <span>2</span>
-                    <h3>Discuter par messagerie</h3>
-                    <p>Écris au propriétaire en direct pour les dates, les questions et les détails du séjour.</p>
-                  </li>
-                  <li>
-                    <span>3</span>
-                    <h3>Réserver au prix juste</h3>
-                    <p>Envoie ta demande sans commission : le tarif reste celui du propriétaire, sans frais de plateforme.</p>
-                  </li>
-                </ol>
-              </section>
-              {state.status !== "authed" ? (
-                <section className="sdg-join" aria-labelledby="sdg-join-title">
-                  <div>
-                    <h2 id="sdg-join-title">Rejoignez dès maintenant la communauté</h2>
-                    <p>Studio des Grenadiers, la location en toute simplicité.</p>
-                  </div>
-                  <button type="button" className="sdg-join__btn" onClick={() => navigate("/inscription")}>
-                    Créer un compte
-                  </button>
-                </section>
-              ) : null}
-            </>
+          <section className="sdg-trust" aria-labelledby="sdg-trust-title">
+            <h2 id="sdg-trust-title">Une plateforme de confiance</h2>
+            <ul>
+              <li>Nous ne louons pas les biens</li>
+              <li>Nous n’encaissons pas d’argent</li>
+              <li>Des échanges directs et sécurisés</li>
+            </ul>
+            <p className="sdg-trust__slogan">Une autre façon de louer !</p>
+          </section>
+          <section id="comment-ca-marche" className="sdg-how" aria-labelledby="sdg-how-title">
+            <h2 id="sdg-how-title" className="sdg-how__title">
+              Comment ça marche
+            </h2>
+            <ol className="sdg-how__list">
+              <li>
+                <span>1</span>
+                <h3>Trouver un studio</h3>
+                <p>Parcours les logements de Balaruc-les-Bains et ouvre celui qui correspond à ton séjour.</p>
+              </li>
+              <li>
+                <span>2</span>
+                <h3>Discuter par messagerie</h3>
+                <p>Écris au propriétaire en direct pour les dates, les questions et les détails du séjour.</p>
+              </li>
+              <li>
+                <span>3</span>
+                <h3>Réserver au prix juste</h3>
+                <p>Envoie ta demande sans commission : le tarif reste celui du propriétaire, sans frais de plateforme.</p>
+              </li>
+            </ol>
+          </section>
+          {state.status !== "authed" ? (
+            <section className="sdg-join" aria-labelledby="sdg-join-title">
+              <div>
+                <h2 id="sdg-join-title">Rejoignez dès maintenant la communauté</h2>
+                <p>balaruc.fr, la location en toute simplicité.</p>
+              </div>
+              <button type="button" className="sdg-join__btn" onClick={() => navigate("/inscription")}>
+                Créer un compte
+              </button>
+            </section>
           ) : null}
         </div>
       </>
@@ -1132,11 +1053,9 @@ export function HomePage() {
           <img src="/devi.svg" alt="Dévi, la mascotte" className="sdg-lodging-hero__mark" />
           {settings?.city?.trim() ? <p className="sdg-lodging-hero__city">{settings.city.trim()}</p> : null}
           <h1 className="sdg-catalog-hero__title">{settings?.studioName ?? "Studio des Grenadiers"}</h1>
-          {usesPublicLodgingChoice || isManager ? (
-            <button type="button" className="sdg-btn-soft mt-3" onClick={() => void showAllLodgings()}>
-              {isManager ? "Tous les établissements" : "Tous les logements"}
-            </button>
-          ) : null}
+          <button type="button" className="sdg-btn-soft mt-3" onClick={() => void showAllLodgings()}>
+            Tous les logements
+          </button>
         </div>
         {greetFirstName ? (
           <p className="mt-2 text-base font-semibold tracking-tight text-water-900 md:text-lg" lang="fr">

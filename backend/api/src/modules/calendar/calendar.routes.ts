@@ -5,6 +5,7 @@ import type { CalendarController } from "./calendar.controller.js";
 export function createCalendarRouter(controller: CalendarController): Router {
   const r = Router();
   r.get("/public/calendar", controller.getPublic);
+  r.get("/admin/calendar", requireAdmin, controller.getPublic);
   r.post("/admin/blocks", requireAdmin, controller.createBlock);
   r.delete("/admin/blocks/:id", requireAdmin, controller.deleteBlock);
   r.post("/admin/blocks/clear", requireAdmin, controller.clearBlocks);

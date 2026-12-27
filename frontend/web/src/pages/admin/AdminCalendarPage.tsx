@@ -489,7 +489,7 @@ export function AdminCalendarPage() {
 
   const reload = React.useCallback(async () => {
     const [c, b] = await Promise.all([
-      visibleRange ? api.publicCalendar(visibleRange.from, visibleRange.to) : api.publicCalendar(),
+      visibleRange ? api.adminCalendar(visibleRange.from, visibleRange.to) : api.adminCalendar(),
       api.adminBookings()
     ]);
     setCal(c);
@@ -625,7 +625,7 @@ export function AdminCalendarPage() {
       try {
         const start = new Date(`${dayKey}T00:00:00.000Z`);
         const end = addDaysLocal(start, 1);
-        const c = await api.publicCalendar(start.toISOString(), end.toISOString());
+        const c = await api.adminCalendar(start.toISOString(), end.toISOString());
 
         const dc = c.dayConfigs?.find((x) => dbNightYmd(x.date) === dayKey);
         if (dc) {

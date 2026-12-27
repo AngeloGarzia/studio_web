@@ -122,7 +122,7 @@ export function createMailSender(): MailSender {
     pass,
     from: {
       email: sender,
-      name: emptyToUndef(env.MAIL_FROM_NAME) || "Studio des Grenadiers"
+      name: emptyToUndef(env.MAIL_FROM_NAME) || "balaruc.fr"
     }
   });
 }

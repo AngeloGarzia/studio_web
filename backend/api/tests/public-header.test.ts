@@ -8,6 +8,8 @@ const cssSource = readFileSync(resolve(process.cwd(), "../../frontend/web/src/in
 describe("en-tête public responsive", () => {
   it("affiche la navigation du mockup et conserve la barre mobile", () => {
     expect(appSource).toContain("sdg-site-header");
+    expect(appSource).toContain("balaruc.fr");
+    expect(appSource).not.toContain("Studio des Grenadiers");
     expect(appSource).toContain("Balaruc-les-Bains");
     expect(appSource).toContain("Accueil");
     expect(appSource).toContain("Nos logements");

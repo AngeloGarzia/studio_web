@@ -433,6 +433,13 @@ export const api = {
     const qs = q.toString();
     return request<PublicCalendar>(`/public/calendar${qs ? `?${qs}` : ""}`);
   },
+  adminCalendar: (from?: string, to?: string) => {
+    const q = new URLSearchParams();
+    if (from) q.set("from", from);
+    if (to) q.set("to", to);
+    const qs = q.toString();
+    return request<PublicCalendar>(`/admin/calendar${qs ? `?${qs}` : ""}`);
+  },
 
   createBooking: (payload: { startDate: string; endDate: string; notes?: string; equipment?: string }) =>
     request("/bookings", { method: "POST", body: JSON.stringify(payload) }),

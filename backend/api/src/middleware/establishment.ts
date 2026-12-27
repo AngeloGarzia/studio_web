@@ -7,7 +7,9 @@ import type { AuthedRequest } from "./auth.js";
 import { isManagerRole } from "../shared/roles.js";
 
 async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
-  const usesPublicChoice = !req.auth || req.auth.role === "CLIENT";
+  const path = req.path || "";
+  const publicVisit = path === "/public" || path.startsWith("/public/");
+  const usesPublicChoice = !req.auth || req.auth.role === "CLIENT" || publicVisit;
   if (usesPublicChoice) {
     const picked = readPublicEstablishmentId(req);
     if (picked) {

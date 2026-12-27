@@ -92,7 +92,7 @@ describe("logement choisi par un client", () => {
 });
 
 describe("cookie public et managers", () => {
-  it("OWNER garde son établissement actif même si le cookie pointe vers un autre logement", async () => {
+  it("un manager qui ouvre un autre logement voit le calendrier public de ce logement", async () => {
     const ownerA = await createOwnerA();
     const ownerB = await createOwnerB();
     await prisma.dayConfig.create({
@@ -119,8 +119,16 @@ describe("cookie public et managers", () => {
       to: "2027-07-31"
     });
     expect(calendar.status).toBe(200);
-    expect(calendarPrices(calendar.body)).toContain(11000);
-    expect(calendarPrices(calendar.body)).not.toContain(22000);
+    expect(calendarPrices(calendar.body)).toContain(22000);
+    expect(calendarPrices(calendar.body)).not.toContain(11000);
+
+    const adminCalendar = await agent.get("/api/admin/calendar").query({
+      from: "2027-07-01",
+      to: "2027-07-31"
+    });
+    expect(adminCalendar.status).toBe(200);
+    expect(calendarPrices(adminCalendar.body)).toContain(11000);
+    expect(calendarPrices(adminCalendar.body)).not.toContain(22000);
   });
 });
 

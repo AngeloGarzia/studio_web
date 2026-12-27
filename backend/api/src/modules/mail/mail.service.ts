@@ -202,7 +202,7 @@ function renderBrandedEmail(opts: {
   blocks: EmailBlock[];
   footerNote?: string;
 }): string {
-  const brandName = opts.brandName?.trim() || "Studio des Grenadiers";
+  const brandName = opts.brandName?.trim() || "balaruc.fr";
   const preheader = opts.preheader
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${escapeHtml(opts.preheader)}</div>`
     : "";

@@ -225,7 +225,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <Link className="sdg-site-brand" to="/" onClick={(event) => { event.preventDefault(); goCatalog(); }}>
             <PomegranateMark className="sdg-site-brand-mark" />
             <span className="min-w-0">
-              <span className="sdg-site-brand-name">Studio des Grenadiers</span>
+              <span className="sdg-site-brand-name">balaruc.fr</span>
               <span className="sdg-site-brand-city">Balaruc-les-Bains</span>
             </span>
           </Link>
@@ -299,7 +299,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               <div className="flex min-w-0 items-center gap-2 pt-1">
                 <img src="/devi.svg" alt="" className="h-10 w-10 shrink-0" />
                 <div className="min-w-0">
-                  <div className="sdg-nav-brand min-w-0">Studio des Grenadiers</div>
+                  <div className="sdg-nav-brand min-w-0">balaruc.fr</div>
                   {activeEstablishment ? (
                     <div className="truncate text-xs font-semibold text-water-800">{activeEstablishment}</div>
                   ) : null}
@@ -355,7 +355,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       </nav>
 
       <div className="sdg-shell-main">
-        {activeEstablishment ? (
+        {activeEstablishment && location.pathname !== "/" ? (
           <div className="sdg-est-banner border-b border-water-100 bg-white/80 px-4 py-2 text-center text-sm font-semibold text-water-900">
             Établissement : {activeEstablishment}
           </div>
