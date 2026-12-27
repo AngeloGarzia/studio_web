@@ -184,9 +184,13 @@ function Shell({ children }: { children: React.ReactNode }) {
     navigate("/", { state: { catalogTick: Date.now() } });
   };
 
-  const goHowItWorks = () => {
-    navigate({ pathname: "/", hash: "comment-ca-marche" }, { state: { catalogTick: Date.now() } });
+  const goHomeSection = (hash: string) => {
+    navigate({ pathname: "/", hash }, { state: { catalogTick: Date.now() } });
     setOpen(false);
+  };
+
+  const goHowItWorks = () => {
+    goHomeSection("comment-ca-marche");
   };
 
   const proposeLodging = () => {
@@ -227,11 +231,18 @@ function Shell({ children }: { children: React.ReactNode }) {
           </Link>
 
           <nav className="sdg-site-nav" aria-label="Navigation principale">
-            <button type="button" className="sdg-site-nav-link" onClick={goCatalog}>
-              Logements
+            <button
+              type="button"
+              className={`sdg-site-nav-link${location.pathname === "/" ? " sdg-site-nav-link-active" : ""}`}
+              onClick={goCatalog}
+            >
+              Accueil
             </button>
-            <button type="button" className="sdg-site-nav-link" onClick={goHowItWorks}>
-              Comment ça marche
+            <button type="button" className="sdg-site-nav-link" onClick={() => goHomeSection("sdg-catalog")}>
+              Nos logements
+            </button>
+            <button type="button" className="sdg-site-nav-link" onClick={() => goHomeSection("sdg-carte")}>
+              Carte
             </button>
             <NavLinkItem to="/infos-pratiques" onNavigate={() => setOpen(false)}>
               Infos curistes
@@ -247,20 +258,22 @@ function Shell({ children }: { children: React.ReactNode }) {
                 Mes réservations
               </NavLinkItem>
             ) : null}
+          </nav>
+
+          <div className="sdg-site-actions">
             {state.status === "authed" ? (
-              <button type="button" className="sdg-site-nav-link" onClick={() => void logout()}>
+              <button type="button" className="sdg-site-login" onClick={() => void logout()}>
                 Déconnexion
               </button>
             ) : (
-              <NavLinkItem to="/connexion" onNavigate={() => setOpen(false)}>
-                Connexion
-              </NavLinkItem>
+              <Link className="sdg-site-login" to="/connexion">
+                Se connecter
+              </Link>
             )}
-          </nav>
-
-          <button type="button" className="sdg-site-propose" onClick={proposeLodging}>
-            + Proposer mon logement
-          </button>
+            <button type="button" className="sdg-site-propose" onClick={proposeLodging}>
+              Proposer mon bien
+            </button>
+          </div>
         </div>
       </header>
 
@@ -304,8 +317,17 @@ function Shell({ children }: { children: React.ReactNode }) {
             <div className="border-t border-slate-200 px-4 py-4">
               <div className="flex flex-col gap-0.5">
                 <NavLinkItem to="/" onNavigate={() => setOpen(false)} end>
-                  Logements
+                  Accueil
                 </NavLinkItem>
+                <button type="button" className="sdg-nav-link" onClick={() => goHomeSection("sdg-catalog")}>
+                  Nos logements
+                </button>
+                <button type="button" className="sdg-nav-link" onClick={() => goHomeSection("sdg-carte")}>
+                  Carte
+                </button>
+                <button type="button" className="sdg-nav-link" onClick={goHowItWorks}>
+                  Comment ça marche
+                </button>
                 <NavLinks state={state} chatUnread={showBurgerAttention} placement="drawer" onNavigate={() => setOpen(false)} />
               </div>
             </div>
@@ -327,7 +349,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <NavLinks state={state} chatUnread={showBurgerAttention} placement="bar" onNavigate={() => setOpen(false)} />
           <AuthActions state={state} layout="bar" onLogout={logout} onNavigate={() => setOpen(false)} />
           <button type="button" className="sdg-nav-link sdg-nav-bar-btn" onClick={proposeLodging}>
-            Proposer
+            Proposer mon bien
           </button>
         </div>
       </nav>

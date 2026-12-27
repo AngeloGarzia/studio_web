@@ -297,10 +297,11 @@ export function HomePage() {
   }, [state.status, catalogTick, isManager]);
 
   React.useEffect(() => {
-    if (location.hash !== "#comment-ca-marche") return;
+    const hash = location.hash.replace(/^#/, "");
+    if (hash !== "comment-ca-marche" && hash !== "sdg-catalog" && hash !== "sdg-carte") return;
     const catalogVisible = (usesPublicLodgingChoice && visitId === null) || (isManager && managerPick);
     if (!catalogVisible) return;
-    const node = document.getElementById("comment-ca-marche");
+    const node = document.getElementById(hash);
     if (!node) return;
     const timer = window.setTimeout(() => node.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     return () => window.clearTimeout(timer);
@@ -862,22 +863,48 @@ export function HomePage() {
             </p>
           </div>
         ) : (
-          <section className="sdg-catalog-hero" aria-labelledby="sdg-catalog-hero-title">
-            <div className="sdg-container">
-              <h1 id="sdg-catalog-hero-title" className="sdg-catalog-hero__title">
-                Louez en direct à Balaruc-les-Bains,
-                <span>sans commission.</span>
+          <section className="sdg-photo-hero" aria-labelledby="sdg-catalog-hero-title">
+            <div className="sdg-photo-hero__shade" />
+            <div className="sdg-container sdg-photo-hero__content">
+              <h1 id="sdg-catalog-hero-title" className="sdg-photo-hero__title">
+                Louez autrement.
+                <span>
+                  Directement. <em>Humainement.</em>
+                </span>
               </h1>
-              <p className="sdg-catalog-hero__lead">
-                Mise en relation 100&nbsp;% directe et humaine entre locataires et propriétaires.
-                Nous ne louons aucun bien, nous n’encaissons aucun argent.
+              <p className="sdg-photo-hero__lead">
+                Avec Studio des Grenadiers, trouvez ou proposez un logement sans intermédiaire, en toute confiance.
               </p>
-              <ul className="sdg-catalog-hero__chips">
-                <li>0&nbsp;€ de frais de plateforme</li>
-                <li>Contact direct propriétaire</li>
-                <li>Vérifié localement</li>
+              <ul className="sdg-photo-hero__points">
+                <li>
+                  <strong>Contact direct</strong>
+                  <span>Sans intermédiaire</span>
+                </li>
+                <li>
+                  <strong>Relation humaine</strong>
+                  <span>Un échange en toute confiance</span>
+                </li>
+                <li>
+                  <strong>0&nbsp;€ de frais</strong>
+                  <span>Sans frais de plateforme</span>
+                </li>
               </ul>
+              <div className="sdg-photo-hero__actions">
+                <button
+                  type="button"
+                  className="sdg-photo-hero__find"
+                  onClick={() => document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  Trouver un logement
+                </button>
+                <button type="button" className="sdg-photo-hero__offer" onClick={proposeLodging}>
+                  Proposer mon bien
+                </button>
+              </div>
+            </div>
+            <div className="sdg-container sdg-photo-hero__search">
               <CatalogSearchBar
+                cities={catalog.map((lodging) => lodging.city)}
                 onSearch={(criteria) => {
                   setCatalogSearch(criteria);
                   document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -888,6 +915,34 @@ export function HomePage() {
         )}
         <div className="sdg-container py-8">
           {catalogError ? <div className="mx-auto mb-4 max-w-xl rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{catalogError}</div> : null}
+          {!isManager ? (
+            <div className="sdg-path-grid">
+              <article className="sdg-path-card sdg-path-card--tenant">
+                <div className="sdg-path-card__copy">
+                  <h2>Vous êtes locataire ?</h2>
+                  <p>Découvrez notre sélection de logements et contactez directement les propriétaires.</p>
+                  <button
+                    type="button"
+                    className="sdg-path-card__btn"
+                    onClick={() => document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                  >
+                    Trouver un logement
+                  </button>
+                </div>
+                <img src="/path-tenant.jpg" alt="" />
+              </article>
+              <article className="sdg-path-card sdg-path-card--owner">
+                <div className="sdg-path-card__copy">
+                  <h2>Vous êtes propriétaire ?</h2>
+                  <p>Rejoignez une communauté de confiance et louez votre bien en toute simplicité.</p>
+                  <button type="button" className="sdg-path-card__btn" onClick={proposeLodging}>
+                    Proposer mon bien
+                  </button>
+                </div>
+                <img src="/path-owner.jpg" alt="" />
+              </article>
+            </div>
+          ) : null}
           <div className="mt-2">
             <RingCarousel
               items={catalog.map((lodging) => ({
@@ -902,7 +957,25 @@ export function HomePage() {
               onPromoSelect={proposeLodging}
             />
           </div>
-          <div className="mt-2">
+          {!isManager ? (
+            <section id="sdg-carte" className="sdg-explore" aria-labelledby="sdg-explore-title">
+              <img src="/explore-region.jpg" alt="" />
+              <div>
+                <h2 id="sdg-explore-title">Explorez la région</h2>
+                <p>Découvrez Balaruc-les-Bains et ses environs sur notre carte interactive.</p>
+                <button
+                  type="button"
+                  className="sdg-explore__btn"
+                  onClick={() => document.getElementById("sdg-carte-map")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  Voir la carte
+                </button>
+              </div>
+            </section>
+          ) : (
+            <div id="sdg-carte" />
+          )}
+          <div id="sdg-carte-map" className="mt-2">
             <EstablishmentsMap
               establishments={catalog}
               choosingId={choosingId}
@@ -911,26 +984,44 @@ export function HomePage() {
             />
           </div>
           {!isManager ? (
-            <>
+            <div className="sdg-catalog-heading-row">
               <h2 id="sdg-catalog" className="sdg-catalog-heading">
-                Studios & Logements disponibles
+                Nos logements en vedette
               </h2>
-              {catalogSearchSummary(catalogSearch) ? (
-                <p className="sdg-catalog-search-summary">{catalogSearchSummary(catalogSearch)}</p>
-              ) : null}
-            </>
+              <button
+                type="button"
+                className="sdg-catalog-heading-link"
+                onClick={() => document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              >
+                Voir tous les logements
+              </button>
+            </div>
           ) : (
             <div id="sdg-catalog" />
           )}
+          {!isManager && catalogSearchSummary(catalogSearch) ? (
+            <p className="sdg-catalog-search-summary">{catalogSearchSummary(catalogSearch)}</p>
+          ) : null}
           <div className="sdg-catalog-grid">
             {catalog.map((lodging) => (
               <article key={lodging.id} className="sdg-listing-card">
                 <div className="sdg-listing-card__media">
-                  {lodging.coverUrl ? <img src={mediaUrl(lodging.coverUrl)} alt="" /> : null}
+                  {lodging.coverUrl ? (
+                    <img
+                      src={mediaUrl(lodging.coverUrl)}
+                      alt=""
+                      onError={(event) => {
+                        event.currentTarget.style.display = "none";
+                      }}
+                    />
+                  ) : null}
                 </div>
                 <div className="sdg-listing-card__body">
+                  <div className="sdg-listing-card__top">
+                    <h3 className="sdg-listing-card__title">{lodging.name}</h3>
+                    {!isManager ? <p className="sdg-listing-card__price">{catalogPriceLabel(lodging.priceFrom)}</p> : null}
+                  </div>
                   {lodging.city ? <p className="sdg-listing-card__city">{lodging.city}</p> : null}
-                  <h3 className="sdg-listing-card__title">{lodging.name}</h3>
                   <p className="sdg-listing-card__kind">
                     {lodging.rentalKind === "UNFURNISHED_MONTHLY" ? "Location au mois" : "Meublé de tourisme"}
                   </p>
@@ -938,7 +1029,6 @@ export function HomePage() {
                   {catalogFacts(lodging.surfaceM2, lodging.equipments) ? (
                     <p className="sdg-listing-card__facts">{catalogFacts(lodging.surfaceM2, lodging.equipments)}</p>
                   ) : null}
-                  {!isManager ? <p className="sdg-listing-card__price">{catalogPriceLabel(lodging.priceFrom)}</p> : null}
                   <button
                     type="button"
                     className="sdg-btn-primary mt-4"
@@ -970,28 +1060,50 @@ export function HomePage() {
             </p>
           ) : null}
           {!isManager ? (
-            <section id="comment-ca-marche" className="sdg-how" aria-labelledby="sdg-how-title">
-              <h2 id="sdg-how-title" className="sdg-how__title">
-                Comment ça marche
-              </h2>
-              <ol className="sdg-how__list">
-                <li>
-                  <span>1</span>
-                  <h3>Trouver un studio</h3>
-                  <p>Parcours les logements de Balaruc-les-Bains et ouvre celui qui correspond à ton séjour.</p>
-                </li>
-                <li>
-                  <span>2</span>
-                  <h3>Discuter par messagerie</h3>
-                  <p>Écris au propriétaire en direct pour les dates, les questions et les détails du séjour.</p>
-                </li>
-                <li>
-                  <span>3</span>
-                  <h3>Réserver au prix juste</h3>
-                  <p>Envoie ta demande sans commission : le tarif reste celui du propriétaire, sans frais de plateforme.</p>
-                </li>
-              </ol>
-            </section>
+            <>
+              <section className="sdg-trust" aria-labelledby="sdg-trust-title">
+                <h2 id="sdg-trust-title">Une plateforme de confiance</h2>
+                <ul>
+                  <li>Nous ne louons pas les biens</li>
+                  <li>Nous n’encaissons pas d’argent</li>
+                  <li>Des échanges directs et sécurisés</li>
+                </ul>
+                <p className="sdg-trust__slogan">Une autre façon de louer !</p>
+              </section>
+              <section id="comment-ca-marche" className="sdg-how" aria-labelledby="sdg-how-title">
+                <h2 id="sdg-how-title" className="sdg-how__title">
+                  Comment ça marche
+                </h2>
+                <ol className="sdg-how__list">
+                  <li>
+                    <span>1</span>
+                    <h3>Trouver un studio</h3>
+                    <p>Parcours les logements de Balaruc-les-Bains et ouvre celui qui correspond à ton séjour.</p>
+                  </li>
+                  <li>
+                    <span>2</span>
+                    <h3>Discuter par messagerie</h3>
+                    <p>Écris au propriétaire en direct pour les dates, les questions et les détails du séjour.</p>
+                  </li>
+                  <li>
+                    <span>3</span>
+                    <h3>Réserver au prix juste</h3>
+                    <p>Envoie ta demande sans commission : le tarif reste celui du propriétaire, sans frais de plateforme.</p>
+                  </li>
+                </ol>
+              </section>
+              {state.status !== "authed" ? (
+                <section className="sdg-join" aria-labelledby="sdg-join-title">
+                  <div>
+                    <h2 id="sdg-join-title">Rejoignez dès maintenant la communauté</h2>
+                    <p>Studio des Grenadiers, la location en toute simplicité.</p>
+                  </div>
+                  <button type="button" className="sdg-join__btn" onClick={() => navigate("/inscription")}>
+                    Créer un compte
+                  </button>
+                </section>
+              ) : null}
+            </>
           ) : null}
         </div>
       </>

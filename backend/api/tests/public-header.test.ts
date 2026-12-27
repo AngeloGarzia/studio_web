@@ -9,10 +9,13 @@ describe("en-tête public responsive", () => {
   it("affiche la navigation du mockup et conserve la barre mobile", () => {
     expect(appSource).toContain("sdg-site-header");
     expect(appSource).toContain("Balaruc-les-Bains");
-    expect(appSource).toContain("Logements");
-    expect(appSource).toContain("Comment ça marche");
+    expect(appSource).toContain("Accueil");
+    expect(appSource).toContain("Nos logements");
+    expect(appSource).toContain("Carte");
     expect(appSource).toContain("Infos curistes");
-    expect(appSource).toContain("Proposer mon logement");
+    expect(appSource).toContain("Se connecter");
+    expect(appSource).toContain("Proposer mon bien");
+    expect(appSource).toContain("Logements");
     expect(appSource).toContain("sdg-nav-bottom");
     expect(cssSource).toContain(".sdg-site-header");
     expect(cssSource).toMatch(/@media \(min-width: 768px\)[\s\S]*\.sdg-site-nav/);

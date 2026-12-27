@@ -5,7 +5,7 @@ import {
   saveCatalogSearch,
   type CatalogSearchCriteria,
   type CatalogStayKind,
-  type CatalogThermes
+  type CatalogTravelers
 } from "../lib/catalogSearch";
 
 function todayYmd(): string {
@@ -16,10 +16,22 @@ function todayYmd(): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-export function CatalogSearchBar({ onSearch }: { onSearch: (criteria: CatalogSearchCriteria) => void }) {
+const DEFAULT_PLACE = "Balaruc-les-Bains et environs";
+
+export function CatalogSearchBar({
+  cities,
+  onSearch
+}: {
+  cities: string[];
+  onSearch: (criteria: CatalogSearchCriteria) => void;
+}) {
   const [draft, setDraft] = React.useState<CatalogSearchCriteria>(() => readCatalogSearch());
   const [error, setError] = React.useState<string | null>(null);
   const today = todayYmd();
+  const places = React.useMemo(() => {
+    const unique = Array.from(new Set(cities.map((city) => city.trim()).filter(Boolean)));
+    return [DEFAULT_PLACE, ...unique.filter((city) => city !== DEFAULT_PLACE)];
+  }, [cities]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -35,6 +47,21 @@ export function CatalogSearchBar({ onSearch }: { onSearch: (criteria: CatalogSea
 
   return (
     <form className="sdg-catalog-search" onSubmit={submit}>
+      <label className="sdg-catalog-search__field">
+        <span>Lieu</span>
+        <select
+          className="sdg-input"
+          value={draft.place}
+          onChange={(event) => setDraft({ ...draft, place: event.target.value })}
+        >
+          <option value="">Tous les lieux</option>
+          {places.map((place) => (
+            <option key={place} value={place}>
+              {place}
+            </option>
+          ))}
+        </select>
+      </label>
       <label className="sdg-catalog-search__field">
         <span>Arrivée</span>
         <input
@@ -68,14 +95,17 @@ export function CatalogSearchBar({ onSearch }: { onSearch: (criteria: CatalogSea
         </select>
       </label>
       <label className="sdg-catalog-search__field">
-        <span>Proximité des thermes</span>
+        <span>Voyageurs</span>
         <select
           className="sdg-input"
-          value={draft.thermes}
-          onChange={(event) => setDraft({ ...draft, thermes: event.target.value as CatalogThermes })}
+          value={draft.travelers}
+          onChange={(event) => setDraft({ ...draft, travelers: event.target.value as CatalogTravelers })}
         >
           <option value="">Tous</option>
-          <option value="NEAR">Proche des thermes</option>
+          <option value="1">1 voyageur</option>
+          <option value="2">2 voyageurs</option>
+          <option value="3">3 voyageurs</option>
+          <option value="4">4 voyageurs</option>
         </select>
       </label>
       <button type="submit" className="sdg-btn-primary sdg-catalog-search__btn">
