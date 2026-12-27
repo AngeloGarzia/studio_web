@@ -149,7 +149,10 @@ export const api = {
     request<{ ok: true }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
   logout: () => request("/auth/logout", { method: "POST" }),
   register: (payload: { email: string; password: string; profileName?: string; phone?: string }) =>
-    request("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
+    request<{ id: string; email: string; role: AppRole } | { ok: true }>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
 
   publicSettings: () => request("/public/settings"),
   publicEstablishments: () =>

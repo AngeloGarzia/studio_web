@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAdmin } from "../../middleware/auth.js";
+import { requireAdmin, requireSuperAdmin } from "../../middleware/auth.js";
 import { quittanceUpload } from "../../shared/mailAttachments.js";
 import type { EstablishmentController } from "./establishment.controller.js";
 
@@ -12,10 +12,10 @@ export function createEstablishmentRouter(controller: EstablishmentController): 
   r.get("/admin/directory", requireAdmin, controller.directory);
   r.post("/admin/directory/owners", requireAdmin, controller.createDirectoryOwner);
   r.post("/admin/directory/tenants", requireAdmin, controller.createDirectoryTenant);
-  r.post("/admin/directory/owners/:ownerId/account", requireAdmin, controller.createOwnerAccount);
-  r.post("/admin/directory/tenants/:tenantId/account", requireAdmin, controller.createTenantAccount);
-  r.post("/admin/directory/owners/:ownerId/confirmation", requireAdmin, controller.sendOwnerConfirmation);
-  r.post("/admin/directory/tenants/:tenantId/confirmation", requireAdmin, controller.sendTenantConfirmation);
+  r.post("/admin/directory/owners/:ownerId/account", requireSuperAdmin, controller.createOwnerAccount);
+  r.post("/admin/directory/tenants/:tenantId/account", requireSuperAdmin, controller.createTenantAccount);
+  r.post("/admin/directory/owners/:ownerId/confirmation", requireSuperAdmin, controller.sendOwnerConfirmation);
+  r.post("/admin/directory/tenants/:tenantId/confirmation", requireSuperAdmin, controller.sendTenantConfirmation);
   r.get("/admin/directory/owners/:ownerId/signature", requireAdmin, controller.ownerSignature);
   r.put("/admin/directory/owners/:ownerId/signature", requireAdmin, controller.saveOwnerSignature);
   r.delete("/admin/directory/owners/:ownerId/signature", requireAdmin, controller.clearOwnerSignature);

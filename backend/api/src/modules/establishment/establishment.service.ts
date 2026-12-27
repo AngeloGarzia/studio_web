@@ -2,6 +2,7 @@ import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { joinTenantNames, signatureOfOwner } from "../mail/quittancePdf.js";
 import { quittanceOwnerCopies, type MailService } from "../mail/mail.service.js";
 import { AppError } from "../../shared/http.js";
+import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import type { AppRole } from "../../shared/roles.js";
 import { hashPassword, makeSetupToken, makeTemporaryPassword, normalizeEmail } from "../../shared/password.js";
 import type { CreateDirectoryOwnerBody, CreateDirectoryTenantBody, CreateEstablishmentBody, CreateMonthlyTenantBody, CreateOwnerBody, NewAccountBody, SendAccountConfirmationBody, SendMonthlyQuittanceBody, UpdateDirectoryOwnerBody, UpdateDirectoryTenantBody, UpdateEstablishmentBody, UpdateMonthlyTenantBody, UpdateOwnerBody } from "./establishment.dto.js";
@@ -167,8 +168,56 @@ export class EstablishmentService {
     }));
   }
 
-  async listOwners() {
-    const rows = await this.establishments.listOwners();
+  private assertAdmin(role: AppRole) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+  }
+
+  private async scopedEstablishmentIds(userId: string, role: AppRole): Promise<string[] | undefined> {
+    if (role === "ADMIN") return undefined;
+    const rows = await this.establishments.listForAdmin(userId, role);
+    return rows.map((row) => row.id);
+  }
+
+  async assertManagerAccess(userId: string, role: AppRole, establishmentId: string) {
+    const establishment = await this.establishments.findForAdmin(establishmentId, userId, role);
+    if (!establishment) throw new AppError("NOT_FOUND", 404);
+    return establishment;
+  }
+
+  private async assertOwnerInScope(userId: string, role: AppRole, ownerId: string) {
+    const owner = await this.establishments.findOwner(ownerId);
+    if (!owner) throw new AppError("NOT_FOUND", 404);
+    if (role === "ADMIN") return owner;
+    const ids = (await this.scopedEstablishmentIds(userId, role)) ?? [];
+    if (!owner.establishments.some((link) => ids.includes(link.establishmentId))) {
+      throw new AppError("NOT_FOUND", 404);
+    }
+    return owner;
+  }
+
+  private async assertOwnSignature(userId: string, role: AppRole, ownerId: string) {
+    const owner = await this.establishments.findOwner(ownerId);
+    if (!owner) throw new AppError("NOT_FOUND", 404);
+    if (role === "ADMIN") return owner;
+    if (owner.userId !== userId) throw new AppError("FORBIDDEN", 403);
+    return owner;
+  }
+
+  private assertNoAccountMutation(
+    role: AppRole,
+    account: unknown,
+    nextUserId?: string,
+    currentUserId?: string | null
+  ) {
+    if (role === "ADMIN") return;
+    if (account) throw new AppError("FORBIDDEN", 403);
+    if (nextUserId !== undefined && (nextUserId.trim() || null) !== (currentUserId ?? null)) {
+      throw new AppError("FORBIDDEN", 403);
+    }
+  }
+
+  async listOwners(userId: string, role: AppRole) {
+    const rows = await this.establishments.listOwners(await this.scopedEstablishmentIds(userId, role));
     return rows.map((owner) => ({
       id: owner.id,
       firstName: owner.firstName,
@@ -182,19 +231,21 @@ export class EstablishmentService {
     }));
   }
 
-  async createOwner(body: CreateOwnerBody) {
+  async createOwner(userId: string, role: AppRole, body: CreateOwnerBody) {
     const owner = await this.establishments.createOwner({
       firstName: body.firstName.trim(),
       lastName: body.lastName.trim(),
       email: body.email?.trim() || null,
       phone: body.phone?.trim() || null
     });
+    if (role !== "ADMIN") {
+      await this.establishments.attachOwner(currentEstablishmentId(), owner.id);
+    }
     return { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, phone: owner.phone, establishments: [] };
   }
 
-  async updateOwner(ownerId: string, body: UpdateOwnerBody) {
-    const existing = await this.establishments.findOwner(ownerId);
-    if (!existing) throw new AppError("NOT_FOUND", 404);
+  async updateOwner(userId: string, role: AppRole, ownerId: string, body: UpdateOwnerBody) {
+    const existing = await this.assertOwnerInScope(userId, role, ownerId);
     const owner = await this.establishments.updateOwner(ownerId, {
       firstName: body.firstName.trim(),
       lastName: body.lastName.trim(),
@@ -204,9 +255,9 @@ export class EstablishmentService {
     return { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, phone: owner.phone };
   }
 
-  async directory() {
+  async directory(userId: string, role: AppRole) {
     const [[owners, tenants, users, monthlyEstablishments], signedRows] = await Promise.all([
-      this.establishments.listDirectory(),
+      this.establishments.listDirectory(await this.scopedEstablishmentIds(userId, role)),
       this.establishments.ownerIdsWithSignature()
     ]);
     const signed = new Set(signedRows.map((row) => row.id));
@@ -282,9 +333,9 @@ export class EstablishmentService {
     }
   }
 
-  async updateDirectoryOwner(ownerId: string, body: UpdateDirectoryOwnerBody) {
-    const existing = await this.establishments.findOwner(ownerId);
-    if (!existing) throw new AppError("NOT_FOUND", 404);
+  async updateDirectoryOwner(actorId: string, role: AppRole, ownerId: string, body: UpdateDirectoryOwnerBody) {
+    const existing = await this.assertOwnerInScope(actorId, role, ownerId);
+    this.assertNoAccountMutation(role, body.account, body.userId, existing.userId);
     const userId = body.userId.trim() || null;
     if (userId) await this.assertUserLink(userId, "owner", ownerId);
     try {
@@ -302,12 +353,16 @@ export class EstablishmentService {
     }
     if (userId && body.account) await this.saveAccount(userId, body.account);
     if (userId) await this.establishments.ensureOwnerMemberships(ownerId, userId);
-    return this.directory();
+    return this.directory(actorId, role);
   }
 
-  async updateDirectoryTenant(tenantId: string, body: UpdateDirectoryTenantBody) {
+  async updateDirectoryTenant(actorId: string, role: AppRole, tenantId: string, body: UpdateDirectoryTenantBody) {
     const existing = await this.establishments.findTenantById(tenantId);
     if (!existing) throw new AppError("NOT_FOUND", 404);
+    await this.assertManagerAccess(actorId, role, existing.establishmentId);
+    await this.assertManagerAccess(actorId, role, body.establishmentId);
+    const tenantAccount = await this.establishments.findTenantAccount(tenantId);
+    this.assertNoAccountMutation(role, body.account, body.userId, tenantAccount?.user?.id ?? null);
     const establishment = await this.establishments.findEstablishment(body.establishmentId);
     if (!establishment || establishment.rentalKind !== "UNFURNISHED_MONTHLY") throw new AppError("NOT_MONTHLY_RENTAL", 409);
     const userId = body.userId.trim() || null;
@@ -334,7 +389,7 @@ export class EstablishmentService {
       throw error;
     }
     if (userId && body.account) await this.saveAccount(userId, body.account);
-    return this.directory();
+    return this.directory(actorId, role);
   }
 
   private async accountRecord(account: NewAccountBody) {
@@ -370,16 +425,19 @@ export class EstablishmentService {
   }
 
   private async withAccountMail<T extends { userId: string | null }>(
+    actorId: string,
+    role: AppRole,
     created: T,
     access: { email: string; name: string; temporaryPassword: string } | null
   ) {
-    const directory = await this.directory();
+    const directory = await this.directory(actorId, role);
     if (!access || !created.userId) return directory;
     const mail = await this.deliverAccountAccess(created.userId, access.email, access.name, access.temporaryPassword);
     return { ...directory, mail };
   }
 
-  async createDirectoryOwner(body: CreateDirectoryOwnerBody) {
+  async createDirectoryOwner(actorId: string, role: AppRole, body: CreateDirectoryOwnerBody) {
+    if (body.account) this.assertAdmin(role);
     const built = body.account ? await this.accountRecord(body.account) : null;
     let created;
     try {
@@ -395,10 +453,20 @@ export class EstablishmentService {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
       throw error;
     }
-    return this.withAccountMail(created, built ? { email: built.record.email, name: displayName(body.firstName, body.lastName), temporaryPassword: built.temporaryPassword } : null);
+    if (role !== "ADMIN") {
+      await this.establishments.attachOwner(currentEstablishmentId(), created.id);
+    }
+    return this.withAccountMail(
+      actorId,
+      role,
+      created,
+      built ? { email: built.record.email, name: displayName(body.firstName, body.lastName), temporaryPassword: built.temporaryPassword } : null
+    );
   }
 
-  async createDirectoryTenant(body: CreateDirectoryTenantBody) {
+  async createDirectoryTenant(actorId: string, role: AppRole, body: CreateDirectoryTenantBody) {
+    if (body.account) this.assertAdmin(role);
+    await this.assertManagerAccess(actorId, role, body.establishmentId);
     const establishment = await this.establishments.findEstablishment(body.establishmentId);
     if (!establishment || establishment.rentalKind !== "UNFURNISHED_MONTHLY") throw new AppError("NOT_MONTHLY_RENTAL", 409);
     const firstName = body.firstName.trim();
@@ -420,10 +488,16 @@ export class EstablishmentService {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
       throw error;
     }
-    return this.withAccountMail(created, built ? { email: built.record.email, name: displayName(firstName, lastName), temporaryPassword: built.temporaryPassword } : null);
+    return this.withAccountMail(
+      actorId,
+      role,
+      created,
+      built ? { email: built.record.email, name: displayName(firstName, lastName), temporaryPassword: built.temporaryPassword } : null
+    );
   }
 
-  async createOwnerAccount(ownerId: string, account: NewAccountBody) {
+  async createOwnerAccount(actorId: string, role: AppRole, ownerId: string, account: NewAccountBody) {
+    this.assertAdmin(role);
     const owner = await this.establishments.findOwnerAccount(ownerId);
     if (!owner) throw new AppError("NOT_FOUND", 404);
     if (owner.user) throw new AppError("ACCOUNT_EXISTS", 409);
@@ -435,12 +509,13 @@ export class EstablishmentService {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
       throw error;
     }
-    const directory = await this.directory();
+    const directory = await this.directory(actorId, role);
     const mail = await this.deliverAccountAccess(created.id, created.email, displayName(owner.firstName, owner.lastName), built.temporaryPassword);
     return { ...directory, mail };
   }
 
-  async createTenantAccount(tenantId: string, account: NewAccountBody) {
+  async createTenantAccount(actorId: string, role: AppRole, tenantId: string, account: NewAccountBody) {
+    this.assertAdmin(role);
     const tenant = await this.establishments.findTenantAccount(tenantId);
     if (!tenant) throw new AppError("NOT_FOUND", 404);
     if (tenant.user) throw new AppError("ACCOUNT_EXISTS", 409);
@@ -452,7 +527,7 @@ export class EstablishmentService {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
       throw error;
     }
-    const directory = await this.directory();
+    const directory = await this.directory(actorId, role);
     const name = displayName(tenant.firstName, tenant.lastName) || tenant.name;
     const mail = await this.deliverAccountAccess(created.id, created.email, name, built.temporaryPassword);
     return { ...directory, mail };
@@ -480,9 +555,14 @@ export class EstablishmentService {
     return { ok: true as const, to: result.to };
   }
 
-  async deleteOwner(ownerId: string) {
-    const owner = await this.establishments.findOwner(ownerId);
-    if (!owner) throw new AppError("NOT_FOUND", 404);
+  async deleteOwner(userId: string, role: AppRole, ownerId: string) {
+    const owner = await this.assertOwnerInScope(userId, role, ownerId);
+    if (role !== "ADMIN") {
+      const ids = (await this.scopedEstablishmentIds(userId, role)) ?? [];
+      if (owner.establishments.some((link) => !ids.includes(link.establishmentId))) {
+        throw new AppError("FORBIDDEN", 403);
+      }
+    }
     if ((await this.establishments.countQuittancesForOwner(ownerId)) > 0) throw new AppError("QUITTANCE_LINKED", 409);
     for (const link of owner.establishments) {
       const count = await this.establishments.countOwners(link.establishmentId);
@@ -500,6 +580,12 @@ export class EstablishmentService {
     if (!establishment) throw new AppError("FORBIDDEN", 403);
     const owner = await this.establishments.findOwner(ownerId);
     if (!owner) throw new AppError("NOT_FOUND", 404);
+    if (role !== "ADMIN") {
+      const ids = (await this.scopedEstablishmentIds(userId, role)) ?? [];
+      const linkedHere = owner.establishments.some((link) => ids.includes(link.establishmentId));
+      const unattached = owner.establishments.length === 0;
+      if (!linkedHere && !unattached) throw new AppError("NOT_FOUND", 404);
+    }
     const existing = await this.establishments.findOwnerLink(establishmentId, ownerId);
     if (existing) throw new AppError("ALREADY_OWNER", 409);
     await this.establishments.attachOwner(establishmentId, ownerId);
@@ -973,15 +1059,15 @@ export class EstablishmentService {
     return owners.map((link) => signatureOfOwner(link.owner));
   }
 
-  async readOwnerSignature(ownerId: string) {
+  async readOwnerSignature(userId: string, role: AppRole, ownerId: string) {
+    await this.assertOwnerInScope(userId, role, ownerId);
     const row = await this.establishments.findSignature(ownerId);
     if (!row?.signaturePng || row.signaturePng.byteLength === 0) throw new AppError("NOT_FOUND", 404);
     return Buffer.from(row.signaturePng);
   }
 
-  async saveOwnerSignature(ownerId: string, pngDataUrl: string) {
-    const owner = await this.establishments.findOwner(ownerId);
-    if (!owner) throw new AppError("NOT_FOUND", 404);
+  async saveOwnerSignature(userId: string, role: AppRole, ownerId: string, pngDataUrl: string) {
+    await this.assertOwnSignature(userId, role, ownerId);
     const match = /^data:image\/png;base64,([A-Za-z0-9+/=\r\n]+)$/.exec(pngDataUrl.trim());
     if (!match) throw new AppError("INVALID_SIGNATURE", 400);
     const png = Buffer.from(match[1], "base64");
@@ -991,9 +1077,8 @@ export class EstablishmentService {
     return { hasSignature: true as const };
   }
 
-  async clearOwnerSignature(ownerId: string) {
-    const owner = await this.establishments.findOwner(ownerId);
-    if (!owner) throw new AppError("NOT_FOUND", 404);
+  async clearOwnerSignature(userId: string, role: AppRole, ownerId: string) {
+    await this.assertOwnSignature(userId, role, ownerId);
     await this.establishments.saveSignature(ownerId, null);
     return { hasSignature: false as const };
   }

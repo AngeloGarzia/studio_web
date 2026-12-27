@@ -11,23 +11,29 @@ export function RegisterPage() {
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
+  const [pendingMail, setPendingMail] = React.useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
-      await api.register({ email, password, profileName: profileName || undefined, phone: phone || undefined });
+      const result = await api.register({
+        email,
+        password,
+        profileName: profileName || undefined,
+        phone: phone || undefined
+      });
       setPassword("");
+      if (result && typeof result === "object" && "ok" in result && (result as { ok?: unknown }).ok === true) {
+        setPendingMail(true);
+        return;
+      }
       await refresh();
       nav("/");
     } catch (err: any) {
       setPassword("");
       const code = err?.error;
-      if (code === "EMAIL_TAKEN") {
-        setError(
-          "Cette adresse e-mail est déjà utilisée. Connecte-toi, ou finalise un compte invité depuis le même navigateur avec la même adresse."
-        );
-      } else if (code === "RATE_LIMITED") {
+      if (code === "RATE_LIMITED") {
         setError("Trop de tentatives. Attends quelques minutes puis réessaie.");
       } else if (code === "VALIDATION_ERROR" && Array.isArray(err?.issues)) {
         const msg = String(err.issues[0]?.message ?? "");
@@ -48,11 +54,17 @@ export function RegisterPage() {
     <div className="sdg-container py-12">
       <h1 className="sdg-title">Inscription</h1>
       <p className="sdg-subtitle mt-2">
-        Crée un compte pour suivre tes messages et tes réservations. Après une demande sans compte, finalise-la depuis le{" "}
-        <strong>même navigateur</strong> avec la <strong>même adresse e-mail</strong> (cookie invité + compte guest).
+        Crée un compte pour suivre tes messages et tes réservations. Après une demande sans compte, un lien à usage
+        unique est envoyé à l’adresse e-mail indiquée.
       </p>
 
       <div className="sdg-card mx-auto mt-6 max-w-md p-5">
+        {pendingMail ? (
+          <p className="text-sm font-semibold text-slate-700">
+            Si un compte invité existe pour cette adresse, un lien vient d’être envoyé. Ouvre-le pour choisir ton mot de
+            passe. Aucun accès n’est ouvert avant ce clic.
+          </p>
+        ) : (
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <div>
             <label className="sdg-label">Nom (optionnel)</label>
@@ -89,6 +101,7 @@ export function RegisterPage() {
             Créer mon compte
           </button>
         </form>
+        )}
       </div>
     </div>
   );

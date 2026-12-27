@@ -183,6 +183,8 @@ export function HomePage() {
   const navigate = useNavigate();
   const catalogTick = (location.state as { catalogTick?: number } | null)?.catalogTick ?? 0;
   const isManager = state.status === "authed" && isManagerRole(state.me.role);
+  const isClient = state.status === "authed" && state.me.role === "CLIENT";
+  const usesPublicLodgingChoice = state.status === "anon" || isClient;
 
   const greetFirstName =
     state.status === "authed"
@@ -246,8 +248,7 @@ export function HomePage() {
   /** Admin / propriétaire : true tant qu’aucun établissement n’a été ouvert depuis l’accueil. */
   const [managerPick, setManagerPick] = React.useState(true);
   const lodgingReady =
-    (state.status === "authed" && (!isManager || !managerPick)) ||
-    (state.status === "anon" && typeof visitId === "string");
+    (isManager && !managerPick) || (usesPublicLodgingChoice && typeof visitId === "string");
 
   React.useEffect(() => {
     if (state.status !== "authed" || !isManagerRole(state.me.role)) {
@@ -259,16 +260,16 @@ export function HomePage() {
 
   React.useEffect(() => {
     if (state.status === "loading") return;
-    if (state.status === "authed") return;
+    if (isManager) return;
     if (catalogTick) {
       void api.clearPublicEstablishment().finally(() => setVisitId(null));
       return;
     }
     void api.publicVisit().then((visit) => setVisitId(visit.establishmentId)).catch(() => setVisitId(null));
-  }, [state.status, catalogTick]);
+  }, [state.status, catalogTick, isManager]);
 
   React.useEffect(() => {
-    if (state.status !== "anon" || visitId !== null) return;
+    if (!usesPublicLodgingChoice || visitId !== null) return;
     void api
       .publicEstablishments()
       .then((rows) => {
@@ -276,7 +277,7 @@ export function HomePage() {
         setCatalogError(null);
       })
       .catch(() => setCatalogError("Les logements n’ont pas pu être chargés."));
-  }, [state.status, visitId]);
+  }, [usesPublicLodgingChoice, visitId]);
 
   React.useEffect(() => {
     if (!isManager || !managerPick) return;
@@ -802,11 +803,11 @@ export function HomePage() {
     };
   }, []);
 
-  if (state.status === "loading" || (state.status === "anon" && visitId === undefined)) {
+  if (state.status === "loading" || (usesPublicLodgingChoice && visitId === undefined)) {
     return <div className="sdg-container py-16 text-sm font-semibold text-slate-700">Chargement…</div>;
   }
 
-  if ((state.status === "anon" && visitId === null) || (isManager && managerPick)) {
+  if ((usesPublicLodgingChoice && visitId === null) || (isManager && managerPick)) {
     return (
       <div className="sdg-container py-10">
         {isManager ? (
@@ -924,7 +925,7 @@ export function HomePage() {
         <div className="flex flex-col items-center">
           <img src="/devi.svg" alt="Dévi, la mascotte" className="mb-3 h-16 w-16 md:h-20 md:w-20" />
           <h1 className="sdg-title sdg-title-elegant">{settings?.studioName ?? "Studio des Grenadiers"}</h1>
-          {state.status === "anon" || isManager ? (
+          {usesPublicLodgingChoice || isManager ? (
             <button type="button" className="sdg-btn-soft mt-3" onClick={() => void showAllLodgings()}>
               {isManager ? "Tous les établissements" : "Tous les logements"}
             </button>

@@ -29,12 +29,26 @@ export function ChatPage() {
   const [activeConvId, setActiveConvId] = React.useState<string | null>(null);
   const [messages, setMessages] = React.useState<any[]>([]);
   const [body, setBody] = React.useState("");
+  const [lodgingName, setLodgingName] = React.useState<string | null>(null);
+  const [socketError, setSocketError] = React.useState<string | null>(null);
 
   const refreshAdminConvs = React.useCallback(async () => {
     if (state.status !== "authed" || !isManagerRole(state.me.role)) return;
     const c = await api.chatConversation();
     if (Array.isArray(c)) setConvs(c as ConvRow[]);
   }, [state.status, state.me.role]);
+
+  React.useEffect(() => {
+    void api
+      .publicSettings()
+      .then((settings) => {
+        const name = typeof (settings as { studioName?: unknown }).studioName === "string"
+          ? String((settings as { studioName: string }).studioName).trim()
+          : "";
+        setLodgingName(name || null);
+      })
+      .catch(() => setLodgingName(null));
+  }, []);
 
   React.useEffect(() => {
     void (async () => {
@@ -73,7 +87,13 @@ export function ChatPage() {
         : activeConvId
           ? [`conv:${activeConvId}`]
           : [];
-    for (const r of rooms) socket.emit("join", r);
+    socket.on("connect", () => {
+      setSocketError(null);
+      for (const r of rooms) socket.emit("join", r);
+    });
+    socket.on("connect_error", () => {
+      setSocketError("La messagerie en direct n’a pas pu se connecter. Recharge la page ou reconnecte-toi.");
+    });
 
     socket.on("chat:new_message", (payload: any) => {
       if (payload?.conversationId === activeConvId) {
@@ -97,6 +117,10 @@ export function ChatPage() {
     <div className="sdg-container py-10">
       <h1 className="sdg-title">Messagerie</h1>
       <p className="sdg-subtitle mt-2">Pose tes questions, demande des infos, ou gère les conversations en admin.</p>
+      {lodgingName ? <p className="mt-2 text-sm font-semibold text-water-800">Logement : {lodgingName}</p> : null}
+      {socketError ? (
+        <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{socketError}</div>
+      ) : null}
 
       <div className="sdg-card mt-6 p-4 md:p-5">
         <div className={`grid gap-4 ${isManagerRole(state.me.role) ? "md:grid-cols-3" : "grid-cols-1"}`}>

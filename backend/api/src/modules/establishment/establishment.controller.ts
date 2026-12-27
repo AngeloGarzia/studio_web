@@ -58,28 +58,28 @@ export class EstablishmentController {
     return res.json(await this.establishments.publishedImages(req.auth!.sub, req.auth!.role, routeParam(req, "id")));
   });
 
-  directory = asyncHandler(async (_req: AuthedRequest, res: Response) => {
-    return res.json(await this.establishments.directory());
+  directory = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.directory(req.auth!.sub, req.auth!.role));
   });
 
   createDirectoryOwner = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = CreateDirectoryOwnerBodySchema.parse(req.body);
-    return res.status(201).json(await this.establishments.createDirectoryOwner(body));
+    return res.status(201).json(await this.establishments.createDirectoryOwner(req.auth!.sub, req.auth!.role, body));
   });
 
   createDirectoryTenant = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = CreateDirectoryTenantBodySchema.parse(req.body);
-    return res.status(201).json(await this.establishments.createDirectoryTenant(body));
+    return res.status(201).json(await this.establishments.createDirectoryTenant(req.auth!.sub, req.auth!.role, body));
   });
 
   createOwnerAccount = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = NewAccountSchema.parse(req.body);
-    return res.status(201).json(await this.establishments.createOwnerAccount(routeParam(req, "ownerId"), body));
+    return res.status(201).json(await this.establishments.createOwnerAccount(req.auth!.sub, req.auth!.role, routeParam(req, "ownerId"), body));
   });
 
   createTenantAccount = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = NewAccountSchema.parse(req.body);
-    return res.status(201).json(await this.establishments.createTenantAccount(routeParam(req, "tenantId"), body));
+    return res.status(201).json(await this.establishments.createTenantAccount(req.auth!.sub, req.auth!.role, routeParam(req, "tenantId"), body));
   });
 
   sendOwnerConfirmation = asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -93,7 +93,7 @@ export class EstablishmentController {
   });
 
   ownerSignature = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    const png = await this.establishments.readOwnerSignature(routeParam(req, "ownerId"));
+    const png = await this.establishments.readOwnerSignature(req.auth!.sub, req.auth!.role, routeParam(req, "ownerId"));
     res.setHeader("Content-Type", "image/png");
     res.setHeader("Cache-Control", "private, no-cache");
     return res.send(png);
@@ -101,39 +101,39 @@ export class EstablishmentController {
 
   saveOwnerSignature = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = OwnerSignatureBodySchema.parse(req.body);
-    return res.json(await this.establishments.saveOwnerSignature(routeParam(req, "ownerId"), body.png));
+    return res.json(await this.establishments.saveOwnerSignature(req.auth!.sub, req.auth!.role, routeParam(req, "ownerId"), body.png));
   });
 
   clearOwnerSignature = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    return res.json(await this.establishments.clearOwnerSignature(routeParam(req, "ownerId")));
+    return res.json(await this.establishments.clearOwnerSignature(req.auth!.sub, req.auth!.role, routeParam(req, "ownerId")));
   });
 
   updateDirectoryOwner = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = UpdateDirectoryOwnerBodySchema.parse(req.body);
-    return res.json(await this.establishments.updateDirectoryOwner(routeParam(req, "ownerId"), body));
+    return res.json(await this.establishments.updateDirectoryOwner(req.auth!.sub, req.auth!.role, routeParam(req, "ownerId"), body));
   });
 
   updateDirectoryTenant = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = UpdateDirectoryTenantBodySchema.parse(req.body);
-    return res.json(await this.establishments.updateDirectoryTenant(routeParam(req, "tenantId"), body));
+    return res.json(await this.establishments.updateDirectoryTenant(req.auth!.sub, req.auth!.role, routeParam(req, "tenantId"), body));
   });
 
-  listOwners = asyncHandler(async (_req: AuthedRequest, res: Response) => {
-    return res.json(await this.establishments.listOwners());
+  listOwners = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.listOwners(req.auth!.sub, req.auth!.role));
   });
 
   createOwner = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = CreateOwnerBodySchema.parse(req.body);
-    return res.status(201).json(await this.establishments.createOwner(body));
+    return res.status(201).json(await this.establishments.createOwner(req.auth!.sub, req.auth!.role, body));
   });
 
   updateOwner = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = UpdateOwnerBodySchema.parse(req.body);
-    return res.json(await this.establishments.updateOwner(routeParam(req, "ownerId"), body));
+    return res.json(await this.establishments.updateOwner(req.auth!.sub, req.auth!.role, routeParam(req, "ownerId"), body));
   });
 
   deleteOwner = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    return res.json(await this.establishments.deleteOwner(routeParam(req, "ownerId")));
+    return res.json(await this.establishments.deleteOwner(req.auth!.sub, req.auth!.role, routeParam(req, "ownerId")));
   });
 
   attachOwner = asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -204,6 +204,9 @@ export class EstablishmentController {
 
   previewMonthlyQuittance = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = SendMonthlyQuittanceBodySchema.parse(req.body);
+    if (body.establishmentId) {
+      await this.establishments.assertManagerAccess(req.auth!.sub, req.auth!.role, body.establishmentId);
+    }
     const signatures = body.establishmentId ? await this.establishments.quittanceSignatures(body.establishmentId) : [];
     const occupants = (body.occupants ?? [])
       .filter((person) => person.tenantName.trim())

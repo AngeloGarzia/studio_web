@@ -62,6 +62,30 @@ async function loadSessionUser(userId: string): Promise<AuthTokenPayload | null>
   return { sub: user.id, role: user.role, email: user.email };
 }
 
+/** Vérifie le JWT puis recharge l’utilisateur (invité / verrouillé / inconnu refusés). */
+export async function authenticateToken(token: string | undefined): Promise<AuthTokenPayload | null> {
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, getEnv().JWT_SECRET) as AuthTokenPayload;
+    return loadSessionUser(payload.sub);
+  } catch {
+    return null;
+  }
+}
+
+export function readAuthCookieHeader(cookieHeader: string | undefined): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    if (trimmed.slice(0, eq) !== TOKEN_NAME) continue;
+    const value = trimmed.slice(eq + 1).trim();
+    return value ? decodeURIComponent(value) : undefined;
+  }
+  return undefined;
+}
+
 export function optionalAuth(req: AuthedRequest, _res: Response, next: NextFunction) {
   const env = getEnv();
   const token = getTokenFromReq(req);
@@ -98,6 +122,14 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
 export function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   requireAuth(req, res, () => {
     if (!isManagerRole(req.auth?.role)) return res.status(403).json({ error: "FORBIDDEN" });
+    next();
+  });
+}
+
+/** Réservé au rôle ADMIN (pas OWNER). */
+export function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  requireAuth(req, res, () => {
+    if (req.auth?.role !== "ADMIN") return res.status(403).json({ error: "FORBIDDEN" });
     next();
   });
 }

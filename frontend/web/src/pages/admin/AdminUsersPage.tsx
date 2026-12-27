@@ -1,8 +1,9 @@
 import React from "react";
 import { EditEstablishmentModal, type EditableEstablishment } from "../../components/EditEstablishmentModal";
 import { api, apiUrl, type DirectoryAccount, type DirectoryOwner, type DirectoryPayload, type DirectoryTenant } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { DateField } from "../../lib/dateField";
-import type { AppRole } from "../../lib/roles";
+import { isAdminRole, type AppRole } from "../../lib/roles";
 
 function roleMark(role: AppRole) {
   if (role === "ADMIN") return " — admin";
@@ -284,7 +285,17 @@ function signatureUrl(ownerId: string, version: number) {
   return apiUrl(`/api/admin/directory/owners/${ownerId}/signature?v=${version}`);
 }
 
-function SignatureEditor({ ownerId, hasSignature, isCompany }: { ownerId: string; hasSignature: boolean; isCompany: boolean }) {
+function SignatureEditor({
+  ownerId,
+  hasSignature,
+  isCompany,
+  canEdit
+}: {
+  ownerId: string;
+  hasSignature: boolean;
+  isCompany: boolean;
+  canEdit: boolean;
+}) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const drawing = React.useRef(false);
   const lastPoint = React.useRef<{ x: number; y: number } | null>(null);
@@ -410,9 +421,11 @@ function SignatureEditor({ ownerId, hasSignature, isCompany }: { ownerId: string
       ) : (
         <p className="mt-1 text-sm text-slate-600">Aucune signature enregistrée.</p>
       )}
-      <button type="button" className="sdg-btn-soft mt-2" onClick={() => { setError(null); setOpen(true); }}>
-        {signed ? "Modifier la signature" : "Dessiner la signature"}
-      </button>
+      {canEdit ? (
+        <button type="button" className="sdg-btn-soft mt-2" onClick={() => { setError(null); setOpen(true); }}>
+          {signed ? "Modifier la signature" : "Dessiner la signature"}
+        </button>
+      ) : null}
       {open ? (
         <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-900/50 p-3 sm:items-center" role="presentation" onClick={() => setOpen(false)}>
           <div role="dialog" aria-modal="true" aria-labelledby="signature-title" className="w-full max-w-3xl rounded-2xl bg-white p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
@@ -455,10 +468,14 @@ function SignatureEditor({ ownerId, hasSignature, isCompany }: { ownerId: string
 function OwnerTile({
   owner,
   users,
+  canManageAccounts,
+  meId,
   onSaved
 }: {
   owner: DirectoryOwner;
   users: DirectoryAccount[];
+  canManageAccounts: boolean;
+  meId: string;
   onSaved: (next: DirectoryPayload) => void;
 }) {
   const [form, setForm] = React.useState(owner);
@@ -495,8 +512,8 @@ function OwnerTile({
         address: form.address,
         isCompany: form.isCompany,
         companyName: form.isCompany ? form.companyName : "",
-        userId,
-        account
+        userId: canManageAccounts ? userId : owner.user?.id ?? "",
+        account: canManageAccounts ? account : null
       });
       onSaved(next);
     } catch (e: unknown) {
@@ -616,25 +633,34 @@ function OwnerTile({
           <input className="sdg-input mt-1" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
         </label>
       </div>
-      <AccountFields
-        userId={userId}
-        users={users}
-        account={account}
-        onUserId={(id) => {
-          setUserId(id);
-          setAccount(accountOf(id, users));
-        }}
-        onAccount={setAccount}
+      {canManageAccounts ? (
+        <>
+          <AccountFields
+            userId={userId}
+            users={users}
+            account={account}
+            onUserId={(id) => {
+              setUserId(id);
+              setAccount(accountOf(id, users));
+            }}
+            onAccount={setAccount}
+          />
+          <AccountTools
+            kind="owners"
+            personId={owner.id}
+            hasAccount={Boolean(userId)}
+            defaultEmail={form.email}
+            defaultName={mandataire || title}
+            onSaved={onSaved}
+          />
+        </>
+      ) : null}
+      <SignatureEditor
+        ownerId={owner.id}
+        hasSignature={owner.hasSignature}
+        isCompany={form.isCompany}
+        canEdit={canManageAccounts || owner.user?.id === meId}
       />
-      <AccountTools
-        kind="owners"
-        personId={owner.id}
-        hasAccount={Boolean(userId)}
-        defaultEmail={form.email}
-        defaultName={mandataire || title}
-        onSaved={onSaved}
-      />
-      <SignatureEditor ownerId={owner.id} hasSignature={owner.hasSignature} isCompany={form.isCompany} />
       {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
       <button type="button" className="sdg-btn-primary mt-4" disabled={busy} onClick={() => void save()}>
         Enregistrer
@@ -656,11 +682,13 @@ function TenantTile({
   tenant,
   users,
   establishments,
+  canManageAccounts,
   onSaved
 }: {
   tenant: DirectoryTenant;
   users: DirectoryAccount[];
   establishments: Array<{ id: string; name: string }>;
+  canManageAccounts: boolean;
   onSaved: (next: DirectoryPayload) => void;
 }) {
   const [form, setForm] = React.useState(tenant);
@@ -694,8 +722,8 @@ function TenantTile({
         birthDate: form.birthDate,
         leaseStart: form.leaseStart,
         establishmentId: form.establishmentId,
-        userId,
-        account
+        userId: canManageAccounts ? userId : tenant.user?.id ?? "",
+        account: canManageAccounts ? account : null
       });
       onSaved(next);
     } catch (e: unknown) {
@@ -769,24 +797,28 @@ function TenantTile({
           </select>
         </label>
       </div>
-      <AccountFields
-        userId={userId}
-        users={users}
-        account={account}
-        onUserId={(id) => {
-          setUserId(id);
-          setAccount(accountOf(id, users));
-        }}
-        onAccount={setAccount}
-      />
-      <AccountTools
-        kind="tenants"
-        personId={tenant.id}
-        hasAccount={Boolean(userId)}
-        defaultEmail={form.email}
-        defaultName={title}
-        onSaved={onSaved}
-      />
+      {canManageAccounts ? (
+        <>
+          <AccountFields
+            userId={userId}
+            users={users}
+            account={account}
+            onUserId={(id) => {
+              setUserId(id);
+              setAccount(accountOf(id, users));
+            }}
+            onAccount={setAccount}
+          />
+          <AccountTools
+            kind="tenants"
+            personId={tenant.id}
+            hasAccount={Boolean(userId)}
+            defaultEmail={form.email}
+            defaultName={title}
+            onSaved={onSaved}
+          />
+        </>
+      ) : null}
       {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
       <button type="button" className="sdg-btn-primary mt-4" disabled={busy} onClick={() => void save()}>
         Enregistrer
@@ -803,9 +835,11 @@ function matches(query: string, parts: Array<string | null | undefined>) {
 
 function CreatePerson({
   establishments,
+  canManageAccounts,
   onCreated
 }: {
   establishments: Array<{ id: string; name: string }>;
+  canManageAccounts: boolean;
   onCreated: (next: DirectoryPayload) => void;
 }) {
   const [kind, setKind] = React.useState<"owner" | "tenant" | null>(null);
@@ -844,7 +878,7 @@ function CreatePerson({
       setError("Choisis le logement et la date d’entrée.");
       return;
     }
-    const account = withAccount
+    const account = canManageAccounts && withAccount
       ? {
           email: (accountEmail || email).trim(),
           profileName: `${firstName} ${lastName}`.trim(),
@@ -968,11 +1002,13 @@ function CreatePerson({
               </>
             ) : null}
           </div>
+          {canManageAccounts ? (
           <label className="mt-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
             <input type="checkbox" checked={withAccount} onChange={(e) => setWithAccount(e.target.checked)} />
             Créer aussi un compte de l’application
           </label>
-          {withAccount ? (
+          ) : null}
+          {canManageAccounts && withAccount ? (
             <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
               <label className="text-sm font-semibold text-slate-700">
                 E-mail du compte
@@ -1006,6 +1042,9 @@ function CreatePerson({
 }
 
 export function AdminUsersPage() {
+  const { state } = useAuth();
+  const canManageAccounts = state.status === "authed" && isAdminRole(state.me.role);
+  const meId = state.status === "authed" ? state.me.id : "";
   const [data, setData] = React.useState<DirectoryPayload | null>(null);
   const [query, setQuery] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -1055,6 +1094,7 @@ export function AdminUsersPage() {
       <p className="sdg-subtitle mt-2">Propriétaires et locataires, avec leur compte de l’application lorsqu’il existe.</p>
       <CreatePerson
         establishments={data?.establishments ?? []}
+        canManageAccounts={canManageAccounts}
         onCreated={(next) => {
           setData(next);
           const mailed = mailFeedback(next);
@@ -1073,7 +1113,14 @@ export function AdminUsersPage() {
       {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
       <div className="mt-4 grid grid-cols-1 gap-3">
         {owners.map((owner) => (
-          <OwnerTile key={owner.id} owner={owner} users={data?.users ?? []} onSaved={setData} />
+          <OwnerTile
+            key={owner.id}
+            owner={owner}
+            users={data?.users ?? []}
+            canManageAccounts={canManageAccounts}
+            meId={meId}
+            onSaved={setData}
+          />
         ))}
         {tenants.map((tenant) => (
           <TenantTile
@@ -1081,6 +1128,7 @@ export function AdminUsersPage() {
             tenant={tenant}
             users={data?.users ?? []}
             establishments={data?.establishments ?? []}
+            canManageAccounts={canManageAccounts}
             onSaved={setData}
           />
         ))}

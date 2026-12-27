@@ -1,6 +1,5 @@
 import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/auth.js";
-import { setAnonCookie } from "../../shared/anonCookie.js";
 import { extraAttachments, readPayload } from "../../shared/mailAttachments.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import {
@@ -20,7 +19,6 @@ export class BookingController {
   publicRequest = asyncHandler(async (req, res) => {
     const body = PublicBookingRequestBodySchema.parse(req.body);
     const result = await this.bookings.createPublicRequest(body);
-    setAnonCookie(res, result.clientId);
     return res.json({
       ok: result.ok,
       bookingId: result.bookingId,

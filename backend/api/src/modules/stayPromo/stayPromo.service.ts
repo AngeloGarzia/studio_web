@@ -51,6 +51,8 @@ export class StayPromoService {
   }
 
   async delete(id: string) {
+    const existing = await this.promos.findById(id);
+    if (!existing) throw new AppError("NOT_FOUND", 404);
     try {
       await this.promos.delete(id);
     } catch {

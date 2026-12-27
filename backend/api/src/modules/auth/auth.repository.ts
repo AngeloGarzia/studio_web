@@ -23,10 +23,6 @@ export interface AuthRepository {
     phone?: string | null;
     isGuest?: boolean;
   }): Promise<AuthUserRow>;
-  claimGuest(
-    id: string,
-    data: { passwordHash: string; profileName?: string; phone?: string; email: string }
-  ): Promise<AuthUserRow>;
   recordFailedLogin(id: string, failedLoginAttempts: number, lockedUntil: Date | null): Promise<void>;
   clearLoginFailures(id: string): Promise<void>;
   findByPasswordSetupHash(hash: string): Promise<(AuthUserRow & { passwordSetupExpires: Date | null }) | null>;
@@ -86,35 +82,6 @@ export class PrismaAuthRepository implements AuthRepository {
         isGuest: data.isGuest ?? false,
         profileName: data.profileName ?? undefined,
         phone: data.phone ?? undefined
-      },
-      select: {
-        id: true,
-        email: true,
-        passwordHash: true,
-        role: true,
-        profileName: true,
-        phone: true,
-        isGuest: true,
-        failedLoginAttempts: true,
-        lockedUntil: true
-      }
-    });
-  }
-
-  claimGuest(
-    id: string,
-    data: { passwordHash: string; profileName?: string; phone?: string; email: string }
-  ) {
-    return this.prisma.user.update({
-      where: { id },
-      data: {
-        email: data.email,
-        passwordHash: data.passwordHash,
-        isGuest: false,
-        failedLoginAttempts: 0,
-        lockedUntil: null,
-        ...(data.profileName?.trim() ? { profileName: data.profileName.trim() } : {}),
-        ...(data.phone?.trim() ? { phone: data.phone.trim() } : {})
       },
       select: {
         id: true,

@@ -1,4 +1,21 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sdg-postgres-test
+    environment:
+      POSTGRES_USER: sdg_test
+      POSTGRES_PASSWORD: sdg_test
+      POSTGRES_DB: studio_grenadiers_test
+    ports:
+      - "55432:5432"
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sdg_test -d studio_grenadiers_test"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
   minio:
     image: minio/minio:latest
     container_name: sdg-minio
@@ -35,4 +52,5 @@ services:
 
 volumes:
   minio_data:
+  postgres_test_data:
 

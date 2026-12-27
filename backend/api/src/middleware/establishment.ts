@@ -7,7 +7,8 @@ import type { AuthedRequest } from "./auth.js";
 import { isManagerRole } from "../shared/roles.js";
 
 async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
-  if (!req.auth) {
+  const usesPublicChoice = !req.auth || req.auth.role === "CLIENT";
+  if (usesPublicChoice) {
     const picked = readPublicEstablishmentId(req);
     if (picked) {
       const chosen = await prisma.establishment.findFirst({

@@ -3,18 +3,29 @@ import { api } from "../lib/api";
 
 export function ClientBookingsPage() {
   const [items, setItems] = React.useState<any[]>([]);
+  const [lodgingName, setLodgingName] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     void (async () => {
       const data = (await api.myBookings()) as any[];
       setItems(data);
     })();
+    void api
+      .publicSettings()
+      .then((settings) => {
+        const name = typeof (settings as { studioName?: unknown }).studioName === "string"
+          ? String((settings as { studioName: string }).studioName).trim()
+          : "";
+        setLodgingName(name || null);
+      })
+      .catch(() => setLodgingName(null));
   }, []);
 
   return (
     <div className="sdg-container py-10">
       <h1 className="sdg-title">Mes réservations</h1>
       <p className="sdg-subtitle mt-2">Historique de tes demandes et statuts.</p>
+      {lodgingName ? <p className="mt-2 text-sm font-semibold text-water-800">Logement : {lodgingName}</p> : null}
 
       <div className="sdg-card mt-6 overflow-hidden">
         <div className="overflow-x-auto">

@@ -519,6 +519,47 @@ export class MailService {
     });
   }
 
+  /** Lien à usage unique pour activer un compte invité. */
+  async sendGuestAccountClaim(payload: { to: string; name: string; setupUrl: string }): Promise<void> {
+    if (!this.mail.enabled) {
+      const err = new Error("MAIL_DISABLED");
+      err.name = "MAIL_DISABLED";
+      throw err;
+    }
+    const owner = await this.loadOwnerContact();
+    const greeting = payload.name.trim() ? `Bonjour ${payload.name.trim()},` : "Bonjour,";
+    const text = [
+      greeting,
+      "",
+      "Une demande de création de compte a été faite avec cette adresse.",
+      "Pour activer l’accès à vos réservations, choisissez votre mot de passe :",
+      payload.setupUrl,
+      "",
+      "Ce lien expire dans 2 heures et ne peut servir qu’une fois.",
+      "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail.",
+      "",
+      owner.studioName
+    ].join("\n");
+    const html = renderBrandedEmail({
+      preheader: "Activez votre compte",
+      title: "Activez votre compte",
+      brandName: owner.studioName,
+      blocks: [
+        { type: "lead", text: `${greeting} une demande de création de compte a été faite avec cette adresse.` },
+        { type: "cta", href: payload.setupUrl, label: "Choisir mon mot de passe" },
+        { type: "p", text: "Ce lien expire dans 2 heures et ne peut servir qu’une fois.", muted: true },
+        { type: "p", text: "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail.", muted: true }
+      ],
+      footerNote: owner.studioName
+    });
+    await this.mail.send({
+      to: [{ email: payload.to, name: payload.name.trim() || undefined }],
+      subject: "Activez votre compte",
+      text,
+      html
+    });
+  }
+
   /** Lien pour choisir un nouveau mot de passe (oubli / reset). */
   async sendPasswordReset(payload: { to: string; name: string; resetUrl: string }): Promise<void> {
     if (!this.mail.enabled) {

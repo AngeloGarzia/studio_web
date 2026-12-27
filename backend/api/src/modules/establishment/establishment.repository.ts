@@ -358,8 +358,11 @@ export class PrismaEstablishmentRepository {
     return this.prisma.monthlyTenant.deleteMany({ where: { id: tenantId, establishmentId } });
   }
 
-  listOwners() {
+  listOwners(establishmentIds?: string[]) {
     return this.prisma.owner.findMany({
+      where: establishmentIds
+        ? { establishments: { some: { establishmentId: { in: establishmentIds } } } }
+        : undefined,
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       include: {
         establishments: {
@@ -431,10 +434,13 @@ export class PrismaEstablishmentRepository {
     return this.prisma.owner.delete({ where: { id: ownerId } });
   }
 
-  listDirectory() {
+  listDirectory(establishmentIds?: string[]) {
     const account = { select: { id: true, email: true, profileName: true, phone: true, role: true } };
+    const scoped = Boolean(establishmentIds);
+    const ids = establishmentIds ?? [];
     return Promise.all([
       this.prisma.owner.findMany({
+        where: scoped ? { establishments: { some: { establishmentId: { in: ids } } } } : undefined,
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
         include: {
           user: account,
@@ -445,6 +451,7 @@ export class PrismaEstablishmentRepository {
         }
       }),
       this.prisma.monthlyTenant.findMany({
+        where: scoped ? { establishmentId: { in: ids } } : undefined,
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
         include: {
           user: account,
@@ -452,11 +459,24 @@ export class PrismaEstablishmentRepository {
         }
       }),
       this.prisma.user.findMany({
+        where: scoped
+          ? {
+              OR: [
+                { ownerProfile: { establishments: { some: { establishmentId: { in: ids } } } } },
+                { tenantProfile: { establishmentId: { in: ids } } },
+                { bookings: { some: { establishmentId: { in: ids } } } },
+                { conversation: { some: { establishmentId: { in: ids } } } }
+              ]
+            }
+          : undefined,
         orderBy: { email: "asc" },
         select: { id: true, email: true, profileName: true, phone: true, role: true, isGuest: true }
       }),
       this.prisma.establishment.findMany({
-        where: { rentalKind: "UNFURNISHED_MONTHLY" },
+        where: {
+          rentalKind: "UNFURNISHED_MONTHLY",
+          ...(scoped ? { id: { in: ids } } : {})
+        },
         orderBy: { name: "asc" },
         select: { id: true, name: true }
       })

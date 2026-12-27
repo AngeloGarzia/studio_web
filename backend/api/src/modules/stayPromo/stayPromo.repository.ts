@@ -81,7 +81,7 @@ export class PrismaStayPromoRepository implements StayPromoRepository {
     return this.prisma.stayPromoRule.create({ data: { ...data, establishmentId: currentEstablishmentId() } });
   }
 
-  update(
+  async update(
     id: string,
     data: Partial<{
       validFrom: Date;
@@ -92,10 +92,18 @@ export class PrismaStayPromoRepository implements StayPromoRepository {
       active: boolean;
     }>
   ) {
-    return this.prisma.stayPromoRule.update({ where: { id }, data });
+    const result = await this.prisma.stayPromoRule.updateMany({
+      where: { id, establishmentId: currentEstablishmentId() },
+      data
+    });
+    if (result.count === 0) throw new Error("NOT_FOUND");
+    return this.prisma.stayPromoRule.findFirstOrThrow({ where: { id, establishmentId: currentEstablishmentId() } });
   }
 
   async delete(id: string) {
-    await this.prisma.stayPromoRule.delete({ where: { id } });
+    const result = await this.prisma.stayPromoRule.deleteMany({
+      where: { id, establishmentId: currentEstablishmentId() }
+    });
+    if (result.count === 0) throw new Error("NOT_FOUND");
   }
 }

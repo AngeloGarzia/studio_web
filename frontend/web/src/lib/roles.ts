@@ -4,3 +4,8 @@ export type AppRole = "ADMIN" | "OWNER" | "CLIENT";
 export function isManagerRole(role: string | null | undefined): boolean {
   return role === "ADMIN" || role === "OWNER";
 }
+
+/** Administrateur uniquement. */
+export function isAdminRole(role: string | null | undefined): boolean {
+  return role === "ADMIN";
+}

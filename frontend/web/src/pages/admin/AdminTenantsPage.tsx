@@ -47,7 +47,7 @@ export function AdminTenantsPage() {
   return (
     <div className="sdg-container py-10">
       <h1 className="sdg-title">Locataires</h1>
-      <p className="sdg-subtitle mt-2">Tous les locataires enregistrés, quel que soit le logement.</p>
+      <p className="sdg-subtitle mt-2">Locataires des logements de votre périmètre.</p>
       <input
         className="sdg-input mt-6"
         type="search"

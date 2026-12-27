@@ -133,8 +133,12 @@ export class PrismaBookingRepository implements BookingRepository {
   }
 
   listClients() {
+    const establishmentId = currentEstablishmentId();
     return this.prisma.user.findMany({
-      where: { role: "CLIENT" },
+      where: {
+        role: "CLIENT",
+        OR: [{ bookings: { some: { establishmentId } } }, { conversation: { some: { establishmentId } } }]
+      },
       select: { id: true, email: true, profileName: true, firstName: true, lastName: true, phone: true, residenceAddress: true },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { email: "asc" }]
     });

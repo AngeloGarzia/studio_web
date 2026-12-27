@@ -1,6 +1,5 @@
 import type { Response } from "express";
 import { clearAuthCookie, setAuthCookie, type AuthedRequest } from "../../middleware/auth.js";
-import { getAnonUserId } from "../../shared/anonCookie.js";
 import { asyncHandler } from "../../shared/http.js";
 import { ForgotPasswordBodySchema, LoginBodySchema, RegisterBodySchema, SetupPasswordBodySchema } from "./auth.dto.js";
 import type { AuthService } from "./auth.service.js";
@@ -22,9 +21,12 @@ export class AuthController {
 
   register = asyncHandler(async (req, res) => {
     const body = RegisterBodySchema.parse(req.body);
-    const result = await this.auth.register(body, getAnonUserId(req));
-    setAuthCookie(res, result.token);
-    return res.json(result.user);
+    const result = await this.auth.register(body);
+    if ("token" in result) {
+      setAuthCookie(res, result.token);
+      return res.json(result.user);
+    }
+    return res.json(result);
   });
 
   setupPassword = asyncHandler(async (req, res) => {

@@ -131,13 +131,6 @@ export class BookingService {
         phone: phoneClean,
         isGuest: true
       });
-    } else {
-      await this.bookings
-        .updateUser(client.id, {
-          profileName: body.name.trim() || client.profileName,
-          phone: phoneClean || client.phone
-        })
-        .catch(() => client!);
     }
 
     const settings = await this.bookings.findSettings();
@@ -195,7 +188,7 @@ export class BookingService {
       ancillaryTotalCents
     });
 
-    return { ok: true as const, bookingId: booking.id, conversationId: conv.id, clientId: client.id };
+    return { ok: true as const, bookingId: booking.id, conversationId: conv.id };
   }
 
   async createAuthenticated(

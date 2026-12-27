@@ -2,7 +2,7 @@ import React from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { api } from "./lib/api";
-import { isManagerRole } from "./lib/roles";
+import { isAdminRole, isManagerRole } from "./lib/roles";
 
 import { HomePage } from "./pages/HomePage";
 import { InfosPratiquesPage } from "./pages/InfosPratiquesPage";
@@ -400,9 +400,11 @@ function NavLinks({
             Utilisateurs
           </NavLinkItem>
           <OwnerNavGroup onNavigate={onNavigate} placement={placement} />
-          <NavLinkItem to="/admin/acces" onNavigate={onNavigate}>
-            Logs d’accès
-          </NavLinkItem>
+          {isAdminRole(state.me.role) ? (
+            <NavLinkItem to="/admin/acces" onNavigate={onNavigate}>
+              Logs d’accès
+            </NavLinkItem>
+          ) : null}
           <NavLinkItem to="/admin/parametres" onNavigate={onNavigate}>
             Paramètres
           </NavLinkItem>
@@ -473,6 +475,14 @@ function RequireAdmin({ children }: { children: React.ReactNode }) {
   if (state.status === "loading") return <div className="sdg-hero">Chargement…</div>;
   if (state.status !== "authed") return <Navigate to="/connexion" replace />;
   if (!isManagerRole(state.me.role)) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+function RequireSuperAdmin({ children }: { children: React.ReactNode }) {
+  const { state } = useAuth();
+  if (state.status === "loading") return <div className="sdg-hero">Chargement…</div>;
+  if (state.status !== "authed") return <Navigate to="/connexion" replace />;
+  if (!isAdminRole(state.me.role)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -564,9 +574,9 @@ export function App() {
           <Route
             path="/admin/acces"
             element={
-              <RequireAdmin>
+              <RequireSuperAdmin>
                 <AdminAccessLogsPage />
-              </RequireAdmin>
+              </RequireSuperAdmin>
             }
           />
           <Route

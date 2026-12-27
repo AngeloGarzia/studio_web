@@ -88,14 +88,22 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
   }
 
   async delete(id: string) {
-    await this.prisma.portfolioMedia.delete({ where: { id } });
+    const result = await this.prisma.portfolioMedia.deleteMany({
+      where: { id, establishmentId: currentEstablishmentId() }
+    });
+    if (result.count === 0) throw new Error("NOT_FOUND");
   }
 
-  update(
+  async update(
     id: string,
     data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string }>
   ) {
-    return this.prisma.portfolioMedia.update({ where: { id }, data });
+    const result = await this.prisma.portfolioMedia.updateMany({
+      where: { id, establishmentId: currentEstablishmentId() },
+      data
+    });
+    if (result.count === 0) throw new Error("NOT_FOUND");
+    return this.prisma.portfolioMedia.findFirstOrThrow({ where: { id, establishmentId: currentEstablishmentId() } });
   }
 
   findImagesMissingThumb() {

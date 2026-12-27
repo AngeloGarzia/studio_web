@@ -148,17 +148,18 @@ export class PortfolioService {
   }
 
   async update(id: string, body: UpdatePortfolioBody) {
+    const media = await this.media.findById(id);
+    if (!media) throw new AppError("NOT_FOUND", 404);
     const updated = await this.media.update(id, body);
     return toMediaDto(updated);
   }
 
   async delete(id: string) {
     const media = await this.media.findById(id);
-    if (media) {
-      await this.media.delete(id);
-      await this.storage.deleteObject(media.s3Key).catch(() => {});
-      if (media.thumbS3Key) await this.storage.deleteObject(media.thumbS3Key).catch(() => {});
-    }
+    if (!media) throw new AppError("NOT_FOUND", 404);
+    await this.media.delete(id);
+    await this.storage.deleteObject(media.s3Key).catch(() => {});
+    if (media.thumbS3Key) await this.storage.deleteObject(media.thumbS3Key).catch(() => {});
     return { ok: true as const };
   }
 
