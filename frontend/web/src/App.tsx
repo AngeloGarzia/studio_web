@@ -13,14 +13,34 @@ import { RegisterPage } from "./pages/RegisterPage";
 import { ClientBookingsPage } from "./pages/ClientBookingsPage";
 import { ChatPage } from "./pages/ChatPage";
 
-import { AdminCalendarPage } from "./pages/admin/AdminCalendarPage";
-import { AdminPortfolioPage } from "./pages/admin/AdminPortfolioPage";
-import { AdminSettingsPage } from "./pages/admin/AdminSettingsPage";
-import { AdminAccessLogsPage } from "./pages/admin/AdminAccessLogsPage";
-import { AdminQuittancePage } from "./pages/admin/AdminQuittancePage";
-import { AdminEstablishmentsPage } from "./pages/admin/AdminEstablishmentsPage";
-import { AdminUsersPage } from "./pages/admin/AdminUsersPage";
-import { AdminTenantsPage } from "./pages/admin/AdminTenantsPage";
+const AdminCalendarPage = React.lazy(() =>
+  import("./pages/admin/AdminCalendarPage").then((mod) => ({ default: mod.AdminCalendarPage }))
+);
+const AdminPortfolioPage = React.lazy(() =>
+  import("./pages/admin/AdminPortfolioPage").then((mod) => ({ default: mod.AdminPortfolioPage }))
+);
+const AdminSettingsPage = React.lazy(() =>
+  import("./pages/admin/AdminSettingsPage").then((mod) => ({ default: mod.AdminSettingsPage }))
+);
+const AdminAccessLogsPage = React.lazy(() =>
+  import("./pages/admin/AdminAccessLogsPage").then((mod) => ({ default: mod.AdminAccessLogsPage }))
+);
+const AdminQuittancePage = React.lazy(() =>
+  import("./pages/admin/AdminQuittancePage").then((mod) => ({ default: mod.AdminQuittancePage }))
+);
+const AdminEstablishmentsPage = React.lazy(() =>
+  import("./pages/admin/AdminEstablishmentsPage").then((mod) => ({ default: mod.AdminEstablishmentsPage }))
+);
+const AdminUsersPage = React.lazy(() =>
+  import("./pages/admin/AdminUsersPage").then((mod) => ({ default: mod.AdminUsersPage }))
+);
+const AdminTenantsPage = React.lazy(() =>
+  import("./pages/admin/AdminTenantsPage").then((mod) => ({ default: mod.AdminTenantsPage }))
+);
+
+function PageFallback() {
+  return <div className="sdg-hero">Chargement…</div>;
+}
 
 function AttentionMark({ className }: { className?: string }) {
   return (
@@ -465,25 +485,25 @@ function AuthActions({
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { state } = useAuth();
   const location = useLocation();
-  if (state.status === "loading") return <div className="sdg-hero">Chargement…</div>;
+  if (state.status === "loading") return <PageFallback />;
   if (state.status === "anon") return <Navigate to="/connexion" replace state={{ from: location.pathname }} />;
   return <>{children}</>;
 }
 
 function RequireAdmin({ children }: { children: React.ReactNode }) {
   const { state } = useAuth();
-  if (state.status === "loading") return <div className="sdg-hero">Chargement…</div>;
+  if (state.status === "loading") return <PageFallback />;
   if (state.status !== "authed") return <Navigate to="/connexion" replace />;
   if (!isManagerRole(state.me.role)) return <Navigate to="/" replace />;
-  return <>{children}</>;
+  return <React.Suspense fallback={<PageFallback />}>{children}</React.Suspense>;
 }
 
 function RequireSuperAdmin({ children }: { children: React.ReactNode }) {
   const { state } = useAuth();
-  if (state.status === "loading") return <div className="sdg-hero">Chargement…</div>;
+  if (state.status === "loading") return <PageFallback />;
   if (state.status !== "authed") return <Navigate to="/connexion" replace />;
   if (!isAdminRole(state.me.role)) return <Navigate to="/" replace />;
-  return <>{children}</>;
+  return <React.Suspense fallback={<PageFallback />}>{children}</React.Suspense>;
 }
 
 export function App() {
