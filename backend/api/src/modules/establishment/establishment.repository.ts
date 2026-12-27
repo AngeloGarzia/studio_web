@@ -301,6 +301,7 @@ export class PrismaEstablishmentRepository {
     logement: string;
     sentTo: string;
     feeLines: Prisma.InputJsonValue;
+    status?: "PENDING" | "SENT" | "FAILED";
   }) {
     const tenantIds = [...new Set(data.tenantIds)];
     const ownerIds = [...new Set(data.ownerIds)];
@@ -308,6 +309,7 @@ export class PrismaEstablishmentRepository {
     return this.prisma.quittance.create({
       data: {
         establishmentId: data.establishmentId,
+        status: data.status ?? "PENDING",
         periodFrom: data.periodFrom,
         periodTo: data.periodTo,
         rentCents: data.rentCents,
@@ -328,6 +330,13 @@ export class PrismaEstablishmentRepository {
         tenants: { create: tenantIds.map((tenantId) => ({ tenantId })) },
         owners: { create: ownerIds.map((ownerId) => ({ ownerId })) }
       }
+    });
+  }
+
+  markQuittance(id: string, status: "SENT" | "FAILED") {
+    return this.prisma.quittance.update({
+      where: { id },
+      data: status === "SENT" ? { status, sentAt: new Date() } : { status }
     });
   }
 

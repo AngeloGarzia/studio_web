@@ -24,6 +24,12 @@ enum EstablishmentRentalKind {
   UNFURNISHED_MONTHLY
 }
 
+enum QuittanceStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
 model User {
   id           String   @id @default(cuid())
   createdAt    DateTime @default(now())
@@ -214,12 +220,13 @@ model RentReceipt {
   @@index([establishmentId])
 }
 
-/** Quittance envoyée. Au moins un locataire et un propriétaire, via les tables de lien. */
+/** Quittance enregistrée avant l’envoi. Au moins un locataire et un propriétaire, via les tables de lien. */
 model Quittance {
-  id        String   @id @default(cuid())
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  sentAt    DateTime @default(now())
+  id        String          @id @default(cuid())
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  sentAt    DateTime        @default(now())
+  status    QuittanceStatus @default(PENDING)
 
   establishmentId String
   establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)

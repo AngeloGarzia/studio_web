@@ -1,6 +1,6 @@
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { joinTenantNames, signatureOfOwner } from "../mail/quittancePdf.js";
-import { quittanceOwnerCopies, type MailService } from "../mail/mail.service.js";
+import { quittanceOwnerCopies, type MailService, type QuittanceMailPayload } from "../mail/mail.service.js";
 import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import type { AppRole } from "../../shared/roles.js";
@@ -819,8 +819,12 @@ export class EstablishmentService {
       const copies = quittanceOwnerCopies(owners.map((link) => link.owner), primary.email, body.bailleurEmail).filter(
         (copy) => !blocked.has(copy.email.toLowerCase())
       );
-      try {
-        await this.mail.sendQuittance({
+      await this.dispatchMonthlyQuittance({
+        establishmentId,
+        ownerIds,
+        tenantIds: spec.tenantIds,
+        emailsByTenant: spec.emailsByTenant,
+        mail: {
           to: primary.email,
           alsoTo: spec.recipients.slice(1),
           copies,
@@ -844,59 +848,7 @@ export class EstablishmentService {
           feeLines: body.feeLines,
           signatures,
           extraAttachments
-        });
-      } catch (e: unknown) {
-        const name = e instanceof Error ? e.message : "";
-        if (name !== "MAIL_DISABLED") {
-          const detail = name.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]");
-          console.error("[quittance]", detail || "envoi impossible");
         }
-        if (name === "MAIL_DISABLED") throw new AppError("MAIL_DISABLED", 503);
-        throw new AppError("MAIL_SEND_FAILED", 502);
-      }
-      for (const tenantId of spec.tenantIds) {
-        const sentTo = spec.emailsByTenant.get(tenantId) || primary.email;
-        await this.establishments.upsertReceipt({
-          tenantId,
-          establishmentId,
-          periodFrom: parseYmd(body.periodFrom),
-          periodTo: parseYmd(body.periodTo),
-          rentCents: spec.rentCents,
-          chargesCents: spec.chargesCents,
-          receivedCents: spec.receivedCents,
-          paymentDate: parseYmd(body.paymentDate),
-          paymentMethod: body.paymentMethod,
-          place: body.place,
-          issueDate: parseYmd(body.issueDate),
-          bailleurName: body.bailleurName,
-          bailleurAddress: body.bailleurAddress,
-          bailleurPhone: body.bailleurPhone,
-          bailleurEmail: body.bailleurEmail,
-          logement: body.logement,
-          sentTo
-        });
-      }
-      await this.establishments.createQuittance({
-        establishmentId,
-        tenantIds: spec.tenantIds,
-        ownerIds,
-        periodFrom: parseYmd(body.periodFrom),
-        periodTo: parseYmd(body.periodTo),
-        rentCents: spec.rentCents,
-        chargesCents: spec.chargesCents,
-        receivedCents: spec.receivedCents,
-        paymentDate: parseYmd(body.paymentDate),
-        paymentMethod: body.paymentMethod,
-        place: body.place,
-        issueDate: parseYmd(body.issueDate),
-        bailleurName: body.bailleurName,
-        bailleurAddress: body.bailleurAddress,
-        bailleurPhone: body.bailleurPhone,
-        bailleurEmail: body.bailleurEmail,
-        tenantName: spec.tenantName,
-        logement: body.logement,
-        sentTo: primary.email,
-        feeLines: body.feeLines
       });
       return copies;
     };
@@ -981,16 +933,21 @@ export class EstablishmentService {
       email,
       receipt.bailleurEmail
     );
-    try {
-      await this.mail.sendQuittance({
+    const tenantName = displayName(tenant.firstName, tenant.lastName) || tenant.name;
+    await this.dispatchMonthlyQuittance({
+      establishmentId,
+      ownerIds,
+      tenantIds: [tenant.id],
+      emailsByTenant: new Map([[tenant.id, email]]),
+      mail: {
         to: email,
         copies,
-        guestName: displayName(tenant.firstName, tenant.lastName) || tenant.name,
+        guestName: tenantName,
         bailleurName: receipt.bailleurName,
         bailleurAddress: receipt.bailleurAddress,
         bailleurPhone: receipt.bailleurPhone,
         bailleurEmail: receipt.bailleurEmail,
-        tenantName: displayName(tenant.firstName, tenant.lastName) || tenant.name,
+        tenantName,
         tenantAddress: tenant.formerAddress?.trim() || undefined,
         logement: receipt.logement,
         periodFrom: ymdUtc(receipt.periodFrom),
@@ -1004,55 +961,77 @@ export class EstablishmentService {
         issueDate: ymdUtc(receipt.issueDate),
         feeLines: [],
         signatures: owners.map((link) => signatureOfOwner(link.owner))
-      });
+      }
+    });
+    return { ok: true as const, to: email, owners: copies.map((copy) => copy.email) };
+  }
+
+  /** Enregistre la quittance en attente, envoie le mail, puis marque envoyée ou échec. */
+  private async dispatchMonthlyQuittance(input: {
+    establishmentId: string;
+    ownerIds: string[];
+    tenantIds: string[];
+    emailsByTenant: Map<string, string>;
+    mail: QuittanceMailPayload;
+  }) {
+    const primaryEmail = input.mail.to;
+    const recorded = await this.establishments.createQuittance({
+      establishmentId: input.establishmentId,
+      tenantIds: input.tenantIds,
+      ownerIds: input.ownerIds,
+      periodFrom: parseYmd(input.mail.periodFrom),
+      periodTo: parseYmd(input.mail.periodTo),
+      rentCents: input.mail.rentCents,
+      chargesCents: input.mail.chargesCents,
+      receivedCents: input.mail.receivedCents,
+      paymentDate: parseYmd(input.mail.paymentDate),
+      paymentMethod: input.mail.paymentMethod,
+      place: input.mail.place,
+      issueDate: parseYmd(input.mail.issueDate),
+      bailleurName: input.mail.bailleurName,
+      bailleurAddress: input.mail.bailleurAddress,
+      bailleurPhone: input.mail.bailleurPhone,
+      bailleurEmail: input.mail.bailleurEmail,
+      tenantName: input.mail.tenantName,
+      logement: input.mail.logement,
+      sentTo: primaryEmail,
+      feeLines: input.mail.feeLines,
+      status: "PENDING"
+    });
+    try {
+      await this.mail.sendQuittance(input.mail);
     } catch (e: unknown) {
+      await this.establishments.markQuittance(recorded.id, "FAILED");
       const name = e instanceof Error ? e.message : "";
+      if (name !== "MAIL_DISABLED") {
+        const detail = name.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]");
+        console.error("[quittance]", detail || "envoi impossible");
+      }
       if (name === "MAIL_DISABLED") throw new AppError("MAIL_DISABLED", 503);
       throw new AppError("MAIL_SEND_FAILED", 502);
     }
-    await this.establishments.upsertReceipt({
-      tenantId: tenant.id,
-      establishmentId,
-      periodFrom: receipt.periodFrom,
-      periodTo: receipt.periodTo,
-      rentCents: receipt.rentCents,
-      chargesCents: receipt.chargesCents,
-      receivedCents: receipt.receivedCents,
-      paymentDate: receipt.paymentDate,
-      paymentMethod: receipt.paymentMethod,
-      place: receipt.place,
-      issueDate: receipt.issueDate,
-      bailleurName: receipt.bailleurName,
-      bailleurAddress: receipt.bailleurAddress,
-      bailleurPhone: receipt.bailleurPhone,
-      bailleurEmail: receipt.bailleurEmail,
-      logement: receipt.logement,
-      sentTo: email
-    });
-    const tenantName = displayName(tenant.firstName, tenant.lastName) || tenant.name;
-    await this.establishments.createQuittance({
-      establishmentId,
-      tenantIds: [tenant.id],
-      ownerIds,
-      periodFrom: receipt.periodFrom,
-      periodTo: receipt.periodTo,
-      rentCents: receipt.rentCents,
-      chargesCents: receipt.chargesCents,
-      receivedCents: receipt.receivedCents,
-      paymentDate: receipt.paymentDate,
-      paymentMethod: receipt.paymentMethod,
-      place: receipt.place,
-      issueDate: receipt.issueDate,
-      bailleurName: receipt.bailleurName,
-      bailleurAddress: receipt.bailleurAddress,
-      bailleurPhone: receipt.bailleurPhone,
-      bailleurEmail: receipt.bailleurEmail,
-      tenantName,
-      logement: receipt.logement,
-      sentTo: email,
-      feeLines: []
-    });
-    return { ok: true as const, to: email, owners: copies.map((copy) => copy.email) };
+    await this.establishments.markQuittance(recorded.id, "SENT");
+    for (const tenantId of input.tenantIds) {
+      await this.establishments.upsertReceipt({
+        tenantId,
+        establishmentId: input.establishmentId,
+        periodFrom: parseYmd(input.mail.periodFrom),
+        periodTo: parseYmd(input.mail.periodTo),
+        rentCents: input.mail.rentCents,
+        chargesCents: input.mail.chargesCents,
+        receivedCents: input.mail.receivedCents,
+        paymentDate: parseYmd(input.mail.paymentDate),
+        paymentMethod: input.mail.paymentMethod,
+        place: input.mail.place,
+        issueDate: parseYmd(input.mail.issueDate),
+        bailleurName: input.mail.bailleurName,
+        bailleurAddress: input.mail.bailleurAddress,
+        bailleurPhone: input.mail.bailleurPhone,
+        bailleurEmail: input.mail.bailleurEmail,
+        logement: input.mail.logement,
+        sentTo: input.emailsByTenant.get(tenantId) || primaryEmail
+      });
+    }
   }
 
   async quittanceSignatures(establishmentId: string) {
