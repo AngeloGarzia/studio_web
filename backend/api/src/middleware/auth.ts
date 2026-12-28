@@ -63,10 +63,10 @@ async function loadSessionUser(payload: AuthTokenPayload): Promise<AuthTokenPayl
   if (tokenVersion === null) return null;
   const user = await prisma.user.findUnique({
     where: { id: payload.sub },
-    select: { id: true, email: true, role: true, isGuest: true, lockedUntil: true, sessionVersion: true }
+    select: { id: true, email: true, role: true, isGuest: true, mustSetPassword: true, lockedUntil: true, sessionVersion: true }
   });
   if (!user) return null;
-  if (user.isGuest) return null;
+  if (user.isGuest || user.mustSetPassword) return null;
   if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) return null;
   if (user.sessionVersion !== tokenVersion) return null;
   return { sub: user.id, role: user.role, email: user.email, sessionVersion: user.sessionVersion };

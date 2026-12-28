@@ -162,7 +162,7 @@ describe("périmètre OWNER", () => {
       ).status
     ).toBe(403);
 
-    expect((await agent.get(`/api/admin/directory/owners/${world.b.ownerProfileId}/signature`)).status).toBe(404);
+    expect((await agent.get(`/api/admin/directory/owners/${world.b.ownerProfileId}/signature`)).status).toBe(403);
     expect(
       (
         await agent.put(`/api/admin/directory/owners/${world.b.ownerProfileId}/signature`).send({

@@ -463,11 +463,10 @@ export class MailService {
     });
   }
 
-  /** Confirme le compte : mot de passe temporaire et lien pour le changer tout de suite. */
+  /** Confirme le compte : uniquement un lien à usage unique pour choisir le mot de passe. */
   async sendAccountConfirmation(payload: {
     to: string;
     name: string;
-    password: string | null;
     setupUrl: string | null;
   }): Promise<void> {
     if (!this.mail.enabled) {
@@ -479,16 +478,14 @@ export class MailService {
     const loginUrl = `${getPrimaryAppOrigin()}/connexion`;
     const greeting = payload.name.trim() ? `Bonjour ${payload.name.trim()},` : "Bonjour,";
     const rows = [{ label: "Identifiant", value: payload.to }];
-    if (payload.password) rows.push({ label: "Mot de passe temporaire", value: payload.password });
-    const access = payload.password
-      ? "Connectez-vous avec ce mot de passe temporaire, ou choisissez tout de suite le vôtre."
-      : "Choisissez tout de suite votre mot de passe, ou connectez-vous avec celui déjà en place.";
+    const access = payload.setupUrl
+      ? "Choisissez votre mot de passe avec le lien ci-dessous. Il est personnel, à usage unique, et expire."
+      : "Le mot de passe déjà choisi reste valable.";
     const text = [
       greeting,
       "",
       "Un compte a été créé pour vous sur l’application.",
       `Identifiant : ${payload.to}`,
-      payload.password ? `Mot de passe temporaire : ${payload.password}` : "Le mot de passe déjà choisi reste valable.",
       "",
       access,
       ...(payload.setupUrl ? [`Choisir mon mot de passe : ${payload.setupUrl}`] : []),

@@ -4,6 +4,18 @@ import { ancillarySnapshotFromFees, type AncillaryFeeService } from "../ancillar
 import type { PricingPreviewBody, StayPricingSummary, StayPromoRulePricing } from "./pricing.dto.js";
 import type { PricingRepository } from "./pricing.repository.js";
 
+/** Plafond de l’aperçu public : une année de nuits, y compris année bissextile. */
+export const MAX_PREVIEW_NIGHTS = 366;
+
+function parseStayDate(value: string, invalidCode: "INVALID_START" | "INVALID_END"): Date {
+  const ymd = value.slice(0, 10);
+  const date = new Date(`${ymd}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== ymd) {
+    throw new AppError(invalidCode, 400);
+  }
+  return date;
+}
+
 function pickStayPromoRule(nightKeys: string[], rules: StayPromoRulePricing[]): StayPromoRulePricing | null {
   let best: StayPromoRulePricing | null = null;
   for (const r of rules) {
@@ -98,11 +110,11 @@ export class PricingService {
   }
 
   async preview(body: PricingPreviewBody) {
-    const start = new Date(body.startDate);
-    const end = new Date(body.endDate);
-    if (isNaN(start.getTime())) throw new AppError("INVALID_START", 400);
-    if (isNaN(end.getTime())) throw new AppError("INVALID_END", 400);
+    const start = parseStayDate(body.startDate, "INVALID_START");
+    const end = parseStayDate(body.endDate, "INVALID_END");
     if (end <= start) throw new AppError("INVALID_RANGE", 400);
+    const nights = Math.round((end.getTime() - start.getTime()) / 86_400_000);
+    if (nights > MAX_PREVIEW_NIGHTS) throw new AppError("INVALID_RANGE", 400);
     const pricing = await this.computeStayPricingSummary(start, end);
     const feeRows = await this.ancillaryFees.loadActiveOrdered();
     const { ancillaryTotalCents } = ancillarySnapshotFromFees(feeRows);

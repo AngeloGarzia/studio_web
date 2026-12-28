@@ -445,7 +445,42 @@ export class PrismaEstablishmentRepository {
   }
 
   detachOwner(establishmentId: string, ownerId: string) {
-    return this.prisma.establishmentOwner.deleteMany({ where: { establishmentId, ownerId } });
+    return this.prisma.$transaction(async (tx) => {
+      const owner = await tx.owner.findUnique({ where: { id: ownerId }, select: { userId: true } });
+      await tx.establishmentOwner.deleteMany({ where: { establishmentId, ownerId } });
+      if (!owner?.userId) return;
+      const stillLinked = await tx.establishmentOwner.findFirst({
+        where: { establishmentId, owner: { userId: owner.userId } },
+        select: { ownerId: true }
+      });
+      if (stillLinked) return;
+      await tx.establishmentMember.deleteMany({ where: { userId: owner.userId, establishmentId } });
+      await tx.user.updateMany({
+        where: { id: owner.userId, activeEstablishmentId: establishmentId },
+        data: { activeEstablishmentId: null }
+      });
+    });
+  }
+
+  /** Retire l’appartenance d’un compte délié d’une fiche, sans toucher aux autres établissements encore liés. */
+  revokeOwnerUserAccess(ownerId: string, userId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const links = await tx.establishmentOwner.findMany({ where: { ownerId }, select: { establishmentId: true } });
+      for (const link of links) {
+        const stillLinked = await tx.establishmentOwner.findFirst({
+          where: { establishmentId: link.establishmentId, owner: { userId } },
+          select: { ownerId: true }
+        });
+        if (stillLinked) continue;
+        await tx.establishmentMember.deleteMany({
+          where: { userId, establishmentId: link.establishmentId }
+        });
+        await tx.user.updateMany({
+          where: { id: userId, activeEstablishmentId: link.establishmentId },
+          data: { activeEstablishmentId: null }
+        });
+      }
+    });
   }
 
   deleteOwner(ownerId: string) {
@@ -586,7 +621,14 @@ export class PrismaEstablishmentRepository {
     address: string | null;
     isCompany: boolean;
     companyName: string | null;
-    user: { email: string; passwordHash: string; profileName: string | null; phone: string | null; role: AppRole } | null;
+    user: {
+      email: string;
+      passwordHash: string;
+      profileName: string | null;
+      phone: string | null;
+      role: AppRole;
+      mustSetPassword: boolean;
+    } | null;
   }) {
     return this.prisma.$transaction(async (tx) => {
       const userId = data.user ? (await tx.user.create({ data: { ...data.user, isGuest: false } })).id : null;
@@ -613,7 +655,14 @@ export class PrismaEstablishmentRepository {
     phone: string | null;
     establishmentId: string;
     leaseStart: Date;
-    user: { email: string; passwordHash: string; profileName: string | null; phone: string | null; role: AppRole } | null;
+    user: {
+      email: string;
+      passwordHash: string;
+      profileName: string | null;
+      phone: string | null;
+      role: AppRole;
+      mustSetPassword: boolean;
+    } | null;
   }) {
     return this.prisma.$transaction(async (tx) => {
       const userId = data.user ? (await tx.user.create({ data: { ...data.user, isGuest: false } })).id : null;
@@ -634,7 +683,14 @@ export class PrismaEstablishmentRepository {
 
   createAccountForOwner(
     ownerId: string,
-    user: { email: string; passwordHash: string; profileName: string | null; phone: string | null; role: AppRole }
+    user: {
+      email: string;
+      passwordHash: string;
+      profileName: string | null;
+      phone: string | null;
+      role: AppRole;
+      mustSetPassword: boolean;
+    }
   ) {
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.user.create({ data: { ...user, isGuest: false } });
@@ -645,7 +701,14 @@ export class PrismaEstablishmentRepository {
 
   createAccountForTenant(
     tenantId: string,
-    user: { email: string; passwordHash: string; profileName: string | null; phone: string | null; role: AppRole }
+    user: {
+      email: string;
+      passwordHash: string;
+      profileName: string | null;
+      phone: string | null;
+      role: AppRole;
+      mustSetPassword: boolean;
+    }
   ) {
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.user.create({ data: { ...user, isGuest: false } });

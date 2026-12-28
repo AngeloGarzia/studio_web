@@ -50,20 +50,11 @@ function messageOf(error: unknown) {
   return code;
 }
 
-function optionalPasswordError(password: string) {
-  const value = password.trim();
-  if (!value) return null;
-  if (value.length < 10 || !/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) {
-    return "Le mot de passe doit faire au moins 10 caractères, avec une lettre et un chiffre. Laissez le champ vide pour un mot de passe temporaire.";
-  }
-  return null;
-}
-
 function mailFeedback(next: DirectoryPayload): { notice: string | null; error: string | null } {
   if (!next.mail) return { notice: null, error: null };
   if (next.mail.ok) {
     return {
-      notice: `E-mail envoyé à ${next.mail.to} : mot de passe temporaire, et lien pour le changer tout de suite.`,
+      notice: `E-mail envoyé à ${next.mail.to} : lien pour choisir le mot de passe.`,
       error: null
     };
   }
@@ -179,16 +170,14 @@ function AccountTools({
   onSaved: (next: DirectoryPayload) => void;
 }) {
   const [email, setEmail] = React.useState(defaultEmail);
-  const [password, setPassword] = React.useState("");
   const [role, setRole] = React.useState<AppRole>(kind === "owners" ? "OWNER" : "CLIENT");
   const [notice, setNotice] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   const createAccount = async () => {
-    const passwordError = optionalPasswordError(password);
-    if (!email.trim() || passwordError) {
-      setError(passwordError ?? "Indique l’e-mail du compte.");
+    if (!email.trim()) {
+      setError("Indique l’e-mail du compte.");
       return;
     }
     setBusy(true);
@@ -200,10 +189,9 @@ function AccountTools({
         profileName: defaultName,
         phone: "",
         role,
-        password
+        password: ""
       });
       onSaved(next);
-      setPassword("");
       const mailed = mailFeedback(next);
       if (mailed.error) setError(mailed.error);
       else setNotice(mailed.notice);
@@ -219,8 +207,7 @@ function AccountTools({
     setError(null);
     setNotice(null);
     try {
-      const result = await api.adminSendDirectoryConfirmation(kind, personId, password.trim());
-      setPassword("");
+      const result = await api.adminSendDirectoryConfirmation(kind, personId, "");
       setNotice(`E-mail envoyé à ${result.to}, avec un lien pour choisir le mot de passe.`);
     } catch (e: unknown) {
       setError(messageOf(e));
@@ -233,20 +220,9 @@ function AccountTools({
     <div className="mt-4 border-t border-slate-200 pt-3">
       {hasAccount ? (
         <>
-          <label className="text-sm font-semibold text-slate-700">
-            Nouveau mot de passe pour l’e-mail
-            <input
-              className="sdg-input mt-1"
-              type="password"
-              value={password}
-              autoComplete="new-password"
-              placeholder="Facultatif : vide = le mot de passe actuel reste en place"
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <span className="mt-1 block text-xs font-medium text-slate-500">
-              Le message contient un lien pour choisir un mot de passe tout de suite. S’il est renseigné, le mot de passe ci-dessus est envoyé comme mot de passe temporaire.
-            </span>
-          </label>
+          <p className="text-sm font-medium text-slate-600">
+            Le message contient uniquement un lien à usage unique pour choisir le mot de passe. Aucun mot de passe n’est envoyé.
+          </p>
           <button type="button" className="sdg-btn-soft mt-3" disabled={busy} onClick={() => void send()}>
             Envoyer la confirmation
           </button>
@@ -257,13 +233,9 @@ function AccountTools({
             E-mail du nouveau compte
             <input className="sdg-input mt-1" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <label className="text-sm font-semibold text-slate-700">
-            Mot de passe temporaire
-            <input className="sdg-input mt-1" type="password" value={password} autoComplete="new-password" placeholder="Vide : généré et envoyé par e-mail" onChange={(e) => setPassword(e.target.value)} />
-            <span className="mt-1 block text-xs font-medium text-slate-500">
-              Un e-mail part à la création : mot de passe temporaire, et lien pour le changer tout de suite.
-            </span>
-          </label>
+          <p className="text-sm font-medium text-slate-600 md:col-span-2">
+            Un e-mail part à la création avec un lien pour choisir le mot de passe. Le compte reste inutilisable tant que ce lien n’a pas été utilisé.
+          </p>
           <label className="text-sm font-semibold text-slate-700">
             Rôle
             <select className="sdg-input mt-1" value={role} onChange={(e) => setRole(e.target.value as AppRole)}>
@@ -856,7 +828,6 @@ function CreatePerson({
   const [leaseStart, setLeaseStart] = React.useState(todayYmd);
   const [withAccount, setWithAccount] = React.useState(false);
   const [accountEmail, setAccountEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
   const [role, setRole] = React.useState<AppRole>("CLIENT");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -886,12 +857,11 @@ function CreatePerson({
           profileName: `${firstName} ${lastName}`.trim(),
           phone: phone.trim(),
           role,
-          password
+          password: ""
         }
       : null;
-    const passwordError = account ? optionalPasswordError(account.password) : null;
-    if (account && (!account.email || passwordError)) {
-      setError(passwordError ?? "Le compte demande un e-mail.");
+    if (account && !account.email) {
+      setError("Le compte demande un e-mail.");
       return;
     }
     setBusy(true);
@@ -919,7 +889,6 @@ function CreatePerson({
       setIsCompany(false);
       setCompanyName("");
       setWithAccount(false);
-      setPassword("");
       onCreated(next);
     } catch (e: unknown) {
       setError(messageOf(e));
@@ -1016,10 +985,9 @@ function CreatePerson({
                 E-mail du compte
                 <input className="sdg-input mt-1" type="email" value={accountEmail} placeholder={email || "Même e-mail que la fiche"} onChange={(e) => setAccountEmail(e.target.value)} />
               </label>
-              <label className="text-sm font-semibold text-slate-700">
-                Mot de passe temporaire
-                <input className="sdg-input mt-1" type="password" value={password} autoComplete="new-password" placeholder="Vide : généré et envoyé par e-mail" onChange={(e) => setPassword(e.target.value)} />
-              </label>
+              <p className="text-sm font-medium text-slate-600 md:col-span-2">
+                Un e-mail part à la création avec un lien pour choisir le mot de passe. Aucun mot de passe n’est envoyé.
+              </p>
               <label className="text-sm font-semibold text-slate-700">
                 Rôle
                 <select className="sdg-input mt-1" value={role} onChange={(e) => setRole(e.target.value as AppRole)}>

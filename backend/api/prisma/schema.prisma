@@ -53,6 +53,9 @@ model User {
   passwordSetupTokenHash String?   @unique
   passwordSetupExpires   DateTime?
 
+  /** Compte créé par un admin : inutilisable tant que le mot de passe n’a pas été choisi via le lien. */
+  mustSetPassword Boolean @default(false)
+
   profileName  String?
   firstName    String?
   lastName     String?
