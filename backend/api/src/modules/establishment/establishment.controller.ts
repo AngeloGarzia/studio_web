@@ -207,7 +207,9 @@ export class EstablishmentController {
     if (body.establishmentId) {
       await this.establishments.assertManagerAccess(req.auth!.sub, req.auth!.role, body.establishmentId);
     }
-    const signatures = body.establishmentId ? await this.establishments.quittanceSignatures(body.establishmentId) : [];
+    const signatures = body.establishmentId
+      ? await this.establishments.quittanceSignatures(body.establishmentId, req.auth!.sub, req.auth!.role)
+      : [];
     const occupants = (body.occupants ?? [])
       .filter((person) => person.tenantName.trim())
       .map((person) => ({

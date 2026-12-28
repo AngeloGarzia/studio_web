@@ -89,8 +89,13 @@ export class BookingController {
     return res.json(await this.bookings.propose(routeParam(req, "id"), body));
   });
 
-  sendQuittance = asyncHandler(async (req, res) => {
+  sendQuittance = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = SendQuittanceBodySchema.parse(readPayload(req));
-    return res.json(await this.bookings.sendQuittance(routeParam(req, "id"), body, extraAttachments(req)));
+    return res.json(
+      await this.bookings.sendQuittance(routeParam(req, "id"), body, extraAttachments(req), {
+        userId: req.auth!.sub,
+        role: req.auth!.role
+      })
+    );
   });
 }

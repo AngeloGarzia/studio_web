@@ -1,5 +1,6 @@
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
-import { joinTenantNames, signatureOfOwner } from "../mail/quittancePdf.js";
+import { joinTenantNames, signaturesForManager } from "../mail/quittancePdf.js";
+import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import { quittanceOwnerCopies, type MailService, type QuittanceMailPayload } from "../mail/mail.service.js";
 import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
@@ -90,7 +91,8 @@ function accountView(user: { id: string; email: string; profileName: string | nu
 export class EstablishmentService {
   constructor(
     private readonly establishments: PrismaEstablishmentRepository,
-    private readonly mail: MailService
+    private readonly mail: MailService,
+    private readonly sockets: SocketAccess = noopSocketAccess
   ) {}
 
   async list(userId: string, role: AppRole) {
@@ -354,6 +356,7 @@ export class EstablishmentService {
         invalidateSessions: existing.role !== account.role || Boolean(account.password),
         ...(account.password ? { passwordHash: await hashPassword(account.password) } : {})
       });
+      if (existing.role !== account.role || account.password) await this.sockets.refreshUser(userId);
     } catch (error: unknown) {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
       throw error;
@@ -381,6 +384,7 @@ export class EstablishmentService {
     if (userId && body.account) await this.saveAccount(userId, body.account);
     if (existing.userId && existing.userId !== userId) {
       await this.establishments.revokeOwnerUserAccess(ownerId, existing.userId);
+      await this.sockets.refreshUser(existing.userId);
     }
     if (userId) await this.establishments.ensureOwnerMemberships(ownerId, userId);
     return this.directory(actorId, role);
@@ -600,6 +604,7 @@ export class EstablishmentService {
       await this.establishments.detachOwner(link.establishmentId, ownerId);
     }
     await this.establishments.deleteOwner(ownerId);
+    if (owner.userId) await this.sockets.refreshUser(owner.userId);
     return { ok: true as const };
   }
 
@@ -628,6 +633,8 @@ export class EstablishmentService {
     const count = await this.establishments.countOwners(establishmentId);
     if (count <= 1) throw new AppError("LAST_OWNER", 409);
     await this.establishments.detachOwner(establishmentId, ownerId);
+    const detached = await this.establishments.findOwner(ownerId);
+    if (detached?.userId) await this.sockets.refreshUser(detached.userId);
     return { ok: true as const };
   }
 
@@ -828,7 +835,11 @@ export class EstablishmentService {
     const owners = await this.establishments.listOwnerContacts(establishmentId);
     const ownerIds = [...new Set(owners.map((link) => link.owner.id))];
     if (ownerIds.length < 1) throw new AppError("OWNERS_REQUIRED", 409);
-    const signatures = owners.map((link) => signatureOfOwner(link.owner));
+    const signatures = signaturesForManager(
+      owners.map((link) => link.owner),
+      userId,
+      role
+    );
 
     const issue = async (spec: {
       tenantIds: string[];
@@ -987,7 +998,11 @@ export class EstablishmentService {
         place: receipt.place,
         issueDate: ymdUtc(receipt.issueDate),
         feeLines: [],
-        signatures: owners.map((link) => signatureOfOwner(link.owner))
+        signatures: signaturesForManager(
+          owners.map((link) => link.owner),
+          userId,
+          role
+        )
       }
     });
     return { ok: true as const, to: email, owners: copies.map((copy) => copy.email) };
@@ -1061,9 +1076,13 @@ export class EstablishmentService {
     }
   }
 
-  async quittanceSignatures(establishmentId: string) {
+  async quittanceSignatures(establishmentId: string, userId: string, role: AppRole) {
     const owners = await this.establishments.listOwnerContacts(establishmentId);
-    return owners.map((link) => signatureOfOwner(link.owner));
+    return signaturesForManager(
+      owners.map((link) => link.owner),
+      userId,
+      role
+    );
   }
 
   async readOwnerSignature(userId: string, role: AppRole, ownerId: string) {

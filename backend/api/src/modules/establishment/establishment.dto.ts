@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { PasswordSchema } from "../../shared/password.js";
 import { SendQuittanceBodySchema } from "../booking/booking.dto.js";
 
 export const RentalKindSchema = z.enum(["FURNISHED_TOURISM", "UNFURNISHED_MONTHLY"]);
@@ -109,7 +108,8 @@ export const NewAccountSchema = z.object({
   profileName: z.string().trim().max(120),
   phone: z.string().trim().max(40),
   role: z.enum(["ADMIN", "OWNER", "CLIENT"]),
-  password: z.union([PasswordSchema, z.literal("")])
+  /** Conservé vide pour le frontend existant. Un mot de passe fourni est refusé. */
+  password: z.literal("").optional()
 });
 export type NewAccountBody = z.infer<typeof NewAccountSchema>;
 
@@ -130,7 +130,7 @@ export const CreateDirectoryTenantBodySchema = CreateDirectoryOwnerBodySchema.ex
 export type CreateDirectoryTenantBody = z.infer<typeof CreateDirectoryTenantBodySchema>;
 
 export const SendAccountConfirmationBodySchema = z.object({
-  password: z.union([PasswordSchema, z.literal("")])
+  password: z.literal("").optional()
 });
 export type SendAccountConfirmationBody = z.infer<typeof SendAccountConfirmationBodySchema>;
 

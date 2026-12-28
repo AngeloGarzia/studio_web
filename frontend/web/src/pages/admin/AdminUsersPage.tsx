@@ -263,12 +263,14 @@ function SignatureEditor({
   ownerId,
   hasSignature,
   isCompany,
-  canEdit
+  canEdit,
+  canRead
 }: {
   ownerId: string;
   hasSignature: boolean;
   isCompany: boolean;
   canEdit: boolean;
+  canRead: boolean;
 }) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const drawing = React.useRef(false);
@@ -300,13 +302,13 @@ function SignatureEditor({
   }, []);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !canRead) return;
     const ctx = prepareCanvas();
     if (!ctx || !signed) return;
     const image = new Image();
     image.onload = () => ctx.drawImage(image, 0, 0, 640, 200);
     image.src = signatureUrl(ownerId, version);
-  }, [open, ownerId, prepareCanvas, signed, version]);
+  }, [canRead, open, ownerId, prepareCanvas, signed, version]);
 
   const point = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -390,8 +392,10 @@ function SignatureEditor({
     <div className="mt-4">
       <p className="text-sm font-semibold text-slate-700">{isCompany ? "Signature du mandataire" : "Signature"}</p>
       {isCompany ? <p className="mt-1 text-sm text-slate-600">C’est le mandataire qui signe les quittances de la SCI ou de la société.</p> : null}
-      {signed ? (
+      {signed && canRead ? (
         <img src={signatureUrl(ownerId, version)} alt="Signature enregistrée" className="mt-2 h-16 max-w-xs rounded-xl border border-slate-200 bg-white object-contain" />
+      ) : signed ? (
+        <p className="mt-1 text-sm text-slate-600">Une signature est enregistrée. Seul le propriétaire concerné peut la consulter.</p>
       ) : (
         <p className="mt-1 text-sm text-slate-600">Aucune signature enregistrée.</p>
       )}
@@ -634,6 +638,7 @@ function OwnerTile({
         hasSignature={owner.hasSignature}
         isCompany={form.isCompany}
         canEdit={canManageAccounts || owner.user?.id === meId}
+        canRead={canManageAccounts || owner.user?.id === meId}
       />
       {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
       <button type="button" className="sdg-btn-primary mt-4" disabled={busy} onClick={() => void save()}>

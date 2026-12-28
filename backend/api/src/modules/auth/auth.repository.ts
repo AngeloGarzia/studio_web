@@ -29,7 +29,7 @@ export interface AuthRepository {
   clearLoginFailures(id: string): Promise<void>;
   findByPasswordSetupHash(hash: string): Promise<(AuthUserRow & { passwordSetupExpires: Date | null }) | null>;
   setPasswordSetup(id: string, tokenHash: string, expires: Date): Promise<void>;
-  completePasswordSetup(id: string, passwordHash: string): Promise<AuthUserRow>;
+  completePasswordSetup(id: string, tokenHash: string, passwordHash: string): Promise<AuthUserRow | null>;
 }
 
 const authUserSelect = {
@@ -114,9 +114,13 @@ export class PrismaAuthRepository implements AuthRepository {
     });
   }
 
-  completePasswordSetup(id: string, passwordHash: string) {
-    return this.prisma.user.update({
-      where: { id },
+  async completePasswordSetup(id: string, tokenHash: string, passwordHash: string) {
+    const consumed = await this.prisma.user.updateMany({
+      where: {
+        id,
+        passwordSetupTokenHash: tokenHash,
+        passwordSetupExpires: { gt: new Date() }
+      },
       data: {
         passwordHash,
         passwordSetupTokenHash: null,
@@ -126,8 +130,9 @@ export class PrismaAuthRepository implements AuthRepository {
         isGuest: false,
         mustSetPassword: false,
         sessionVersion: { increment: 1 }
-      },
-      select: authUserSelect
+      }
     });
+    if (consumed.count !== 1) return null;
+    return this.findById(id);
   }
 }

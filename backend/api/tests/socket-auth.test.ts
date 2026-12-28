@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { signAuthToken } from "../src/middleware/auth.js";
 import { createApp } from "../src/app.js";
 import { createCompositionRoot } from "../src/compositionRoot.js";
-import { wireSocketJoin } from "../src/infra/socket.js";
 import { prisma } from "../src/infra/db.js";
 import {
   createAdmin,
@@ -29,7 +28,6 @@ async function startLiveServer(): Promise<LiveServer> {
   const io = new Server(httpServer, {
     cors: { origin: "http://localhost:5173", credentials: true }
   });
-  wireSocketJoin(io);
   const { routers } = createCompositionRoot(io);
   httpServer.on("request", createApp(routers));
   await new Promise<void>((resolve) => {

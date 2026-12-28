@@ -5,7 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { prisma } from "./infra/db.js";
 import { createMailSender } from "./infra/mail.js";
 import { createS3ObjectStorage } from "./infra/s3.js";
-import { createSocketChatEmitter } from "./infra/socket.js";
+import { createSocketChatEmitter, wireSocketJoin } from "./infra/socket.js";
 import { MailService } from "./modules/mail/mail.service.js";
 
 import { PrismaAuthRepository } from "./modules/auth/auth.repository.js";
@@ -88,6 +88,7 @@ export function createCompositionRoot(io: SocketServer): {
   const db = prisma as unknown as PrismaClient;
   const storage = createS3ObjectStorage();
   const chatEmitter = createSocketChatEmitter(io);
+  const socketAccess = wireSocketJoin(io);
 
   const authRepo = new PrismaAuthRepository(db);
   const settingsRepo = new PrismaSettingsRepository(db);
@@ -101,7 +102,7 @@ export function createCompositionRoot(io: SocketServer): {
   const chatRepo = new PrismaChatRepository(db);
   const accessLogRepo = new PrismaAccessLogRepository(db);
 
-  const authService = new AuthService(authRepo, mailService);
+  const authService = new AuthService(authRepo, mailService, socketAccess);
   const settingsService = new SettingsService(settingsRepo);
   const ancillaryFeeService = new AncillaryFeeService(ancillaryRepo);
   const stayPromoService = new StayPromoService(stayPromoRepo);
@@ -131,7 +132,7 @@ export function createCompositionRoot(io: SocketServer): {
     chat: createChatRouter(new ChatController(chatService)),
     accessLog: createAccessLogRouter(new AccessLogController(accessLogService)),
     establishment: createEstablishmentRouter(
-      new EstablishmentController(new EstablishmentService(new PrismaEstablishmentRepository(db), mailService))
+      new EstablishmentController(new EstablishmentService(new PrismaEstablishmentRepository(db), mailService, socketAccess))
     )
   };
 

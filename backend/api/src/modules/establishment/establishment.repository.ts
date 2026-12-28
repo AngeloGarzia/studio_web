@@ -227,7 +227,7 @@ export class PrismaEstablishmentRepository {
       where: { establishmentId },
       orderBy: { createdAt: "asc" },
       select: {
-        owner: { select: { id: true, email: true, firstName: true, lastName: true, isCompany: true, signaturePng: true } }
+        owner: { select: { id: true, userId: true, email: true, firstName: true, lastName: true, isCompany: true, signaturePng: true } }
       }
     });
   }
