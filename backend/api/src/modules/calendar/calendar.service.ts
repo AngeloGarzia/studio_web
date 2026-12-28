@@ -108,6 +108,11 @@ export class CalendarService {
     const toDate = new Date(`${body.to}T00:00:00.000Z`);
     if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime())) throw new AppError("INVALID_RANGE", 400);
     if (toDate < fromDate) throw new AppError("INVALID_RANGE", 400);
+    if (fromDate.toISOString().slice(0, 10) !== body.from || toDate.toISOString().slice(0, 10) !== body.to) {
+      throw new AppError("INVALID_RANGE", 400);
+    }
+    const spanDays = Math.round((toDate.getTime() - fromDate.getTime()) / 86_400_000) + 1;
+    if (spanDays > 366) throw new AppError("INVALID_RANGE", 400);
 
     const nightKeys = inclusiveUtcNightKeys(body.from, body.to);
     if (nightKeys.length === 0) throw new AppError("INVALID_RANGE", 400);

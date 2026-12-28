@@ -9,6 +9,7 @@ export type AuthUserRow = Pick<
   | "profileName"
   | "phone"
   | "isGuest"
+  | "mustSetPassword"
   | "failedLoginAttempts"
   | "lockedUntil"
   | "sessionVersion"
@@ -39,6 +40,7 @@ const authUserSelect = {
   profileName: true,
   phone: true,
   isGuest: true,
+  mustSetPassword: true,
   failedLoginAttempts: true,
   lockedUntil: true,
   sessionVersion: true
@@ -122,6 +124,7 @@ export class PrismaAuthRepository implements AuthRepository {
         failedLoginAttempts: 0,
         lockedUntil: null,
         isGuest: false,
+        mustSetPassword: false,
         sessionVersion: { increment: 1 }
       },
       select: authUserSelect

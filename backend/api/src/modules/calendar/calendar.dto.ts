@@ -25,8 +25,8 @@ export const UnblockDayBodySchema = z.object({
 export type UnblockDayBody = z.infer<typeof UnblockDayBodySchema>;
 
 export const UpsertDayConfigBodySchema = z.object({
-  from: z.string(),
-  to: z.string(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   priceCents: z.coerce.number().int().min(0),
   arrivalAllowed: z.boolean().optional(),
   departureAllowed: z.boolean().optional(),

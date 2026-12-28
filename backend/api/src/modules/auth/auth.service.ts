@@ -58,8 +58,8 @@ export class AuthService {
     // Toujours comparer (hash fictif si inconnu) pour limiter le timing oracle.
     const ok = await verifyPassword(body.password, user?.passwordHash);
 
-    if (!user || !ok || user.isGuest) {
-      if (user && !user.isGuest) {
+    if (!user || !ok || user.isGuest || user.mustSetPassword) {
+      if (user && !user.isGuest && !user.mustSetPassword) {
         const attempts = user.failedLoginAttempts + 1;
         const lockedUntil =
           attempts >= MAX_FAILED_ATTEMPTS
@@ -179,7 +179,7 @@ export class AuthService {
 
   async me(userId: string): Promise<AuthUserView> {
     const user = await this.users.findById(userId);
-    if (!user || user.isGuest) throw new AppError("UNAUTHENTICATED", 401);
+    if (!user || user.isGuest || user.mustSetPassword) throw new AppError("UNAUTHENTICATED", 401);
     if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
       throw new AppError("ACCOUNT_LOCKED", 423);
     }

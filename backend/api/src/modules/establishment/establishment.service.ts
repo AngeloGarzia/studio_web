@@ -4,7 +4,7 @@ import { quittanceOwnerCopies, type MailService, type QuittanceMailPayload } fro
 import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import type { AppRole } from "../../shared/roles.js";
-import { hashPassword, makeSetupToken, makeTemporaryPassword, normalizeEmail } from "../../shared/password.js";
+import { hashPassword, hashRandomGuestPassword, makeSetupToken, normalizeEmail } from "../../shared/password.js";
 import type { CreateDirectoryOwnerBody, CreateDirectoryTenantBody, CreateEstablishmentBody, CreateMonthlyTenantBody, CreateOwnerBody, NewAccountBody, SendAccountConfirmationBody, SendMonthlyQuittanceBody, UpdateDirectoryOwnerBody, UpdateDirectoryTenantBody, UpdateEstablishmentBody, UpdateMonthlyTenantBody, UpdateOwnerBody } from "./establishment.dto.js";
 import type { PrismaEstablishmentRepository } from "./establishment.repository.js";
 
@@ -379,6 +379,9 @@ export class EstablishmentService {
       throw error;
     }
     if (userId && body.account) await this.saveAccount(userId, body.account);
+    if (existing.userId && existing.userId !== userId) {
+      await this.establishments.revokeOwnerUserAccess(ownerId, existing.userId);
+    }
     if (userId) await this.establishments.ensureOwnerMemberships(ownerId, userId);
     return this.directory(actorId, role);
   }
@@ -420,27 +423,24 @@ export class EstablishmentService {
   }
 
   private async accountRecord(account: NewAccountBody) {
-    const temporaryPassword = account.password.trim() || makeTemporaryPassword();
     return {
-      temporaryPassword,
-      record: {
-        email: normalizeEmail(account.email),
-        passwordHash: await hashPassword(temporaryPassword),
-        profileName: account.profileName.trim() || null,
-        phone: account.phone.trim() || null,
-        role: account.role
-      }
+      email: normalizeEmail(account.email),
+      passwordHash: await hashRandomGuestPassword(),
+      profileName: account.profileName.trim() || null,
+      phone: account.phone.trim() || null,
+      role: account.role,
+      mustSetPassword: true
     };
   }
 
-  /** Envoie l’accès : mot de passe temporaire et lien à usage unique pour le changer. */
-  private async deliverAccountAccess(userId: string, email: string, name: string, temporaryPassword: string | null) {
+  /** Envoie uniquement un lien d’activation à usage unique. Aucun mot de passe n’est transmis. */
+  private async deliverAccountAccess(userId: string, email: string, name: string) {
     const setup = makeSetupToken();
     const expires = new Date(Date.now() + 72 * 60 * 60 * 1000);
     await this.establishments.setPasswordSetup(userId, setup.hash, expires);
     const setupUrl = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${setup.token}`;
     try {
-      await this.mail.sendAccountConfirmation({ to: email, name, password: temporaryPassword, setupUrl });
+      await this.mail.sendAccountConfirmation({ to: email, name, setupUrl });
       return { ok: true as const, to: email };
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "";
@@ -455,11 +455,11 @@ export class EstablishmentService {
     actorId: string,
     role: AppRole,
     created: T,
-    access: { email: string; name: string; temporaryPassword: string } | null
+    access: { email: string; name: string } | null
   ) {
     const directory = await this.directory(actorId, role);
     if (!access || !created.userId) return directory;
-    const mail = await this.deliverAccountAccess(created.userId, access.email, access.name, access.temporaryPassword);
+    const mail = await this.deliverAccountAccess(created.userId, access.email, access.name);
     return { ...directory, mail };
   }
 
@@ -474,7 +474,7 @@ export class EstablishmentService {
         email: body.email.trim() || null,
         phone: body.phone.trim() || null,
         ...ownerLegal(body),
-        user: built?.record ?? null
+        user: built
       });
     } catch (error: unknown) {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
@@ -487,7 +487,7 @@ export class EstablishmentService {
       actorId,
       role,
       created,
-      built ? { email: built.record.email, name: displayName(body.firstName, body.lastName), temporaryPassword: built.temporaryPassword } : null
+      built ? { email: built.email, name: displayName(body.firstName, body.lastName) } : null
     );
   }
 
@@ -509,7 +509,7 @@ export class EstablishmentService {
         phone: body.phone.trim() || null,
         establishmentId: body.establishmentId,
         leaseStart: parseYmd(body.leaseStart),
-        user: built?.record ?? null
+        user: built
       });
     } catch (error: unknown) {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
@@ -519,7 +519,7 @@ export class EstablishmentService {
       actorId,
       role,
       created,
-      built ? { email: built.record.email, name: displayName(firstName, lastName), temporaryPassword: built.temporaryPassword } : null
+      built ? { email: built.email, name: displayName(firstName, lastName) } : null
     );
   }
 
@@ -531,13 +531,14 @@ export class EstablishmentService {
     const built = await this.accountRecord(account);
     let created;
     try {
-      created = await this.establishments.createAccountForOwner(ownerId, built.record);
+      created = await this.establishments.createAccountForOwner(ownerId, built);
     } catch (error: unknown) {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
       throw error;
     }
+    await this.establishments.ensureOwnerMemberships(ownerId, created.id);
     const directory = await this.directory(actorId, role);
-    const mail = await this.deliverAccountAccess(created.id, created.email, displayName(owner.firstName, owner.lastName), built.temporaryPassword);
+    const mail = await this.deliverAccountAccess(created.id, created.email, displayName(owner.firstName, owner.lastName));
     return { ...directory, mail };
   }
 
@@ -549,35 +550,35 @@ export class EstablishmentService {
     const built = await this.accountRecord(account);
     let created;
     try {
-      created = await this.establishments.createAccountForTenant(tenantId, built.record);
+      created = await this.establishments.createAccountForTenant(tenantId, built);
     } catch (error: unknown) {
       if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
       throw error;
     }
     const directory = await this.directory(actorId, role);
     const name = displayName(tenant.firstName, tenant.lastName) || tenant.name;
-    const mail = await this.deliverAccountAccess(created.id, created.email, name, built.temporaryPassword);
+    const mail = await this.deliverAccountAccess(created.id, created.email, name);
     return { ...directory, mail };
   }
 
   async sendOwnerConfirmation(ownerId: string, body: SendAccountConfirmationBody) {
+    void body;
     const owner = await this.establishments.findOwnerAccount(ownerId);
     if (!owner) throw new AppError("NOT_FOUND", 404);
-    return this.sendConfirmation(owner.user, displayName(owner.firstName, owner.lastName), body.password);
+    return this.sendConfirmation(owner.user, displayName(owner.firstName, owner.lastName));
   }
 
   async sendTenantConfirmation(tenantId: string, body: SendAccountConfirmationBody) {
+    void body;
     const tenant = await this.establishments.findTenantAccount(tenantId);
     if (!tenant) throw new AppError("NOT_FOUND", 404);
     const name = displayName(tenant.firstName, tenant.lastName) || tenant.name;
-    return this.sendConfirmation(tenant.user, name, body.password);
+    return this.sendConfirmation(tenant.user, name);
   }
 
-  private async sendConfirmation(user: { id: string; email: string } | null, name: string, password: string) {
+  private async sendConfirmation(user: { id: string; email: string } | null, name: string) {
     if (!user?.email) throw new AppError("NO_ACCOUNT", 400);
-    const temporary = password.trim();
-    if (temporary) await this.establishments.updateUserPassword(user.id, await hashPassword(temporary));
-    const result = await this.deliverAccountAccess(user.id, user.email, name, temporary || null);
+    const result = await this.deliverAccountAccess(user.id, user.email, name);
     if (!result.ok) throw new AppError(result.error, result.error === "MAIL_DISABLED" ? 503 : 502);
     return { ok: true as const, to: result.to };
   }
@@ -1066,7 +1067,7 @@ export class EstablishmentService {
   }
 
   async readOwnerSignature(userId: string, role: AppRole, ownerId: string) {
-    await this.assertOwnerInScope(userId, role, ownerId);
+    await this.assertOwnSignature(userId, role, ownerId);
     const row = await this.establishments.findSignature(ownerId);
     if (!row?.signaturePng || row.signaturePng.byteLength === 0) throw new AppError("NOT_FOUND", 404);
     return Buffer.from(row.signaturePng);
