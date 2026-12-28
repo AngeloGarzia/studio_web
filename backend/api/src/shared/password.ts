@@ -48,6 +48,5 @@ export function hashSetupToken(token: string): string {
 
 /** Mot de passe aléatoire non utilisable pour les comptes guest. */
 export async function hashRandomGuestPassword(): Promise<string> {
-  const raw = `${Math.random().toString(36)}${Date.now().toString(36)}${Math.random().toString(36)}`;
-  return hashPassword(raw);
+  return hashPassword(randomBytes(32).toString("hex"));
 }

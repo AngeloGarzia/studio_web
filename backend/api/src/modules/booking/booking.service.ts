@@ -2,7 +2,7 @@ import type { ChatEmitter } from "../../infra/socket.js";
 import { AppError } from "../../shared/http.js";
 import { hashRandomGuestPassword, normalizeEmail } from "../../shared/password.js";
 import { ancillarySnapshotFromFees, type AncillaryFeeService } from "../ancillaryFee/ancillaryFee.service.js";
-import { signatureOfOwner } from "../mail/quittancePdf.js";
+import { signaturesForManager } from "../mail/quittancePdf.js";
 import { quittanceOwnerCopies, type MailService } from "../mail/mail.service.js";
 import type { PricingService } from "../pricing/pricing.service.js";
 import type { AdminCreateBookingBody, AdminUpdateBookingBody, CreateBookingBody, ProposeBookingBody, PublicBookingRequestBody, SendQuittanceBody, SetBookingStatusBody } from "./booking.dto.js";
@@ -589,7 +589,8 @@ export class BookingService {
   async sendQuittance(
     id: string,
     body: SendQuittanceBody,
-    extraAttachments: Array<{ filename: string; content: Buffer; contentType: string }> = []
+    extraAttachments: Array<{ filename: string; content: Buffer; contentType: string }> = [],
+    actor?: { userId: string; role: AppRole }
   ) {
     const detail = await this.bookings.findByIdWithUser(id);
     if (!detail) throw new AppError("NOT_FOUND", 404);
@@ -634,7 +635,11 @@ export class BookingService {
         place: body.place,
         issueDate: body.issueDate,
         feeLines: body.feeLines,
-        signatures: owners.map((link) => signatureOfOwner(link.owner)),
+        signatures: signaturesForManager(
+          owners.map((link) => link.owner),
+          actor?.userId ?? "",
+          actor?.role ?? "CLIENT"
+        ),
         ...(detail.platform ? { platform: detail.platform } : {}),
         ...(await this.platformProofOf(id, detail.platform, detail.platformImageType)),
         furnishedTourism: true,

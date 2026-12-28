@@ -84,7 +84,7 @@ export interface BookingRepository {
     | null
   >;
   listOwnerContacts(): Promise<
-    Array<{ owner: { email: string | null; firstName: string; lastName: string; isCompany: boolean; signaturePng: Uint8Array | null } }>
+    Array<{ owner: { userId: string | null; email: string | null; firstName: string; lastName: string; isCompany: boolean; signaturePng: Uint8Array | null } }>
   >;
 }
 
@@ -354,7 +354,7 @@ export class PrismaBookingRepository implements BookingRepository {
     return this.prisma.establishmentOwner.findMany({
       where: { establishmentId: currentEstablishmentId() },
       orderBy: { createdAt: "asc" },
-      select: { owner: { select: { email: true, firstName: true, lastName: true, isCompany: true, signaturePng: true } } }
+      select: { owner: { select: { userId: true, email: true, firstName: true, lastName: true, isCompany: true, signaturePng: true } } }
     });
   }
 }

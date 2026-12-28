@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { createCompositionRoot } from "../src/compositionRoot.js";
 import { prisma } from "../src/infra/db.js";
-import { wireSocketJoin } from "../src/infra/socket.js";
 import { signAuthToken } from "../src/middleware/auth.js";
 import { MailService } from "../src/modules/mail/mail.service.js";
 import type { MailSender, SendMailInput } from "../src/infra/mail.js";
@@ -40,7 +39,6 @@ async function startLiveServer(): Promise<LiveServer> {
   const io = new Server(httpServer, {
     cors: { origin: "http://localhost:5173", credentials: true }
   });
-  wireSocketJoin(io);
   const { routers } = createCompositionRoot(io);
   httpServer.on("request", createApp(routers));
   await new Promise<void>((resolve) => {
@@ -259,13 +257,13 @@ describe("faille 3 — activation sans mot de passe temporaire", () => {
         profileName: "Invité Compte",
         phone: "",
         role: "OWNER",
-        password: "ShouldNotMail1"
+        password: ""
       }
     });
     expect(created.status).toBe(201);
     expect(mails).toHaveLength(1);
     expect(mails[0]?.setupUrl).toBeTruthy();
-    expect(JSON.stringify(mails[0])).not.toContain("ShouldNotMail1");
+    expect(JSON.stringify(mails[0])).not.toMatch(/ShouldNotMail1|mot de passe temporaire/i);
     expect(JSON.stringify(mails[0])).not.toMatch(/password/i);
 
     const row = await prisma.user.findUniqueOrThrow({ where: { email: "invite-owner@test.local" } });

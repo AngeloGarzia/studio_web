@@ -3,6 +3,7 @@ import { signAuthToken } from "../../middleware/auth.js";
 import { AppError } from "../../shared/http.js";
 import { hashPassword, hashSetupToken, makeSetupToken, normalizeEmail, verifyPassword } from "../../shared/password.js";
 import type { AppRole } from "../../shared/roles.js";
+import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import type { MailService } from "../mail/mail.service.js";
 import type { AuthRepository } from "./auth.repository.js";
 import type { ForgotPasswordBody, LoginBody, RegisterBody, SetupPasswordBody } from "./auth.dto.js";
@@ -44,7 +45,8 @@ function toView(user: {
 export class AuthService {
   constructor(
     private readonly users: AuthRepository,
-    private readonly mail: MailService
+    private readonly mail: MailService,
+    private readonly sockets: SocketAccess = noopSocketAccess
   ) {}
 
   async login(body: LoginBody): Promise<AuthSessionResult> {
@@ -112,10 +114,13 @@ export class AuthService {
   }
 
   async setupPassword(body: SetupPasswordBody): Promise<AuthSessionResult> {
-    const user = await this.users.findByPasswordSetupHash(hashSetupToken(body.token));
+    const tokenHash = hashSetupToken(body.token);
+    const user = await this.users.findByPasswordSetupHash(tokenHash);
     if (!user || !user.passwordSetupExpires) throw new AppError("TOKEN_INVALID", 400);
     if (user.passwordSetupExpires.getTime() < Date.now()) throw new AppError("TOKEN_EXPIRED", 400);
-    const updated = await this.users.completePasswordSetup(user.id, await hashPassword(body.password));
+    const updated = await this.users.completePasswordSetup(user.id, tokenHash, await hashPassword(body.password));
+    if (!updated) throw new AppError("TOKEN_INVALID", 400);
+    await this.sockets.refreshUser(updated.id);
     const token = signAuthToken({
       sub: updated.id,
       role: updated.role,

@@ -7,6 +7,17 @@ export interface ChatEmitter {
   emitNewMessage(conversationId: string, message: unknown): void;
 }
 
+/** Réévalue les sockets déjà ouverts après une révocation d’accès ou de session. */
+export interface SocketAccess {
+  refreshUser(userId: string): Promise<void>;
+}
+
+export const noopSocketAccess: SocketAccess = {
+  async refreshUser() {
+    return;
+  }
+};
+
 export function createSocketChatEmitter(io: Server): ChatEmitter {
   return {
     emitNewMessage(conversationId, message) {
@@ -16,6 +27,13 @@ export function createSocketChatEmitter(io: Server): ChatEmitter {
 }
 
 type AuthedSocket = Socket & { data: { auth?: AuthTokenPayload } };
+type SessionSocket = {
+  handshake: { headers: { cookie?: string } };
+  rooms: Iterable<string>;
+  leave: (room: string) => unknown;
+  disconnect: (close?: boolean) => unknown;
+  data: { auth?: AuthTokenPayload };
+};
 
 async function ownerEstablishmentIds(userId: string): Promise<string[]> {
   const rows = await prisma.establishment.findMany({
@@ -48,12 +66,26 @@ function conversationIdFromRoom(room: unknown): string | null {
   return match?.[1] ?? null;
 }
 
+async function currentSession(socket: SessionSocket): Promise<AuthTokenPayload | null> {
+  const token = readAuthCookieHeader(socket.handshake.headers.cookie);
+  return authenticateToken(token);
+}
+
+async function leaveUnauthorizedRooms(socket: SessionSocket, auth: AuthTokenPayload): Promise<void> {
+  for (const room of socket.rooms) {
+    const conversationId = conversationIdFromRoom(room);
+    if (!conversationId) continue;
+    if (!(await canJoinConversation(auth, conversationId))) {
+      await socket.leave(room);
+    }
+  }
+}
+
 /** Handshake JWT via cookie `sdg_token`, puis join limité à `conv:<id>`. */
-export function wireSocketJoin(io: Server): void {
+export function wireSocketJoin(io: Server): SocketAccess {
   io.use((socket, next) => {
     void (async () => {
-      const token = readAuthCookieHeader(socket.handshake.headers.cookie);
-      const session = await authenticateToken(token);
+      const session = await currentSession(socket);
       if (!session) {
         next(new Error("UNAUTHENTICATED"));
         return;
@@ -66,13 +98,34 @@ export function wireSocketJoin(io: Server): void {
   io.on("connection", (socket: Socket) => {
     socket.on("join", (room: unknown) => {
       void (async () => {
-        const auth = (socket as AuthedSocket).data.auth;
+        const session = await currentSession(socket);
         const conversationId = conversationIdFromRoom(room);
-        if (!auth || !conversationId) return;
-        if (await canJoinConversation(auth, conversationId)) {
+        if (!session || !conversationId) {
+          if (!session) socket.disconnect(true);
+          return;
+        }
+        (socket as AuthedSocket).data.auth = session;
+        if (await canJoinConversation(session, conversationId)) {
           await socket.join(`conv:${conversationId}`);
         }
       })();
     });
   });
+
+  return {
+    async refreshUser(userId: string) {
+      const sockets = await io.fetchSockets();
+      for (const socket of sockets) {
+        const auth = (socket as unknown as AuthedSocket).data.auth;
+        if (!auth || auth.sub !== userId) continue;
+        const session = await currentSession(socket);
+        if (!session) {
+          socket.disconnect(true);
+          continue;
+        }
+        (socket as unknown as AuthedSocket).data.auth = session;
+        await leaveUnauthorizedRooms(socket, session);
+      }
+    }
+  };
 }

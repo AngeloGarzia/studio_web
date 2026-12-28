@@ -55,6 +55,28 @@ export function signatureOfOwner(owner: {
   };
 }
 
+/**
+ * Un ADMIN voit toutes les signatures.
+ * Un autre manager ne reçoit que l’image de sa propre fiche : le nom des co-propriétaires reste, sans le PNG.
+ */
+export function signaturesForManager(
+  owners: Array<{
+    userId?: string | null;
+    firstName: string;
+    lastName: string;
+    isCompany: boolean;
+    signaturePng?: Uint8Array | null;
+  }>,
+  actorId: string,
+  role: "ADMIN" | "OWNER" | "CLIENT"
+): QuittanceSignature[] {
+  return owners.map((owner) => {
+    const signature = signatureOfOwner(owner);
+    if (role === "ADMIN" || owner.userId === actorId) return signature;
+    return { ...signature, png: null };
+  });
+}
+
 const ink = "#0f172a";
 const muted = "#475569";
 const water = "#0e7490";
