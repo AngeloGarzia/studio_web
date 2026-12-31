@@ -734,6 +734,19 @@
     cursor: pointer;
   }
 
+  .sdg-site-greeting {
+    flex-shrink: 0;
+    margin-left: auto;
+    border-radius: 999px;
+    background: rgb(236 254 255);
+    padding: 0.5rem 0.85rem;
+    font-size: 0.85rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #0e7490;
+    white-space: nowrap;
+  }
+
   /* Menu navigation — panneau sobre */
   .sdg-nav-drawer {
     background: #ffffff;
@@ -1012,7 +1025,8 @@
       display: inline-flex;
     }
 
-    .sdg-site-propose-mobile {
+    .sdg-site-propose-mobile,
+    .sdg-site-greeting {
       display: none;
     }
   }

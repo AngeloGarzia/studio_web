@@ -195,6 +195,18 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const isManager = state.status === "authed" && isManagerRole(state.me.role);
 
+  const greetFirstName =
+    state.status === "authed"
+      ? (() => {
+          const profile = state.me.profileName?.trim();
+          const raw = profile ? (profile.split(/\s+/)[0] ?? "") : (state.me.email.split("@")[0] ?? "");
+          const first = raw.split(/[._-]/)[0] ?? "";
+          return first
+            ? first.charAt(0).toLocaleUpperCase("fr-FR") + first.slice(1).toLocaleLowerCase("fr-FR")
+            : null;
+        })()
+      : null;
+
   const goCatalog = () => {
     navigate("/", { state: { catalogTick: Date.now() } });
   };
@@ -281,7 +293,9 @@ function Shell({ children }: { children: React.ReactNode }) {
             </span>
           </Link>
 
-          {!isManager ? (
+          {greetFirstName ? (
+            <span className="sdg-site-greeting">Bonjour, {greetFirstName}</span>
+          ) : !isManager ? (
             <button type="button" className="sdg-site-propose-mobile" onClick={proposeLodging}>
               Proposer mon bien
             </button>
