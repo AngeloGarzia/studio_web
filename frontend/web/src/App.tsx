@@ -54,19 +54,29 @@ function AttentionMark({ className }: { className?: string }) {
   );
 }
 
-function PomegranateMark({ className }: { className?: string }) {
+function LogoMark({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
+    <svg className={className} viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden>
+      <g stroke="#f59e0b" strokeWidth="7" strokeLinecap="round">
+        <path d="M60 2v10M28 12l6 8M92 12l-6 8M12 38h11M97 38h11" />
+      </g>
+      <path d="M60 22c14 20 30 36 30 55a30 30 0 1 1-60 0c0-19 16-35 30-55Z" fill="#0e7490" />
+      <circle cx="60" cy="58" r="11" fill="#fbbf24" />
       <path
-        d="M20 6.5c1.4 2.2 2.2 3.4 2.2 3.4 2.8-.4 5.8 1.2 7.4 4.1 2.4 4.4 1.2 10.4-2.6 13.6-2.2 1.9-4.8 2.9-7 2.9s-4.8-1-7-2.9C9.2 24.4 8 18.4 10.4 14c1.6-2.9 4.6-4.5 7.4-4.1 0 0 .8-1.2 2.2-3.4Z"
-        fill="#c2410c"
+        d="M40 88 60 71l20 17"
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth="8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <path d="M18.2 8.2c.6-1.8 1.8-3.2 3.4-3.8-.2 1.8-.8 3.2-1.8 4.4" stroke="#3f6212" strokeWidth="1.6" strokeLinecap="round" />
-      <circle cx="16.4" cy="18.2" r="1.15" fill="#fecaca" />
-      <circle cx="20.2" cy="17.2" r="1.15" fill="#fecaca" />
-      <circle cx="23.6" cy="19.1" r="1.15" fill="#fecaca" />
-      <circle cx="18.4" cy="21.6" r="1.15" fill="#fecaca" />
-      <circle cx="22.2" cy="22.2" r="1.15" fill="#fecaca" />
+      <path
+        d="M46 100c5-4 9-4 14 0s9 4 14 0"
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth="6"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -264,7 +274,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           ) : null}
 
           <Link className="sdg-site-brand" to="/" onClick={(event) => { event.preventDefault(); goCatalog(); }}>
-            <PomegranateMark className="sdg-site-brand-mark" />
+            <LogoMark className="sdg-site-brand-mark" />
             <span className="min-w-0">
               <span className="sdg-site-brand-name">balaruc.fr</span>
               <span className="sdg-site-brand-city">Balaruc-les-Bains</span>
@@ -344,7 +354,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           >
             <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-4">
               <div className="flex min-w-0 items-center gap-2 pt-1">
-                <img src="/devi.svg" alt="" className="h-10 w-10 shrink-0" />
+                <img src="/logo.svg" alt="" className="h-10 w-10 shrink-0" />
                 <div className="min-w-0">
                   <div className="sdg-nav-brand min-w-0">balaruc.fr</div>
                   {activeEstablishment ? (

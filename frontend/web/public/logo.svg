@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <title>balaruc.fr — goutte-soleil</title>
+  <g stroke="#f59e0b" stroke-width="7" stroke-linecap="round">
+    <path d="M60 2v10M28 12l6 8M92 12l-6 8M12 38h11M97 38h11"/>
+  </g>
+  <path d="M60 22c14 20 30 36 30 55a30 30 0 1 1-60 0c0-19 16-35 30-55Z" fill="#0e7490"/>
+  <circle cx="60" cy="58" r="11" fill="#fbbf24"/>
+  <path d="M40 88 60 71l20 17" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 100c5-4 9-4 14 0s9 4 14 0" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+</svg>
