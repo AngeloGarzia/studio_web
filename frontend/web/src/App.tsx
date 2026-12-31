@@ -91,6 +91,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [open, setOpen] = React.useState(false);
+  const [mobileSheet, setMobileSheet] = React.useState<null | "plus" | "gestion">(null);
   const [burgerChatUnread, setBurgerChatUnread] = React.useState(false);
   const [activeEstablishment, setActiveEstablishment] = React.useState<string | null>(null);
 
@@ -119,6 +120,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     setOpen(false);
+    setMobileSheet(null);
   }, [location.pathname]);
 
   React.useEffect(() => {
@@ -157,9 +159,12 @@ function Shell({ children }: { children: React.ReactNode }) {
   }, [state, location.pathname]);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open && !mobileSheet) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        setMobileSheet(null);
+      }
     };
     window.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
@@ -168,7 +173,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [open]);
+  }, [open, mobileSheet]);
 
   const showBurgerAttention =
     burgerChatUnread && state.status === "authed" && isManagerRole(state.me.role) && !open;
@@ -194,9 +199,45 @@ function Shell({ children }: { children: React.ReactNode }) {
   };
 
   const proposeLodging = () => {
+    setMobileSheet(null);
     if (isManager) navigate("/admin/etablissements#nouveau");
     else navigate("/connexion", { state: { next: "/admin/etablissements#nouveau" } });
   };
+
+  const isClient = state.status === "authed" && state.me.role === "CLIENT";
+  const tabActive = (to: string) =>
+    to === "/" ? location.pathname === "/" : location.pathname === to || location.pathname.startsWith(`${to}/`);
+  const mobileTab = (
+    label: string,
+    icon: TabIconName,
+    active: boolean,
+    onClick: () => void,
+    badge = false
+  ) => (
+    <button
+      key={label}
+      type="button"
+      className={`sdg-nav-tab${active ? " sdg-nav-tab-active" : ""}`}
+      aria-current={active ? "page" : undefined}
+      onClick={onClick}
+    >
+      <span className="sdg-nav-tab-icon">
+        <TabIcon name={icon} />
+        {badge ? <AttentionMark className="sdg-nav-tab-badge" /> : null}
+      </span>
+      <span className="sdg-nav-tab-label">{label}</span>
+    </button>
+  );
+  const goTab = (to: string) => () => {
+    setMobileSheet(null);
+    if (to === "/") goCatalog();
+    else navigate(to);
+  };
+  const sheetLink = (to: string, label: string) => (
+    <NavLinkItem key={to} to={to} onNavigate={() => setMobileSheet(null)}>
+      {label}
+    </NavLinkItem>
+  );
 
   return (
     <div className="sdg-bg min-h-dvh">
@@ -229,6 +270,12 @@ function Shell({ children }: { children: React.ReactNode }) {
               <span className="sdg-site-brand-city">Balaruc-les-Bains</span>
             </span>
           </Link>
+
+          {!isManager ? (
+            <button type="button" className="sdg-site-propose-mobile" onClick={proposeLodging}>
+              Proposer mon bien
+            </button>
+          ) : null}
 
           <nav className="sdg-site-nav" aria-label="Navigation principale">
             <button
@@ -338,19 +385,93 @@ function Shell({ children }: { children: React.ReactNode }) {
         </>
       ) : null}
 
+      {mobileSheet ? (
+        <>
+          <button
+            type="button"
+            className="sdg-nav-sheet-overlay md:hidden"
+            aria-label="Fermer le menu"
+            onClick={() => setMobileSheet(null)}
+          />
+          <div className="sdg-nav-sheet md:hidden" role="dialog" aria-modal="true" aria-label={mobileSheet === "gestion" ? "Gestion" : "Plus"}>
+            <div className="sdg-nav-sheet-handle" aria-hidden />
+            <div className="sdg-nav-sheet-title">{mobileSheet === "gestion" ? "Gestion" : "Plus"}</div>
+            <div className="flex flex-col gap-0.5">
+              {mobileSheet === "gestion" ? (
+                <>
+                  {sheetLink("/admin/etablissements", "Établissements")}
+                  {sheetLink("/admin/utilisateurs", "Utilisateurs")}
+                  {sheetLink("/admin/calendrier", "Calendrier")}
+                  {sheetLink("/admin/quittance", "Quittance")}
+                  {sheetLink("/admin/portfolio", "Médias")}
+                  {sheetLink("/admin/locataires", "Locataires")}
+                  {state.status === "authed" && isAdminRole(state.me.role)
+                    ? sheetLink("/admin/acces", "Logs d’accès")
+                    : null}
+                  {sheetLink("/admin/parametres", "Paramètres")}
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="sdg-nav-link"
+                    onClick={() => {
+                      setMobileSheet(null);
+                      goHowItWorks();
+                    }}
+                  >
+                    Comment ça marche
+                  </button>
+                  {sheetLink("/infos-pratiques", "Infos curistes")}
+                  {sheetLink("/portfolio", "Portfolio")}
+                  {!isManager ? (
+                    <button type="button" className="sdg-nav-link" onClick={proposeLodging}>
+                      Proposer mon bien
+                    </button>
+                  ) : null}
+                  {state.status === "authed" ? (
+                    <>
+                      <div className="sdg-nav-user px-3 pt-2">{state.me.email}</div>
+                      <button
+                        type="button"
+                        className="sdg-nav-link"
+                        onClick={() => {
+                          setMobileSheet(null);
+                          void logout();
+                        }}
+                      >
+                        Déconnexion
+                      </button>
+                    </>
+                  ) : (
+                    sheetLink("/inscription", "Créer un compte")
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </>
+      ) : null}
+
       <nav className="sdg-nav-bottom md:hidden" aria-label="Navigation">
-        <div className="sdg-nav-bottom-scroll">
-          <NavLinkItem to="/" onNavigate={() => setOpen(false)} end>
-            Logements
-          </NavLinkItem>
-          <button type="button" className="sdg-nav-link sdg-nav-bar-btn" onClick={goHowItWorks}>
-            Comment ça marche
-          </button>
-          <NavLinks state={state} chatUnread={showBurgerAttention} placement="bar" onNavigate={() => setOpen(false)} />
-          <AuthActions state={state} layout="bar" onLogout={logout} onNavigate={() => setOpen(false)} />
-          <button type="button" className="sdg-nav-link sdg-nav-bar-btn" onClick={proposeLodging}>
-            Proposer mon bien
-          </button>
+        <div className="sdg-nav-tabs">
+          {mobileTab("Logements", "home", tabActive("/"), goTab("/"))}
+          {isManager
+            ? mobileTab("Calendrier", "calendar", tabActive("/admin/calendrier"), goTab("/admin/calendrier"))
+            : isClient
+              ? mobileTab("Réservations", "ticket", tabActive("/mon-compte"), goTab("/mon-compte"))
+              : mobileTab("Infos", "info", tabActive("/infos-pratiques"), goTab("/infos-pratiques"))}
+          {mobileTab("Messages", "chat", tabActive("/chat"), goTab("/chat"), showBurgerAttention)}
+          {isManager
+            ? mobileTab("Gestion", "grid", mobileSheet === "gestion" || location.pathname.startsWith("/admin/"), () =>
+                setMobileSheet(mobileSheet === "gestion" ? null : "gestion")
+              )
+            : isClient
+              ? null
+              : mobileTab("Connexion", "user", tabActive("/connexion"), goTab("/connexion"))}
+          {mobileTab("Plus", "menu", mobileSheet === "plus", () =>
+            setMobileSheet(mobileSheet === "plus" ? null : "plus")
+          )}
         </div>
       </nav>
 
@@ -363,6 +484,27 @@ function Shell({ children }: { children: React.ReactNode }) {
         {children}
       </div>
     </div>
+  );
+}
+
+type TabIconName = "home" | "info" | "chat" | "user" | "menu" | "calendar" | "grid" | "ticket";
+
+const TAB_ICON_PATHS: Record<TabIconName, string> = {
+  home: "M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1Z",
+  info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-6h2Zm0-8h-2V7h2Z",
+  chat: "M4 3h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H8l-5 4V4a1 1 0 0 1 1-1Z",
+  user: "M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 6v2h18v-2c0-3.5-4-6-9-6Z",
+  menu: "M4 6h16v2H4Zm0 5h16v2H4Zm0 5h16v2H4Z",
+  calendar: "M7 2v3H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2V2h-2v3H9V2Zm12 8v10H5V10Z",
+  grid: "M4 4h7v7H4Zm9 0h7v7h-7ZM4 13h7v7H4Zm9 0h7v7h-7Z",
+  ticket: "M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-1a3 3 0 0 0 0-6Z"
+};
+
+function TabIcon({ name }: { name: TabIconName }) {
+  return (
+    <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d={TAB_ICON_PATHS[name]} />
+    </svg>
   );
 }
 

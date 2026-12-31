@@ -713,6 +713,27 @@
     cursor: pointer;
   }
 
+  @media (max-width: 400px) {
+    .sdg-site-brand-city {
+      display: none;
+    }
+  }
+
+  .sdg-site-propose-mobile {
+    flex-shrink: 0;
+    margin-left: auto;
+    border: 0;
+    border-radius: 999px;
+    background: #0e7490;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #ffffff;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
   /* Menu navigation — panneau sobre */
   .sdg-nav-drawer {
     background: #ffffff;
@@ -802,29 +823,110 @@
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  .sdg-nav-bottom-scroll {
-    display: flex;
+  .sdg-nav-tabs {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
     width: 100%;
-    align-items: center;
-    gap: 0.25rem;
-    overflow-x: auto;
-    padding: 0.4rem 0.6rem;
-    -webkit-overflow-scrolling: touch;
+    padding: 0.3rem 0.25rem 0.35rem;
   }
 
-  .sdg-nav-bottom .sdg-nav-link {
-    flex: 0 0 auto;
-    padding: 0.5rem 0.7rem;
-    font-size: 0.8125rem;
-    line-height: 1.2;
+  .sdg-nav-tab {
+    display: flex;
+    min-width: 0;
+    min-height: 3rem;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.1rem;
+    border: 0;
+    border-radius: 0.75rem;
+    background: transparent;
+    padding: 0.3rem 0.1rem;
+    font: inherit;
+    color: rgb(71 85 105);
+    cursor: pointer;
+  }
+
+  .sdg-nav-tab-icon {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .sdg-nav-tab-badge {
+    position: absolute;
+    top: -0.3rem;
+    right: -0.55rem;
+    height: 0.9rem;
+    width: 0.9rem;
+    color: #f59e0b;
+  }
+
+  .sdg-nav-tab-label {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1.15;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .sdg-nav-bottom .sdg-nav-bar-btn {
-    flex: 0 0 auto;
+  .sdg-nav-tab-active {
+    color: #0e7490;
+  }
+
+  .sdg-nav-tab-active .sdg-nav-tab-label {
+    font-weight: 800;
+  }
+
+  .sdg-nav-sheet-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 58;
+    border: 0;
+    background: rgb(15 23 42 / 0.35);
+    cursor: pointer;
+  }
+
+  .sdg-nav-sheet {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 59;
+    max-height: min(78dvh, 34rem);
+    overflow-y: auto;
+    border-radius: 1.25rem 1.25rem 0 0;
+    background: #ffffff;
+    box-shadow: 0 -12px 32px rgb(15 23 42 / 0.18);
+    padding: 0.5rem 1rem calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .sdg-nav-sheet-handle {
+    width: 2.5rem;
+    height: 0.3rem;
+    margin: 0.25rem auto 0.6rem;
+    border-radius: 999px;
+    background: rgb(203 213 225);
+  }
+
+  .sdg-nav-sheet-title {
+    padding: 0 0.75rem 0.4rem;
+    font-size: 0.8rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: rgb(100 116 139);
+  }
+
+  .sdg-nav-sheet .sdg-nav-link {
+    width: 100%;
     border: 0;
     background: transparent;
     font: inherit;
+    font-size: 1.05rem;
+    text-align: left;
     cursor: pointer;
   }
 
@@ -871,7 +973,7 @@
   }
 
   .sdg-shell-main {
-    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
   }
 
   @media (min-width: 768px) {
@@ -908,6 +1010,10 @@
     .sdg-site-actions,
     .sdg-site-header .sdg-site-admin-burger {
       display: inline-flex;
+    }
+
+    .sdg-site-propose-mobile {
+      display: none;
     }
   }
 
