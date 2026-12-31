@@ -354,10 +354,24 @@ export const api = {
     }),
 
   publicSettings: () => request<PublicSettings>("/public/settings"),
-  publicEstablishments: () =>
-    request<
+  publicEstablishments: (query?: {
+    place?: string;
+    arrival?: string;
+    departure?: string;
+    travelers?: string;
+    stayKind?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (query?.place) params.set("place", query.place);
+    if (query?.arrival) params.set("arrival", query.arrival);
+    if (query?.departure) params.set("departure", query.departure);
+    if (query?.travelers) params.set("travelers", query.travelers);
+    if (query?.stayKind) params.set("stayKind", query.stayKind);
+    const suffix = params.toString();
+    return request<
       Array<{
         id: string;
+        slug: string;
         name: string;
         rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
         summary: string;
@@ -366,12 +380,33 @@ export const api = {
         latitude: number | null;
         longitude: number | null;
         surfaceM2: number | null;
+        maxGuests: number;
         equipments: string[];
         priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null;
         coverUrl: string | null;
         ringImages: string[];
       }>
-    >("/public/establishments"),
+    >(`/public/establishments${suffix ? `?${suffix}` : ""}`);
+  },
+  publicEstablishmentBySlug: (slug: string) =>
+    request<{
+      id: string;
+      slug: string;
+      name: string;
+      rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
+      summary: string;
+      description: string;
+      city: string;
+      address: string | null;
+      latitude: number | null;
+      longitude: number | null;
+      surfaceM2: number | null;
+      maxGuests: number;
+      equipments: string[];
+      priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null;
+      coverUrl: string | null;
+      ringImages: string[];
+    }>(`/public/establishments/by-slug/${encodeURIComponent(slug)}`),
   publicVisit: () => request<{ establishmentId: string | null }>("/public/visit"),
   choosePublicEstablishment: (id: string) =>
     request<{ ok: true; establishmentId: string }>(`/public/establishments/${id}/choose`, { method: "POST" }),
@@ -607,6 +642,8 @@ export const api = {
         coverUrl: string | null;
         ringImages: string[];
         isVisible: boolean;
+        maxGuests: number;
+        slug: string;
         active: boolean;
       }>
     >("/admin/establishments"),
@@ -625,6 +662,7 @@ export const api = {
       coverMediaId: string | null;
       rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
       isVisible: boolean;
+      maxGuests: number;
       tenantName: string | null;
       tenantEmail: string | null;
       monthlyRentCents: number;

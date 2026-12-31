@@ -42,6 +42,7 @@ type EstablishmentRow = {
   description: string;
   coverMediaId: string | null;
   isVisible: boolean;
+  maxGuests: number;
   active: boolean;
 };
 

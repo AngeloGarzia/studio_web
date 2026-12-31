@@ -1,5 +1,5 @@
 import React from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin, { DateClickArg } from "@fullcalendar/interaction";
@@ -11,7 +11,15 @@ import { PeekCarousel } from "../components/PeekCarousel";
 import { RingCarousel } from "../components/RingCarousel";
 import { api, mediaUrl, readApiError, type PublicSettings } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { catalogSearchSummary, readCatalogSearch, type CatalogSearchCriteria } from "../lib/catalogSearch";
+import {
+  catalogSearchQuery,
+  catalogSearchSummary,
+  hasCatalogSearch,
+  readCatalogSearchPreferringUrl,
+  saveCatalogSearch,
+  type CatalogSearchCriteria
+} from "../lib/catalogSearch";
+import { lodgingCanonical, resetPageMeta, setPageMeta } from "../lib/pageMeta";
 import { isManagerRole } from "../lib/roles";
 
 type CalendarData = {
@@ -205,7 +213,6 @@ export function HomePage() {
   const { state, refresh } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const catalogTick = (location.state as { catalogTick?: number } | null)?.catalogTick ?? 0;
   const isManager = state.status === "authed" && isManagerRole(state.me.role);
 
   const greetFirstName =
@@ -254,6 +261,7 @@ export function HomePage() {
   const [catalog, setCatalog] = React.useState<
     Array<{
       id: string;
+      slug: string;
       name: string;
       rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
       summary: string;
@@ -262,25 +270,95 @@ export function HomePage() {
       latitude: number | null;
       longitude: number | null;
       surfaceM2?: number | null;
+      maxGuests?: number;
       equipments?: string[];
       priceFrom?: { amountCents: number; period: "WEEK" | "MONTH" } | null;
       coverUrl: string | null;
       ringImages: string[];
     }>
   >([]);
+  const [placeCities, setPlaceCities] = React.useState<string[]>([]);
   const [catalogError, setCatalogError] = React.useState<string | null>(null);
-  const [catalogSearch, setCatalogSearch] = React.useState<CatalogSearchCriteria>(() => readCatalogSearch());
+  const { slug } = useParams();
+  const [searchParams] = useSearchParams();
+  const [catalogSearch, setCatalogSearch] = React.useState<CatalogSearchCriteria>(() =>
+    readCatalogSearchPreferringUrl(searchParams)
+  );
   const [choosingId, setChoosingId] = React.useState<string | null>(null);
+  const [lodgingMissing, setLodgingMissing] = React.useState(false);
+  const [lodgingDescription, setLodgingDescription] = React.useState("");
   const lodgingReady = typeof visitId === "string";
 
   React.useEffect(() => {
+    setCatalogSearch(readCatalogSearchPreferringUrl(searchParams));
+  }, [searchParams]);
+
+  React.useEffect(() => {
+    if (slug) return;
+    if ([...searchParams.keys()].length > 0) return;
+    const stored = readCatalogSearchPreferringUrl(searchParams);
+    if (!hasCatalogSearch(stored)) return;
+    navigate(`/${catalogSearchQuery(stored)}`, { replace: true });
+  }, [slug, searchParams, navigate]);
+
+  React.useEffect(() => {
     if (state.status === "loading") return;
-    if (catalogTick) {
-      void api.clearPublicEstablishment().finally(() => setVisitId(null));
+    if (!slug) {
+      setLodgingMissing(false);
+      setLodgingDescription("");
+      setVisitId(null);
+      resetPageMeta();
       return;
     }
-    void api.publicVisit().then((visit) => setVisitId(visit.establishmentId)).catch(() => setVisitId(null));
-  }, [state.status, catalogTick]);
+    let cancelled = false;
+    setVisitId(undefined);
+    setLodgingMissing(false);
+    setCal(null);
+    setPortfolio([]);
+    setSettings(null);
+    setStayPromos([]);
+    setSelect(null);
+    void (async () => {
+      try {
+        const lodging = await api.publicEstablishmentBySlug(slug);
+        if (cancelled) return;
+        if (isManager) {
+          try {
+            await api.adminActivateEstablishment(lodging.id);
+          } catch {
+            // Un manager peut consulter un logement hors de son périmètre d’administration.
+          }
+        }
+        await api.choosePublicEstablishment(lodging.id);
+        if (cancelled) return;
+        setLodgingDescription(lodging.description);
+        setVisitId(lodging.id);
+        const description = lodging.summary || lodging.description || `${lodging.name} à Balaruc-les-Bains`;
+        const image = lodging.coverUrl?.startsWith("http")
+          ? lodging.coverUrl
+          : "https://www.balaruc.fr/hero-balaruc.jpg";
+        setPageMeta({
+          title: `${lodging.name} — balaruc.fr`,
+          description,
+          canonical: lodgingCanonical(lodging.slug),
+          image
+        });
+      } catch {
+        if (!cancelled) {
+          setLodgingMissing(true);
+          setVisitId(null);
+          setPageMeta({
+            title: "Logement introuvable — balaruc.fr",
+            description: "Ce logement n’est pas disponible.",
+            canonical: lodgingCanonical(slug)
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [state.status, slug, isManager]);
 
   React.useEffect(() => {
     const hash = location.hash.replace(/^#/, "");
@@ -293,48 +371,38 @@ export function HomePage() {
   }, [location.hash, visitId, catalog.length]);
 
   React.useEffect(() => {
-    if (visitId !== null) return;
+    if (slug || visitId !== null) return;
     void api
       .publicEstablishments()
+      .then((rows) => setPlaceCities(rows.map((row) => row.city).filter(Boolean)))
+      .catch(() => undefined);
+  }, [slug, visitId]);
+
+  React.useEffect(() => {
+    if (slug || visitId !== null) return;
+    void api
+      .publicEstablishments(catalogSearch)
       .then((rows) => {
         setCatalog(rows);
         setCatalogError(null);
       })
       .catch(() => setCatalogError("Les logements n’ont pas pu être chargés."));
-  }, [visitId]);
+  }, [slug, visitId, catalogSearch]);
 
-  const resetLodgingSurface = () => {
-    setCal(null);
-    setPortfolio([]);
-    setSettings(null);
-    setStayPromos([]);
-    setSelect(null);
-  };
-
-  const chooseLodging = async (id: string) => {
-    setChoosingId(id);
-    setCatalogError(null);
-    try {
-      if (isManager) {
-        try {
-          await api.adminActivateEstablishment(id);
-        } catch {
-          // Un manager peut consulter un logement hors de son périmètre d’administration.
-        }
-      }
-      await api.choosePublicEstablishment(id);
-      resetLodgingSurface();
-      setVisitId(id);
-    } catch {
+  const chooseLodging = (id: string) => {
+    const lodging = catalog.find((row) => row.id === id);
+    if (!lodging?.slug) {
       setCatalogError("Ce logement n’est plus disponible.");
-    } finally {
-      setChoosingId(null);
+      return;
     }
+    setChoosingId(id);
+    navigate(`/logement/${lodging.slug}${catalogSearchQuery(catalogSearch)}`);
+    setChoosingId(null);
   };
 
   const showAllLodgings = async () => {
     await api.clearPublicEstablishment();
-    setVisitId(null);
+    navigate(`/${catalogSearchQuery(catalogSearch)}`);
   };
 
   React.useEffect(() => {
@@ -416,6 +484,15 @@ export function HomePage() {
       cancelAnimationFrame(rafOuter);
     };
   }, [select]);
+
+  React.useEffect(() => {
+    if (!lodgingReady) return;
+    if (!catalogSearch.arrival || !catalogSearch.departure) return;
+    setSelect({ start: catalogSearch.arrival, end: catalogSearch.departure });
+    if (catalogSearch.travelers) {
+      setNotes((current) => current || `Nombre de voyageurs : ${catalogSearch.travelers}`);
+    }
+  }, [lodgingReady, catalogSearch.arrival, catalogSearch.departure, catalogSearch.travelers]);
 
   const events = React.useMemo(() => {
     if (!cal) return [];
@@ -795,6 +872,18 @@ export function HomePage() {
     return <div className="sdg-container py-16 text-sm font-semibold text-slate-700">Chargement…</div>;
   }
 
+  if (lodgingMissing) {
+    return (
+      <div className="sdg-container py-16">
+        <h1 className="text-2xl font-extrabold text-slate-900">Logement introuvable</h1>
+        <p className="mt-2 text-sm text-slate-600">Ce logement n’est pas disponible.</p>
+        <button type="button" className="sdg-btn-primary mt-4" onClick={() => navigate("/")}>
+          Voir les logements
+        </button>
+      </div>
+    );
+  }
+
   if (visitId === null) {
     const proposeLodging = () => {
       if (isManager) navigate("/admin/etablissements#nouveau");
@@ -807,10 +896,9 @@ export function HomePage() {
             <div className="sdg-photo-hero__shade" />
             <div className="sdg-container sdg-photo-hero__content">
               <h1 id="sdg-catalog-hero-title" className="sdg-photo-hero__title">
-                Louez autrement.
-                <span>
-                  Directement. <em>Humainement.</em>
-                </span>
+                <span>Louez autrement.</span>{" "}
+                <span>Directement.</span>{" "}
+                <em>Humainement.</em>
               </h1>
               <p className="sdg-photo-hero__lead">
                 Avec balaruc.fr, trouvez ou proposez un logement sans intermédiaire, en toute confiance.
@@ -844,9 +932,12 @@ export function HomePage() {
             </div>
             <div className="sdg-container sdg-photo-hero__search">
               <CatalogSearchBar
-                cities={catalog.map((lodging) => lodging.city)}
+                cities={placeCities}
+                initial={catalogSearch}
                 onSearch={(criteria) => {
+                  saveCatalogSearch(criteria);
                   setCatalogSearch(criteria);
+                  navigate(`/${catalogSearchQuery(criteria)}`);
                   document.getElementById("sdg-catalog")?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }}
               />
@@ -890,7 +981,7 @@ export function HomePage() {
                 kind: "lodging" as const
               }))}
               choosingId={choosingId}
-              onSelect={(id) => void chooseLodging(id)}
+              onSelect={(id) => chooseLodging(id)}
               onPromoSelect={proposeLodging}
             />
           </div>
@@ -913,7 +1004,7 @@ export function HomePage() {
               establishments={catalog}
               choosingId={choosingId}
               actionLabel="Voir ce logement"
-              onSelect={(id) => void chooseLodging(id)}
+              onSelect={(id) => chooseLodging(id)}
             />
           </div>
           <div className="sdg-catalog-heading-row">
@@ -930,6 +1021,11 @@ export function HomePage() {
           </div>
           {catalogSearchSummary(catalogSearch) ? (
             <p className="sdg-catalog-search-summary">{catalogSearchSummary(catalogSearch)}</p>
+          ) : null}
+          {hasCatalogSearch(catalogSearch) ? (
+            <p className="mt-2 text-sm font-semibold text-slate-700">
+              {catalog.length} logement{catalog.length > 1 ? "s" : ""} correspond{catalog.length > 1 ? "ent" : ""}
+            </p>
           ) : null}
           <div className="sdg-catalog-grid">
             {catalog.map((lodging) => (
@@ -962,7 +1058,7 @@ export function HomePage() {
                     type="button"
                     className="sdg-btn-primary mt-4"
                     disabled={choosingId === lodging.id}
-                    onClick={() => void chooseLodging(lodging.id)}
+                    onClick={() => chooseLodging(lodging.id)}
                   >
                     {choosingId === lodging.id ? "Ouverture…" : "Voir ce logement"}
                   </button>
@@ -982,7 +1078,27 @@ export function HomePage() {
             </article>
           </div>
           {catalog.length === 0 && !catalogError ? (
-            <p className="mt-6 text-sm text-slate-600">Aucun logement à afficher pour le moment.</p>
+            <div className="mt-6">
+              <p className="text-sm text-slate-600">
+                {hasCatalogSearch(catalogSearch)
+                  ? "Aucun logement ne correspond."
+                  : "Aucun logement à afficher pour le moment."}
+              </p>
+              {hasCatalogSearch(catalogSearch) ? (
+                <button
+                  type="button"
+                  className="sdg-btn-soft mt-3"
+                  onClick={() => {
+                    const empty = { place: "", arrival: "", departure: "", stayKind: "" as const, travelers: "" as const };
+                    saveCatalogSearch(empty);
+                    setCatalogSearch(empty);
+                    navigate("/");
+                  }}
+                >
+                  Réinitialiser la recherche
+                </button>
+              ) : null}
+            </div>
           ) : null}
           <section className="sdg-trust" aria-labelledby="sdg-trust-title">
             <h2 id="sdg-trust-title">Une plateforme de confiance</h2>
@@ -1057,6 +1173,9 @@ export function HomePage() {
             Tous les logements
           </button>
         </div>
+        {lodgingDescription.trim() ? (
+          <p className="mt-4 max-w-3xl text-sm leading-relaxed text-slate-700">{lodgingDescription.trim()}</p>
+        ) : null}
         {greetFirstName ? (
           <p className="mt-2 text-base font-semibold tracking-tight text-water-900 md:text-lg" lang="fr">
             Bonjour {greetFirstName}

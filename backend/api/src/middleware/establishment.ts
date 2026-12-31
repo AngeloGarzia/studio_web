@@ -64,6 +64,15 @@ async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
 export function establishmentContext(req: AuthedRequest, _res: Response, next: NextFunction) {
   const path = req.path || "";
   if (path === "/health" || path.endsWith("/health")) return next();
+  // Catalogue, fiche par slug et fichiers SEO n’ont pas besoin d’un logement courant.
+  if (
+    path === "/public/establishments" ||
+    path.startsWith("/public/establishments/by-slug/") ||
+    path === "/public/sitemap.xml" ||
+    path === "/public/robots.txt"
+  ) {
+    return next();
+  }
   void resolveEstablishmentId(req)
     .then((id) => {
       runWithEstablishment(id, () => next());

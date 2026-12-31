@@ -3,6 +3,22 @@ import { SendQuittanceBodySchema } from "../booking/booking.dto.js";
 
 export const RentalKindSchema = z.enum(["FURNISHED_TOURISM", "UNFURNISHED_MONTHLY"]);
 
+const optionalYmd = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .optional()
+  .or(z.literal("").transform(() => undefined));
+
+export const PublicEstablishmentQuerySchema = z.object({
+  place: z.string().trim().max(80).optional(),
+  arrival: optionalYmd,
+  departure: optionalYmd,
+  travelers: z.enum(["1", "2", "3", "4"]).optional(),
+  stayKind: z.enum(["CURE", "VACATION"]).optional()
+});
+export type PublicEstablishmentQuery = z.infer<typeof PublicEstablishmentQuerySchema>;
+
 export const CreateEstablishmentBodySchema = z.object({
   name: z.string().trim().min(1).max(120),
   rentalKind: RentalKindSchema.default("FURNISHED_TOURISM")
@@ -67,6 +83,7 @@ export const UpdateEstablishmentBodySchema = z.object({
   coverMediaId: z.union([z.string().trim().min(1), z.null()]).optional(),
   rentalKind: RentalKindSchema.optional(),
   isVisible: z.boolean().optional(),
+  maxGuests: z.number().int().min(1).max(30).optional(),
   tenantName: z.string().trim().max(200).nullable().optional(),
   tenantEmail: z.union([z.string().trim().email(), z.literal("")]).nullable().optional(),
   monthlyRentCents: z.number().int().nonnegative().max(100_000_000).optional(),

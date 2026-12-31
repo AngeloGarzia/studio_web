@@ -760,6 +760,7 @@ export function App() {
       <Shell>
         <Routes>
           <Route path="/" element={<HomePage />} />
+          <Route path="/logement/:slug" element={<HomePage />} />
           <Route path="/infos-pratiques" element={<InfosPratiquesPage />} />
           <Route path="/portfolio" element={<PortfolioPage />} />
           <Route path="/connexion" element={<LoginPage />} />

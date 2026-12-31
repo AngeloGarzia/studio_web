@@ -521,7 +521,8 @@ function OwnerTile({
         city: row.city,
         description: row.description,
         coverMediaId: row.coverMediaId,
-        isVisible: row.isVisible
+        isVisible: row.isVisible,
+        maxGuests: row.maxGuests
       });
     } catch (e: unknown) {
       setError(messageOf(e));

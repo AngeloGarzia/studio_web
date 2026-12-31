@@ -12,6 +12,7 @@ describe("catalogue public des cartes", () => {
     const tourism = await prisma.establishment.create({
       data: {
         name: "Studio tourisme",
+        slug: "studio-tourisme",
         rentalKind: "FURNISHED_TOURISM",
         isDefault: true,
         isVisible: true,
@@ -39,6 +40,7 @@ describe("catalogue public des cartes", () => {
     const monthly = await prisma.establishment.create({
       data: {
         name: "Appartement au mois",
+        slug: "appartement-au-mois",
         rentalKind: "UNFURNISHED_MONTHLY",
         isVisible: true,
         monthlyRentCents: 65000,
@@ -56,6 +58,7 @@ describe("catalogue public des cartes", () => {
     await prisma.establishment.create({
       data: {
         name: "Sans tarif",
+        slug: "sans-tarif",
         rentalKind: "FURNISHED_TOURISM",
         isVisible: true,
         settings: { create: { studioName: "Sans tarif", equipments: [] } }
@@ -65,6 +68,7 @@ describe("catalogue public des cartes", () => {
     await prisma.establishment.create({
       data: {
         name: "Masqué",
+        slug: "masque",
         rentalKind: "FURNISHED_TOURISM",
         isVisible: false,
         settings: { create: { studioName: "Masqué", surfaceM2: 99, equipments: ["Secret"] } },

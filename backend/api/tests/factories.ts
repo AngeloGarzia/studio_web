@@ -1,5 +1,10 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/infra/db.js";
+import { slugifyEstablishmentName } from "../src/shared/establishmentSlug.js";
+
+function testSlug(name: string): string {
+  return `${slugifyEstablishmentName(name)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export const TEST_PASSWORD = "TestPass123!";
 
@@ -70,6 +75,7 @@ export async function createOwnerWithLodging(input: {
   const lodging = await prisma.establishment.create({
     data: {
       name: input.lodgingName,
+      slug: testSlug(input.lodgingName),
       isDefault: input.isDefault ?? false,
       isVisible: input.isVisible ?? true,
       settings: { create: { studioName: input.lodgingName, equipments: [] } }
@@ -120,6 +126,7 @@ export async function seedVisibleEstablishment(name = "Logement public") {
   return prisma.establishment.create({
     data: {
       name,
+      slug: testSlug(name),
       isDefault: true,
       isVisible: true,
       settings: { create: { studioName: name, equipments: [] } }

@@ -37,6 +37,15 @@ export function createApp(routers: AppRouters) {
   api.use(establishmentContext);
   api.use(logAccess);
 
+  app.get("/sitemap.xml", (req, res, next) => {
+    req.url = "/public/sitemap.xml";
+    routers.establishment(req, res, next);
+  });
+  app.get("/robots.txt", (req, res, next) => {
+    req.url = "/public/robots.txt";
+    routers.establishment(req, res, next);
+  });
+
   api.use(routers.health);
   api.use(routers.auth);
   api.use(routers.establishment);

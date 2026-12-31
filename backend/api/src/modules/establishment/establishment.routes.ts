@@ -1,11 +1,28 @@
 import { Router } from "express";
 import { requireAdmin, requireSuperAdmin } from "../../middleware/auth.js";
+import { rateLimit } from "../../middleware/rateLimit.js";
 import { quittanceUpload } from "../../shared/mailAttachments.js";
 import type { EstablishmentController } from "./establishment.controller.js";
 
+const publicDatedSearchLimit = rateLimit({
+  windowMs: 15 * 60_000,
+  max: 60,
+  prefix: "public-establishment-search",
+  message: "RATE_LIMITED"
+});
+
 export function createEstablishmentRouter(controller: EstablishmentController): Router {
   const r = Router();
-  r.get("/public/establishments", controller.publicList);
+  r.get("/public/establishments", (req, res, next) => {
+    if (req.query.arrival || req.query.departure) {
+      publicDatedSearchLimit(req, res, next);
+      return;
+    }
+    next();
+  }, controller.publicList);
+  r.get("/public/establishments/by-slug/:slug", controller.publicBySlug);
+  r.get("/public/sitemap.xml", controller.publicSitemap);
+  r.get("/public/robots.txt", controller.publicRobots);
   r.get("/public/visit", controller.publicVisit);
   r.post("/public/establishments/:id/choose", controller.choosePublic);
   r.delete("/public/establishments/choice", controller.clearPublic);

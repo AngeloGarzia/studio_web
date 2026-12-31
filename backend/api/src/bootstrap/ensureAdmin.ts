@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import type { PrismaClient } from "@prisma/client";
 import { getEnv } from "../config/env.js";
+import { allocateEstablishmentSlug } from "../shared/establishmentSlug.js";
 
 export async function ensureAdmin(prisma: PrismaClient): Promise<void> {
   const env = getEnv();
@@ -17,9 +18,14 @@ export async function ensureAdmin(prisma: PrismaClient): Promise<void> {
     (await prisma.establishment.findFirst({ orderBy: { createdAt: "asc" } }));
 
   if (!establishment) {
+    const slug = await allocateEstablishmentSlug("Studio des Grenadiers", async (candidate) => {
+      const existing = await prisma.establishment.findUnique({ where: { slug: candidate }, select: { id: true } });
+      return Boolean(existing);
+    });
     establishment = await prisma.establishment.create({
       data: {
         name: "Studio des Grenadiers",
+        slug,
         isDefault: true,
         settings: { create: { studioName: "Studio des Grenadiers", equipments: [] } }
       }

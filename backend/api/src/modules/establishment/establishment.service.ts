@@ -6,7 +6,8 @@ import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import type { AppRole } from "../../shared/roles.js";
 import { hashPassword, hashRandomGuestPassword, makeSetupToken, normalizeEmail } from "../../shared/password.js";
-import type { CreateDirectoryOwnerBody, CreateDirectoryTenantBody, CreateEstablishmentBody, CreateMonthlyTenantBody, CreateOwnerBody, NewAccountBody, SendAccountConfirmationBody, SendMonthlyQuittanceBody, UpdateDirectoryOwnerBody, UpdateDirectoryTenantBody, UpdateEstablishmentBody, UpdateMonthlyTenantBody, UpdateOwnerBody } from "./establishment.dto.js";
+import { assertStayRange, parseStayDate } from "../../shared/stayDates.js";
+import type { CreateDirectoryOwnerBody, CreateDirectoryTenantBody, CreateEstablishmentBody, CreateMonthlyTenantBody, CreateOwnerBody, NewAccountBody, PublicEstablishmentQuery, SendAccountConfirmationBody, SendMonthlyQuittanceBody, UpdateDirectoryOwnerBody, UpdateDirectoryTenantBody, UpdateEstablishmentBody, UpdateMonthlyTenantBody, UpdateOwnerBody } from "./establishment.dto.js";
 import type { PrismaEstablishmentRepository } from "./establishment.repository.js";
 
 function parisTodayYmd(): string {
@@ -69,6 +70,19 @@ function publicEquipments(values: string[] | null | undefined): string[] {
   return (values ?? []).map((value) => value.trim()).filter(Boolean);
 }
 
+function normalizePlace(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+et environs$/, "")
+    .trim();
+}
+
+function escapeXml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 function publicPriceFrom(
   rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY",
   monthlyRentCents: number,
@@ -106,6 +120,8 @@ export class EstablishmentService {
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
+      slug: row.slug,
+      maxGuests: row.maxGuests,
       rentalKind: row.rentalKind,
       tenants: row.monthlyTenants.map((tenant) => ({
         id: tenant.id,
@@ -153,36 +169,104 @@ export class EstablishmentService {
     }));
   }
 
-  async listPublicCards() {
+  async listPublicCards(query: PublicEstablishmentQuery = {}) {
     const fromDate = new Date(`${parisTodayYmd()}T00:00:00.000Z`);
     const [rows, nightMins] = await Promise.all([
       this.establishments.listPublicCards(),
       this.establishments.minUpcomingNightPrices(fromDate)
     ]);
     const minNightByEstablishment = new Map(nightMins.map((row) => [row.establishmentId, row._min.priceCents ?? undefined]));
-    return rows.map((row) => {
-      const chosen = row.coverMedia?.isPublished && row.coverMedia.type === "image" ? row.coverMedia.id : null;
-      const coverId = chosen ?? row.portfolioMedia[0]?.id ?? null;
-      const imageIds = [
-        ...(chosen ? [chosen] : []),
-        ...row.portfolioMedia.map((image) => image.id).filter((id) => id !== chosen)
-      ].slice(0, 8);
-      return {
-        id: row.id,
-        name: row.name,
-        rentalKind: row.rentalKind,
-        summary: summarizeDescription(row.description),
-        city: row.settings?.city?.trim() ?? "",
-        address: row.settings?.address?.trim() || null,
-        latitude: row.settings?.latitude ?? null,
-        longitude: row.settings?.longitude ?? null,
-        surfaceM2: row.settings?.surfaceM2 ?? null,
-        equipments: publicEquipments(row.settings?.equipments),
-        priceFrom: publicPriceFrom(row.rentalKind, row.monthlyRentCents, minNightByEstablishment.get(row.id)),
-        coverUrl: coverId ? `/api/public/media/${coverId}?variant=thumb` : null,
-        ringImages: imageIds.map((id) => `/api/public/media/${id}?variant=thumb`)
-      };
-    });
+    let filtered = rows;
+    const place = query.place?.trim();
+    if (place) {
+      const needle = normalizePlace(place);
+      filtered = filtered.filter((row) => normalizePlace(row.settings?.city ?? "") === needle);
+    }
+    if (query.travelers) {
+      const guests = Number(query.travelers);
+      filtered = filtered.filter((row) => row.maxGuests >= guests);
+    }
+    if (query.arrival || query.departure) {
+      if (!query.arrival || !query.departure) throw new AppError("INVALID_RANGE", 400);
+      const start = parseStayDate(query.arrival, "INVALID_START");
+      const end = parseStayDate(query.departure, "INVALID_END");
+      assertStayRange(start, end);
+      const unavailable = new Set(await this.establishments.listUnavailableEstablishmentIds(start, end));
+      filtered = filtered.filter((row) => !unavailable.has(row.id));
+    }
+    return filtered.map((row) => this.toPublicCard(row, minNightByEstablishment.get(row.id)));
+  }
+
+  async getPublicBySlug(slug: string) {
+    const row = await this.establishments.findPublicBySlug(slug);
+    if (!row) throw new AppError("NOT_FOUND", 404);
+    const fromDate = new Date(`${parisTodayYmd()}T00:00:00.000Z`);
+    const nightMins = await this.establishments.minUpcomingNightPrices(fromDate);
+    const minNight = nightMins.find((item) => item.establishmentId === row.id)?._min.priceCents ?? undefined;
+    return {
+      ...this.toPublicCard(row, minNight),
+      description: row.description
+    };
+  }
+
+  async publicSitemapXml() {
+    const rows = await this.establishments.listVisibleSlugs();
+    const urls = [
+      "https://www.balaruc.fr/",
+      "https://www.balaruc.fr/infos-pratiques",
+      ...rows.map((row) => `https://www.balaruc.fr/logement/${encodeURIComponent(row.slug)}`)
+    ];
+    const body = urls
+      .map((loc) => `  <url><loc>${escapeXml(loc)}</loc></url>`)
+      .join("\n");
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
+  }
+
+  private toPublicCard(
+    row: {
+      id: string;
+      slug: string;
+      name: string;
+      rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
+      description: string;
+      maxGuests: number;
+      monthlyRentCents: number;
+      settings: {
+        city: string | null;
+        address: string | null;
+        latitude: number | null;
+        longitude: number | null;
+        surfaceM2: number | null;
+        equipments: string[];
+      } | null;
+      coverMedia: { id: string; type: string; isPublished: boolean } | null;
+      portfolioMedia: Array<{ id: string }>;
+    },
+    minNightCents: number | undefined
+  ) {
+    const chosen = row.coverMedia?.isPublished && row.coverMedia.type === "image" ? row.coverMedia.id : null;
+    const coverId = chosen ?? row.portfolioMedia[0]?.id ?? null;
+    const imageIds = [
+      ...(chosen ? [chosen] : []),
+      ...row.portfolioMedia.map((image) => image.id).filter((id) => id !== chosen)
+    ].slice(0, 8);
+    return {
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      rentalKind: row.rentalKind,
+      summary: summarizeDescription(row.description),
+      city: row.settings?.city?.trim() ?? "",
+      address: row.settings?.address?.trim() || null,
+      latitude: row.settings?.latitude ?? null,
+      longitude: row.settings?.longitude ?? null,
+      surfaceM2: row.settings?.surfaceM2 ?? null,
+      maxGuests: row.maxGuests,
+      equipments: publicEquipments(row.settings?.equipments),
+      priceFrom: publicPriceFrom(row.rentalKind, row.monthlyRentCents, minNightCents),
+      coverUrl: coverId ? `/api/public/media/${coverId}?variant=thumb` : null,
+      ringImages: imageIds.map((id) => `/api/public/media/${id}?variant=thumb`)
+    };
   }
 
   async publishedImages(userId: string, role: AppRole, establishmentId: string) {
@@ -665,7 +749,8 @@ export class EstablishmentService {
       monthlyChargesCents: body.monthlyChargesCents,
       description: body.description === undefined ? undefined : body.description.trim(),
       coverMediaId,
-      isVisible: body.isVisible
+      isVisible: body.isVisible,
+      maxGuests: body.maxGuests
     });
     if (body.name !== undefined || body.address !== undefined || body.city !== undefined) {
       await this.establishments.savePublicIdentity(establishmentId, {
@@ -681,7 +766,9 @@ export class EstablishmentService {
       tenantEmail: updated.tenantEmail,
       monthlyRentCents: updated.monthlyRentCents,
       monthlyChargesCents: updated.monthlyChargesCents,
-      isVisible: updated.isVisible
+      isVisible: updated.isVisible,
+      maxGuests: updated.maxGuests,
+      slug: updated.slug
     };
   }
 

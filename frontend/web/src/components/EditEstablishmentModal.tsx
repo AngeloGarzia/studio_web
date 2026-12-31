@@ -12,6 +12,7 @@ export type EditableEstablishment = {
   description: string;
   coverMediaId: string | null;
   isVisible: boolean;
+  maxGuests: number;
 };
 
 type RentalKind = EditableEstablishment["rentalKind"];
@@ -50,6 +51,7 @@ export function EditEstablishmentModal({
   const [description, setDescription] = React.useState(establishment.description ?? "");
   const [coverMediaId, setCoverMediaId] = React.useState<string | null>(establishment.coverMediaId);
   const [isVisible, setIsVisible] = React.useState(establishment.isVisible);
+  const [maxGuests, setMaxGuests] = React.useState(String(establishment.maxGuests || 2));
   const [images, setImages] = React.useState<Array<{ id: string; title: string | null; thumbUrl: string }>>([]);
   const [rentInput, setRentInput] = React.useState(centsToInput(establishment.monthlyRentCents));
   const [chargesInput, setChargesInput] = React.useState(centsToInput(establishment.monthlyChargesCents));
@@ -64,6 +66,7 @@ export function EditEstablishmentModal({
     setDescription(establishment.description ?? "");
     setCoverMediaId(establishment.coverMediaId);
     setIsVisible(establishment.isVisible);
+    setMaxGuests(String(establishment.maxGuests || 2));
     setRentInput(centsToInput(establishment.monthlyRentCents));
     setChargesInput(centsToInput(establishment.monthlyChargesCents));
     setError(null);
@@ -81,6 +84,11 @@ export function EditEstablishmentModal({
     }
     const rentCents = parseEuroToCents(rentInput);
     const chargesCents = parseEuroToCents(chargesInput);
+    const guests = Number(maxGuests);
+    if (!Number.isInteger(guests) || guests < 1 || guests > 30) {
+      setError("La capacité d’accueil doit être un nombre entre 1 et 30.");
+      return;
+    }
     if (kind === "UNFURNISHED_MONTHLY" && (rentCents == null || chargesCents == null)) {
       setError("Le loyer et les charges doivent être des montants valides.");
       return;
@@ -96,6 +104,7 @@ export function EditEstablishmentModal({
         coverMediaId,
         rentalKind: kind,
         isVisible,
+        maxGuests: guests,
         ...(kind === "UNFURNISHED_MONTHLY" ? { monthlyRentCents: rentCents ?? 0, monthlyChargesCents: chargesCents ?? 0 } : {})
       });
       onSaved();
@@ -135,6 +144,15 @@ export function EditEstablishmentModal({
               <option value="FURNISHED_TOURISM">Meublé de tourisme</option>
               <option value="UNFURNISHED_MONTHLY">Logement loué vide au mois</option>
             </select>
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            Capacité d’accueil
+            <input
+              className="sdg-input mt-1"
+              inputMode="numeric"
+              value={maxGuests}
+              onChange={(e) => setMaxGuests(e.target.value)}
+            />
           </label>
           <label className="text-sm font-semibold text-slate-700">
             Ville

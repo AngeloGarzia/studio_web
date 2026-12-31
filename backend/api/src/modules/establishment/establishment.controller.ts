@@ -18,7 +18,8 @@ import {
   UpdateDirectoryOwnerBodySchema,
   UpdateDirectoryTenantBodySchema,
   UpdateEstablishmentBodySchema,
-  UpdateMonthlyTenantBodySchema
+  UpdateMonthlyTenantBodySchema,
+  PublicEstablishmentQuerySchema
 } from "./establishment.dto.js";
 import { joinTenantNames, renderQuittancePdf } from "../mail/quittancePdf.js";
 import type { EstablishmentService } from "./establishment.service.js";
@@ -26,8 +27,23 @@ import type { EstablishmentService } from "./establishment.service.js";
 export class EstablishmentController {
   constructor(private readonly establishments: EstablishmentService) {}
 
-  publicList = asyncHandler(async (_req, res) => {
-    return res.json(await this.establishments.listPublicCards());
+  publicList = asyncHandler(async (req, res) => {
+    const query = PublicEstablishmentQuerySchema.parse(req.query);
+    return res.json(await this.establishments.listPublicCards(query));
+  });
+
+  publicBySlug = asyncHandler(async (req, res) => {
+    return res.json(await this.establishments.getPublicBySlug(routeParam(req, "slug")));
+  });
+
+  publicSitemap = asyncHandler(async (_req, res) => {
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    return res.send(await this.establishments.publicSitemapXml());
+  });
+
+  publicRobots = asyncHandler(async (_req, res) => {
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    return res.send("User-agent: *\nAllow: /\nSitemap: https://www.balaruc.fr/sitemap.xml\n");
   });
 
   publicVisit = asyncHandler(async (req, res) => {

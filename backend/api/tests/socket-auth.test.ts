@@ -97,6 +97,7 @@ describe("Socket.io authentifié", () => {
     const lodging = await prisma.establishment.create({
       data: {
         name: "Logement chat",
+        slug: "logement-chat",
         isDefault: true,
         isVisible: true,
         settings: { create: { studioName: "Logement chat", equipments: [] } }
@@ -149,6 +150,7 @@ describe("Socket.io authentifié", () => {
     const lodging = await prisma.establishment.create({
       data: {
         name: "Logement admin chat",
+        slug: "logement-admin-chat",
         isDefault: true,
         isVisible: true,
         settings: { create: { studioName: "Logement admin chat", equipments: [] } }

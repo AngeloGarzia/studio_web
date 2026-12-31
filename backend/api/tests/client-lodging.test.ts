@@ -7,6 +7,7 @@ async function seedTwoLodgings() {
   const a = await prisma.establishment.create({
     data: {
       name: "Logement A",
+      slug: "logement-a",
       isDefault: true,
       isVisible: true,
       settings: { create: { studioName: "Logement A", equipments: [] } },
@@ -23,6 +24,7 @@ async function seedTwoLodgings() {
   const b = await prisma.establishment.create({
     data: {
       name: "Logement B",
+      slug: "logement-b",
       isDefault: false,
       isVisible: true,
       settings: { create: { studioName: "Logement B", equipments: [] } },

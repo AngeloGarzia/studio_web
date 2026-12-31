@@ -1,8 +1,6 @@
 import React from "react";
 import {
   catalogSearchError,
-  readCatalogSearch,
-  saveCatalogSearch,
   type CatalogSearchCriteria,
   type CatalogStayKind,
   type CatalogTravelers
@@ -16,22 +14,42 @@ function todayYmd(): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-const DEFAULT_PLACE = "Balaruc-les-Bains et environs";
+function placeKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+et environs$/, "")
+    .trim();
+}
 
 export function CatalogSearchBar({
   cities,
+  initial,
   onSearch
 }: {
   cities: string[];
+  initial: CatalogSearchCriteria;
   onSearch: (criteria: CatalogSearchCriteria) => void;
 }) {
-  const [draft, setDraft] = React.useState<CatalogSearchCriteria>(() => readCatalogSearch());
+  const [draft, setDraft] = React.useState<CatalogSearchCriteria>(initial);
   const [error, setError] = React.useState<string | null>(null);
   const today = todayYmd();
   const places = React.useMemo(() => {
-    const unique = Array.from(new Set(cities.map((city) => city.trim()).filter(Boolean)));
-    return [DEFAULT_PLACE, ...unique.filter((city) => city !== DEFAULT_PLACE)];
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const city of cities.map((value) => value.trim()).filter(Boolean)) {
+      const key = placeKey(city);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      unique.push(city.replace(/\s+et environs$/i, "").trim() || city);
+    }
+    return unique;
   }, [cities]);
+
+  React.useEffect(() => {
+    setDraft(initial);
+  }, [initial]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -41,7 +59,6 @@ export function CatalogSearchBar({
       return;
     }
     setError(null);
-    saveCatalogSearch(draft);
     onSearch(draft);
   };
 

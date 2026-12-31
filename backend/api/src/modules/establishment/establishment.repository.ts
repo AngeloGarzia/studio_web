@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { AppError } from "../../shared/http.js";
+import { allocateEstablishmentSlug } from "../../shared/establishmentSlug.js";
 import { buildMediaFolder } from "../../shared/mediaFolder.js";
 import type { AppRole } from "../../shared/roles.js";
 
@@ -78,9 +79,14 @@ export class PrismaEstablishmentRepository {
         where: { id: userId },
         select: { email: true, phone: true, profileName: true, ownerProfile: { select: { id: true } } }
       });
+      const slug = await allocateEstablishmentSlug(name, async (candidate) => {
+        const existing = await tx.establishment.findUnique({ where: { slug: candidate }, select: { id: true } });
+        return Boolean(existing);
+      });
       const establishment = await tx.establishment.create({
         data: {
           name,
+          slug,
           mediaFolder: buildMediaFolder(name),
           rentalKind,
           isDefault: false,
@@ -119,6 +125,7 @@ export class PrismaEstablishmentRepository {
       description?: string;
       coverMediaId?: string | null;
       isVisible?: boolean;
+      maxGuests?: number;
     }
   ) {
     return this.prisma.establishment.update({ where: { id: establishmentId }, data });
@@ -130,9 +137,11 @@ export class PrismaEstablishmentRepository {
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
+        slug: true,
         name: true,
         rentalKind: true,
         description: true,
+        maxGuests: true,
         monthlyRentCents: true,
         settings: { select: { city: true, address: true, latitude: true, longitude: true, surfaceM2: true, equipments: true } },
         coverMedia: { select: { id: true, type: true, isPublished: true } },
@@ -144,6 +153,61 @@ export class PrismaEstablishmentRepository {
         }
       }
     });
+  }
+
+  findPublicBySlug(slug: string) {
+    return this.prisma.establishment.findFirst({
+      where: { slug, isVisible: true },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        rentalKind: true,
+        description: true,
+        maxGuests: true,
+        monthlyRentCents: true,
+        settings: { select: { city: true, address: true, latitude: true, longitude: true, surfaceM2: true, equipments: true } },
+        coverMedia: { select: { id: true, type: true, isPublished: true } },
+        portfolioMedia: {
+          where: { isPublished: true, type: "image" },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+          take: 8,
+          select: { id: true }
+        }
+      }
+    });
+  }
+
+  listVisibleSlugs() {
+    return this.prisma.establishment.findMany({
+      where: { isVisible: true },
+      orderBy: { createdAt: "asc" },
+      select: { slug: true, updatedAt: true }
+    });
+  }
+
+  /** Même prédicat de chevauchement que Booking / CalendarBlock : start < endDemandé et end > débutDemandé. */
+  async listUnavailableEstablishmentIds(start: Date, end: Date): Promise<string[]> {
+    const [bookings, blocks] = await Promise.all([
+      this.prisma.booking.findMany({
+        where: {
+          status: "CONFIRMED",
+          startDate: { lt: end },
+          endDate: { gt: start },
+          establishment: { isVisible: true }
+        },
+        select: { establishmentId: true }
+      }),
+      this.prisma.calendarBlock.findMany({
+        where: {
+          startDate: { lt: end },
+          endDate: { gt: start },
+          establishment: { isVisible: true }
+        },
+        select: { establishmentId: true }
+      })
+    ]);
+    return [...new Set([...bookings, ...blocks].map((row) => row.establishmentId))];
   }
 
   minUpcomingNightPrices(fromDate: Date) {
