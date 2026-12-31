@@ -806,6 +806,11 @@ export function HomePage() {
           <section className="sdg-photo-hero" aria-labelledby="sdg-catalog-hero-title">
             <div className="sdg-photo-hero__shade" />
             <div className="sdg-container sdg-photo-hero__content">
+              <button type="button" className="sdg-free-badge" onClick={proposeLodging}>
+                <span className="sdg-free-badge__dot" aria-hidden />
+                Inscris ton logement, c’est gratuit
+                <span aria-hidden>→</span>
+              </button>
               <h1 id="sdg-catalog-hero-title" className="sdg-photo-hero__title">
                 Louez autrement.
                 <span>
