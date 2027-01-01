@@ -8,7 +8,7 @@ Cap général (31 décembre 2026) : la vitrine publique se concentre sur la loca
 
 ## 1. Logements
 - **L1. Publication contrôlée** : chaque logement est validé par Alouer (admin) avant publication publique. Aucun logement ne paraît dans le catalogue sans cette validation.
-- **L2. Périmètre géographique** : Balaruc-les-Bains et les communes autour de l’étang de Thau. Pas de logement hors de ce périmètre.
+- **L2. Périmètre géographique** : Balaruc-les-Bains et les communes autour de l’étang de Thau, liste validée le 1er janvier 2027 : Balaruc-les-Bains, Balaruc-le-Vieux, Sète, Frontignan, Vic-la-Gardiole, Mireval, Gigean, Poussan, Loupian, Bouzigues, Mèze, Marseillan. Pas de logement hors de ce périmètre.
 - **L3. Mensuel en rubrique séparée** : le catalogue principal ne contient que du meublé saisonnier. Un logement loué au mois peut paraître publiquement, mais uniquement dans une rubrique séparée et clairement distincte, jamais mélangé aux résultats saisonniers ni à la recherche par dates.
 - **L4. Fiche minimale** : pour être validée, une fiche doit contenir au minimum des photos, un prix et une description. Le reste (capacité, équipements, calendrier) peut être complété après publication.
 - **L5. Modifications libres** : après publication, le propriétaire modifie sa fiche librement, sans nouvelle validation. L’admin est prévenu de chaque modification.
