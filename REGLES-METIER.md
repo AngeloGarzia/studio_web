@@ -42,7 +42,7 @@ Cap général (31 décembre 2026) : la vitrine publique se concentre sur la loca
 
 ## 4. Propriétaires
 - **P1. Identité vérifiée** : l’identité du propriétaire est vérifiée par l’admin avant la publication de son premier logement.
-- **P2. Calendrier à jour obligatoire** : le propriétaire doit tenir son calendrier de disponibilité à jour. En cas de manquement : avertissement par e-mail, puis logement masqué après 3 relances espacées de 48 heures restées sans effet.
+- **P2. Calendrier à jour obligatoire** : le propriétaire doit tenir son calendrier de disponibilité à jour ; un calendrier non modifié depuis 30 jours est considéré comme pas à jour et déclenche les relances (seuil validé le 1er janvier 2027). En cas de manquement : avertissement par e-mail, puis logement masqué après 3 relances espacées de 48 heures restées sans effet.
 - **P3. Non-exclusivité** : le propriétaire est libre d’être aussi sur Airbnb, Booking ou ailleurs, à condition de synchroniser son calendrier.
 - **P4. Plusieurs biens et SCI** : un propriétaire peut proposer plusieurs logements ; les SCI sont acceptées comme propriétaires.
 - **P5. Co-propriétaires** : chaque co-propriétaire d’un bien peut répondre aux demandes et le gérer. La signature personnelle de chacun reste protégée : nul ne voit ni n’utilise celle d’un autre.
