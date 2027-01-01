@@ -52,7 +52,7 @@ Cap général (31 décembre 2026) : la vitrine publique se concentre sur la loca
 - **C1. Avis modérés** : les avis sont libres, mais modérés par l’admin avant publication. Le propriétaire peut répondre publiquement à un avis.
 - **C2. Messagerie et coordonnées** : les échanges passent par la messagerie de l’app. Propriétaire et locataire ont ensuite le choix d’échanger leurs coordonnées directes.
 - **C3. Signalement** : un locataire peut être signalé à l’admin, qui peut bloquer son compte.
-- **C4. Données personnelles** : suppression du compte et des données sur demande ; les contrats sont conservés le temps légal.
+- **C4. Données personnelles** : suppression du compte et des données sur demande ; aucun contrat n’est conservé par l’app (voir R4).
 
 ## 6. Gestion mensuelle (backoffice)
 - **M1. Accès backoffice** : la gestion mensuelle (locataires, quittances) est réservée aux propriétaires, en backoffice. Elle n’apparaît pas dans la vitrine, hormis la rubrique séparée de la règle L3.
