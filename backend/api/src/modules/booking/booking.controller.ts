@@ -39,12 +39,12 @@ export class BookingController {
     return res.json(await this.bookings.listMine(req.auth!.sub));
   });
 
-  adminList = asyncHandler(async (_req, res) => {
-    return res.json(await this.bookings.adminList());
+  adminList = asyncHandler(async (req: AuthedRequest, res) => {
+    return res.json(await this.bookings.adminList(req.auth!.role));
   });
 
-  adminClients = asyncHandler(async (_req, res) => {
-    return res.json(await this.bookings.listClients());
+  adminClients = asyncHandler(async (req: AuthedRequest, res) => {
+    return res.json(await this.bookings.listClients(req.auth!.role));
   });
 
   adminCreate = asyncHandler(async (req, res) => {
@@ -79,12 +79,12 @@ export class BookingController {
     return res.json(await this.bookings.setStatus(routeParam(req, "id"), body));
   });
 
-  adminDetail = asyncHandler(async (req, res) => {
-    return res.json(await this.bookings.adminDetail(routeParam(req, "id")));
+  adminDetail = asyncHandler(async (req: AuthedRequest, res) => {
+    return res.json(await this.bookings.adminDetail(routeParam(req, "id"), req.auth!.role));
   });
 
-  sendEmail = asyncHandler(async (req, res) => {
-    return res.json(await this.bookings.sendEmail(routeParam(req, "id")));
+  sendEmail = asyncHandler(async (req: AuthedRequest, res) => {
+    return res.json(await this.bookings.sendEmail(routeParam(req, "id"), req.auth!.role));
   });
 
   propose = asyncHandler(async (req, res) => {

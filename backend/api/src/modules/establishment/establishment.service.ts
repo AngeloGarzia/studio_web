@@ -135,8 +135,9 @@ export class EstablishmentService {
               phone: tenant.phone,
               formerAddress: tenant.formerAddress
             })),
-      monthlyRentCents: row.monthlyRentCents,
-      monthlyChargesCents: row.monthlyChargesCents,
+      ...(role === "MANAGER"
+        ? {}
+        : { monthlyRentCents: row.monthlyRentCents, monthlyChargesCents: row.monthlyChargesCents }),
       owners: row.owners.map((link) => ({
         id: link.owner.id,
         firstName: link.owner.firstName,
@@ -193,7 +194,7 @@ export class EstablishmentService {
       this.establishments.minUpcomingNightPrices(fromDate)
     ]);
     const minNightByEstablishment = new Map(nightMins.map((row) => [row.establishmentId, row._min.priceCents ?? undefined]));
-    let filtered = rows;
+    let filtered = rows.filter((row) => Boolean(resolveL2Commune(row.settings?.city)));
     const place = query.place?.trim();
     if (place) {
       const needle = normalizePlace(place);
@@ -219,7 +220,7 @@ export class EstablishmentService {
 
   async getPublicBySlug(slug: string) {
     const row = await this.establishments.findPublicBySlug(slug);
-    if (!row) throw new AppError("NOT_FOUND", 404);
+    if (!row || !resolveL2Commune(row.settings?.city)) throw new AppError("NOT_FOUND", 404);
     const fromDate = new Date(`${parisTodayYmd()}T00:00:00.000Z`);
     const nightMins = await this.establishments.minUpcomingNightPrices(fromDate);
     const minNight = nightMins.find((item) => item.establishmentId === row.id)?._min.priceCents ?? undefined;
@@ -248,7 +249,9 @@ export class EstablishmentService {
   }
 
   async publicSitemapXml() {
-    const rows = await this.establishments.listVisibleSlugs();
+    const rows = (await this.establishments.listVisibleSlugs()).filter((row) =>
+      Boolean(resolveL2Commune(row.settings?.city))
+    );
     const urls = [
       "https://www.balaruc.fr/",
       "https://www.balaruc.fr/infos-pratiques",
@@ -446,16 +449,37 @@ export class EstablishmentService {
     const tenantEmails = new Set(
       tenants.map((tenant) => tenant.email?.trim().toLowerCase()).filter((email): email is string => Boolean(email))
     );
+    const ownerUserIds = new Set(owners.map((owner) => owner.user?.id).filter(Boolean));
+    const ownerEmails = new Set(
+      owners.map((owner) => owner.email?.trim().toLowerCase()).filter((email): email is string => Boolean(email))
+    );
+    const ownerPhones = new Set(
+      owners.map((owner) => owner.phone?.trim()).filter((phone): phone is string => Boolean(phone))
+    );
     const visibleUsers =
       role === "MANAGER"
         ? users.filter(
             (user) =>
               !tenantUserIds.has(user.id) &&
               !tenantEmails.has(user.email.trim().toLowerCase()) &&
-              !user.tenantProfile
+              !user.tenantProfile &&
+              !ownerUserIds.has(user.id) &&
+              !ownerEmails.has(user.email.trim().toLowerCase()) &&
+              !(user.phone && ownerPhones.has(user.phone.trim())) &&
+              !user.ownerProfile &&
+              user.role !== "OWNER"
           )
         : users;
     const signed = new Set(signedRows.map((row) => row.id));
+    const year = new Date().getFullYear();
+    const subscriptions =
+      role === "ADMIN"
+        ? await prisma.ownerSubscription.findMany({
+            where: { year, ownerId: { in: owners.map((owner) => owner.id) } },
+            select: { ownerId: true, year: true, status: true }
+          })
+        : [];
+    const subscriptionByOwner = new Map(subscriptions.map((row) => [row.ownerId, row]));
     return {
       owners: owners.map((owner) => ({
         id: owner.id,
@@ -468,7 +492,15 @@ export class EstablishmentService {
         companyName: owner.companyName ?? "",
         establishments: owner.establishments.map((link) => ({ id: link.establishment.id, name: link.establishment.name })),
         hasSignature: signed.has(owner.id),
-        user: role === "MANAGER" ? null : accountView(owner.user)
+        user: role === "MANAGER" ? null : accountView(owner.user),
+        ...(role === "ADMIN"
+          ? {
+              subscription: subscriptionByOwner.get(owner.id) ?? {
+                year,
+                status: year === 2027 ? "FREE" : "DUE"
+              }
+            }
+          : {})
       })),
       tenants: visibleTenants.map((tenant) => ({
         id: tenant.id,
@@ -967,10 +999,14 @@ export class EstablishmentService {
     return {
       id: updated.id,
       rentalKind: updated.rentalKind,
-      tenantName: updated.tenantName,
-      tenantEmail: updated.tenantEmail,
-      monthlyRentCents: updated.monthlyRentCents,
-      monthlyChargesCents: updated.monthlyChargesCents,
+      ...(role === "MANAGER"
+        ? {}
+        : {
+            tenantName: updated.tenantName,
+            tenantEmail: updated.tenantEmail,
+            monthlyRentCents: updated.monthlyRentCents,
+            monthlyChargesCents: updated.monthlyChargesCents
+          }),
       isVisible: updated.isVisible,
       publicationStatus: updated.publicationStatus,
       maxGuests: updated.maxGuests,
@@ -1004,7 +1040,11 @@ export class EstablishmentService {
         : Boolean(await this.establishments.hasPricedNight(establishmentId));
     if (photos < 1 || !priced || !existing.description.trim()) throw new AppError("LISTING_INCOMPLETE", 409);
     const settings = await prisma.siteSettings.findUnique({ where: { establishmentId } });
-    if (!resolveL2Commune(settings?.city)) throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+    const canonicalCity = resolveL2Commune(settings?.city);
+    if (!canonicalCity) throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+    if (settings && settings.city !== canonicalCity) {
+      await prisma.siteSettings.update({ where: { establishmentId }, data: { city: canonicalCity } });
+    }
     if (!(await this.establishments.ownersIdentityReady(establishmentId))) throw new AppError("IDENTITY_NOT_VERIFIED", 409);
     const updated = await this.establishments.updateForAdmin(establishmentId, {
       publicationStatus: "PUBLISHED",

@@ -1,7 +1,7 @@
 import type { PortfolioMedia, PrismaClient } from "@prisma/client";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import { buildMediaFolder } from "../../shared/mediaFolder.js";
-import { PUBLIC_PUBLISHED_WHERE } from "../../shared/publicCatalog.js";
+import { isL2PublicCity, PUBLIC_PUBLISHED_WHERE } from "../../shared/publicCatalog.js";
 
 export interface PortfolioRepository {
   findPublishedOrdered(): Promise<PortfolioMedia[]>;
@@ -51,14 +51,17 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
     return this.prisma.portfolioMedia.findFirst({ where: { id, establishmentId: currentEstablishmentId() } });
   }
 
-  findPublishedById(id: string) {
-    return this.prisma.portfolioMedia.findFirst({
+  async findPublishedById(id: string) {
+    const media = await this.prisma.portfolioMedia.findFirst({
       where: {
         id,
         isPublished: true,
         establishment: PUBLIC_PUBLISHED_WHERE
-      }
+      },
+      include: { establishment: { select: { settings: { select: { city: true } } } } }
     });
+    if (!media || !isL2PublicCity(media.establishment.settings?.city)) return null;
+    return media;
   }
 
   async ensureMediaFolder(establishmentId?: string): Promise<string> {

@@ -6,8 +6,8 @@ export type EditableEstablishment = {
   id: string;
   name: string;
   rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
-  monthlyRentCents: number;
-  monthlyChargesCents: number;
+  monthlyRentCents?: number;
+  monthlyChargesCents?: number;
   address: string | null;
   city: string;
   description: string;
@@ -42,7 +42,7 @@ function parseEuroToCents(raw: string): number | null {
 function messageOf(e: unknown) {
   const code = e && typeof e === "object" && "error" in e ? String((e as { error: unknown }).error) : "Erreur";
   if (code === "COVER_NOT_FOUND") return "Choisissez une photo publiée de cet établissement.";
-  if (code === "HAS_TENANTS") return "Retire les locataires avant de passer cet établissement en meublé de tourisme.";
+  if (code === "HAS_TENANTS") return "Retirez les locataires avant de passer cet établissement en meublé de tourisme.";
   if (code === "VALIDATION_ERROR") return "Certaines informations saisies ne sont pas valides.";
   if (code === "CITY_OUT_OF_SCOPE") {
     return e && typeof e === "object" && "message" in e && typeof (e as { message?: unknown }).message === "string"
@@ -83,8 +83,8 @@ export function EditEstablishmentModal({
     establishment.depositReturnDays != null ? String(establishment.depositReturnDays) : ""
   );
   const [images, setImages] = React.useState<Array<{ id: string; title: string | null; thumbUrl: string }>>([]);
-  const [rentInput, setRentInput] = React.useState(centsToInput(establishment.monthlyRentCents));
-  const [chargesInput, setChargesInput] = React.useState(centsToInput(establishment.monthlyChargesCents));
+  const [rentInput, setRentInput] = React.useState(centsToInput(establishment.monthlyRentCents ?? 0));
+  const [chargesInput, setChargesInput] = React.useState(centsToInput(establishment.monthlyChargesCents ?? 0));
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -106,8 +106,8 @@ export function EditEstablishmentModal({
     setCancellationPolicy(establishment.cancellationPolicy ?? "");
     setDepositInput(establishment.depositCents != null ? centsToInput(establishment.depositCents) : "");
     setDepositReturnDays(establishment.depositReturnDays != null ? String(establishment.depositReturnDays) : "");
-    setRentInput(centsToInput(establishment.monthlyRentCents));
-    setChargesInput(centsToInput(establishment.monthlyChargesCents));
+    setRentInput(centsToInput(establishment.monthlyRentCents ?? 0));
+    setChargesInput(centsToInput(establishment.monthlyChargesCents ?? 0));
     setError(null);
   }, [establishment]);
 

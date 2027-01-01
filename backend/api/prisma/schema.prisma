@@ -173,6 +173,8 @@ model Establishment {
   calendarUpdatedAt DateTime?
   calendarReminderCount Int @default(0)
   calendarReminderAt DateTime?
+  /** Masqué pour abonnement impayé (T7) : rétabli quand l’admin marque PAID. */
+  hiddenForUnpaid Boolean @default(false)
 
   members            EstablishmentMember[]
   activeFor          User[]                 @relation("UserActiveEstablishment")
@@ -385,8 +387,15 @@ model Booking {
   proposedPriceCents Int?
   priceProposalStatus PriceProposalStatus @default(NONE)
   priceDecisionTokenHash String?
-  /** Prix convenu figé à la confirmation, et recalculé seulement si les dates changent ensuite. */
+  /** Prix convenu figé à la confirmation. Une prolongation ajoute le prix convenu des nuits ajoutées, sans repricing. */
   agreedPriceCents Int?
+  agreedDepositCents Int?
+  agreedDepositReturnDays Int?
+  agreedCancellationPolicy String?
+  agreedCheckInTime String?
+  agreedCheckOutTime String?
+  /** Horodatage du gel des conditions contractuelles. Un prix nul reste figé comme les autres. */
+  agreedTermsFrozenAt DateTime?
   /** Site de location externe, si la réservation vient d’une plateforme. */
   platform    String?
   /** Capture liée à la plateforme (confirmation, reçu…). */

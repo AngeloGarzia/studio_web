@@ -5,7 +5,19 @@ import { readPublicEstablishmentId } from "../shared/publicEstablishmentCookie.j
 import { runWithEstablishment } from "../shared/establishmentContext.js";
 import type { AuthedRequest } from "./auth.js";
 import { isManagerRole } from "../shared/roles.js";
-import { PUBLIC_PUBLISHED_WHERE } from "../shared/publicCatalog.js";
+import { isL2PublicCity, PUBLIC_PUBLISHED_WHERE } from "../shared/publicCatalog.js";
+
+/** Identifiant factice : les routes publiques répondent un état vide plutôt qu’un 503. */
+export const EMPTY_PUBLIC_ESTABLISHMENT_ID = "__public_empty__";
+
+async function firstPublicL2Id(where: Record<string, unknown> = {}): Promise<string | null> {
+  const rows = await prisma.establishment.findMany({
+    where: { ...where, ...PUBLIC_PUBLISHED_WHERE },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, settings: { select: { city: true } } }
+  });
+  return rows.find((row) => isL2PublicCity(row.settings?.city))?.id ?? null;
+}
 
 async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
   const path = req.path || "";
@@ -16,9 +28,9 @@ async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
     if (picked) {
       const chosen = await prisma.establishment.findFirst({
         where: { id: picked, ...PUBLIC_PUBLISHED_WHERE },
-        select: { id: true }
+        select: { id: true, settings: { select: { city: true } } }
       });
-      if (chosen) return chosen.id;
+      if (chosen && isL2PublicCity(chosen.settings?.city)) return chosen.id;
     }
   }
 
@@ -54,14 +66,9 @@ async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
     throw new AppError("NO_ESTABLISHMENT", 503);
   }
 
-  const fallback =
-    (await prisma.establishment.findFirst({
-      where: { isDefault: true, ...PUBLIC_PUBLISHED_WHERE },
-      orderBy: { createdAt: "asc" }
-    })) ??
-    (await prisma.establishment.findFirst({ where: PUBLIC_PUBLISHED_WHERE, orderBy: { createdAt: "asc" } }));
-  if (!fallback) throw new AppError("NO_ESTABLISHMENT", 503);
-  return fallback.id;
+  const fallback = (await firstPublicL2Id({ isDefault: true })) ?? (await firstPublicL2Id());
+  if (!fallback) return EMPTY_PUBLIC_ESTABLISHMENT_ID;
+  return fallback;
 }
 
 export function establishmentContext(req: AuthedRequest, _res: Response, next: NextFunction) {

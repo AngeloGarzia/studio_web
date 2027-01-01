@@ -175,13 +175,56 @@ export class ComplianceService {
             isCompany: false
           }
         });
+        const owned = await tx.establishmentOwner.findMany({
+          where: { ownerId: owner.id },
+          select: { establishmentId: true }
+        });
+        for (const link of owned) {
+          await tx.establishment.update({
+            where: { id: link.establishmentId },
+            data: {
+              tenantName: null,
+              tenantEmail: null,
+              publicationStatus: "HIDDEN",
+              isVisible: false
+            }
+          });
+          await tx.siteSettings.updateMany({
+            where: { establishmentId: link.establishmentId },
+            data: {
+              ownerName: null,
+              address: null,
+              phone: null,
+              publicEmail: null,
+              latitude: null,
+              longitude: null
+            }
+          });
+        }
         await tx.quittance.updateMany({
           where: { owners: { some: { ownerId: owner.id } } },
-          data: { bailleurName: "", bailleurAddress: "", bailleurPhone: "", bailleurEmail: "" }
+          data: {
+            bailleurName: "",
+            bailleurAddress: "",
+            bailleurPhone: "",
+            bailleurEmail: "",
+            tenantName: "",
+            sentTo: "",
+            place: "",
+            logement: ""
+          }
         });
         await tx.rentReceipt.updateMany({
           where: { establishment: { owners: { some: { ownerId: owner.id } } } },
-          data: { bailleurName: "", bailleurAddress: "", bailleurPhone: "", bailleurEmail: "" }
+          data: {
+            bailleurName: "",
+            bailleurAddress: "",
+            bailleurPhone: "",
+            bailleurEmail: "",
+            sentTo: "",
+            place: "",
+            logement: ""
+          }
         });
       }
       const tenants = await tx.monthlyTenant.findMany({ where: { userId }, select: { id: true } });
@@ -209,8 +252,13 @@ export class ComplianceService {
             bailleurAddress: "",
             bailleurPhone: "",
             bailleurEmail: "",
-            place: ""
+            place: "",
+            logement: ""
           }
+        });
+        await tx.establishment.updateMany({
+          where: { monthlyTenants: { some: { id: tenant.id } } },
+          data: { tenantName: null, tenantEmail: null }
         });
         await tx.quittance.updateMany({
           where: { tenants: { some: { tenantId: tenant.id } } },
@@ -221,7 +269,8 @@ export class ComplianceService {
             bailleurAddress: "",
             bailleurPhone: "",
             bailleurEmail: "",
-            place: ""
+            place: "",
+            logement: ""
           }
         });
         await tx.chargeRegularization.updateMany({
@@ -354,6 +403,13 @@ export class ComplianceService {
       where: { ownerId_year: { ownerId, year } },
       create: { ownerId, year, status: "PAID", reminderCount: 0, reminderAt: null },
       update: { status: "PAID", reminderCount: 0, reminderAt: null }
+    });
+    await prisma.establishment.updateMany({
+      where: {
+        hiddenForUnpaid: true,
+        owners: { some: { ownerId } }
+      },
+      data: { publicationStatus: "PUBLISHED", isVisible: true, hiddenForUnpaid: false }
     });
     return { year: row.year, status: row.status, paymentEnabled: false };
   }

@@ -22,7 +22,35 @@ export class ChatService {
     const convs = await this.chat.listConversationsWithClient();
     const unread = await this.chat.unreadCountsByConversation();
     const unreadByConv = new Map(unread.map((r) => [r.conversationId, r.count]));
-    return convs.map((c) => ({ ...c, unreadForAdmin: unreadByConv.get(c.id) ?? 0 }));
+    const mapped = convs.map((c) => ({ ...c, unreadForAdmin: unreadByConv.get(c.id) ?? 0 }));
+    if (role !== "MANAGER") return mapped;
+    const hidden = await this.monthlyTenantKeys();
+    return mapped.map((conv) => {
+      const email = conv.client.email.trim().toLowerCase();
+      const name = (conv.client.profileName ?? "").trim().toLowerCase();
+      if (!hidden.emails.has(email) && !hidden.names.has(name) && !hidden.ids.has(conv.clientId)) return conv;
+      return { ...conv, client: { email: "", profileName: "" } };
+    });
+  }
+
+  private async monthlyTenantKeys() {
+    const { currentEstablishmentId } = await import("../../shared/establishmentContext.js");
+    const tenants = await prisma.monthlyTenant.findMany({
+      where: { establishmentId: currentEstablishmentId() },
+      select: { userId: true, email: true, name: true, firstName: true, lastName: true }
+    });
+    return {
+      ids: new Set(tenants.map((tenant) => tenant.userId).filter((id): id is string => Boolean(id))),
+      emails: new Set(
+        tenants.map((tenant) => tenant.email?.trim().toLowerCase()).filter((email): email is string => Boolean(email))
+      ),
+      names: new Set(
+        tenants
+          .flatMap((tenant) => [tenant.name, `${tenant.firstName} ${tenant.lastName}`.trim()])
+          .map((name) => name.trim().toLowerCase())
+          .filter(Boolean)
+      )
+    };
   }
 
   adminUnreadCount() {
@@ -39,7 +67,15 @@ export class ChatService {
       if (!conv) throw new AppError("NOT_FOUND", 404);
       await this.chat.markClientMessagesReadByAdmin(conversationId);
     }
-    return this.chat.listMessages(conversationId);
+    const messages = await this.chat.listMessages(conversationId);
+    if (role !== "MANAGER") return messages;
+    const hidden = await this.monthlyTenantKeys();
+    return messages.map((message) => {
+      const email = message.sender.email.trim().toLowerCase();
+      const name = (message.sender.profileName ?? "").trim().toLowerCase();
+      if (!hidden.emails.has(email) && !hidden.names.has(name)) return message;
+      return { ...message, sender: { ...message.sender, email: "", profileName: "" } };
+    });
   }
 
   async sendMessage(

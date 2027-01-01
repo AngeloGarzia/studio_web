@@ -95,7 +95,7 @@ export const AdminCreateBookingBodySchema = z
     path: ["endDate"]
   })
   .refine((body) => Boolean(body.clientId) !== Boolean(body.client), {
-    message: "Choisis un client existant ou saisis un nouveau client.",
+    message: "Choisissez un client existant ou saisissez un nouveau client.",
     path: ["clientId"]
   });
 export type AdminCreateBookingBody = z.infer<typeof AdminCreateBookingBodySchema>;
@@ -109,7 +109,8 @@ export const AdminUpdateBookingBodySchema = z
     residenceAddress: z.string().trim().max(400).optional(),
     firstName: z.string().trim().max(80).optional(),
     lastName: z.string().trim().max(80).optional(),
-    phone: z.string().trim().max(40).optional()
+    phone: z.string().trim().max(40).optional(),
+    extensionPriceCents: z.number().int().nonnegative().max(100_000_000).optional()
   })
   .refine((body) => body.endDate > body.startDate, {
     message: "La date de départ doit être après l’arrivée.",
