@@ -68,7 +68,7 @@ Cap général (31 décembre 2026) : la vitrine publique se concentre sur la loca
 ## 8. Communication
 - **E1. Vouvoiement partout** : site, e-mails et messages vouvoient l’utilisateur, clientèle curiste. (À corriger : le badge « Inscris ton logement » tutoie.)
 - **E2. Notifications e-mail** : un e-mail à chaque événement important — demande, message, réponse, expiration.
-- **E3. Langues** : le site est en français et en anglais.
+- **E3. Langues** : les pages publiques du site sont en français et en anglais ; l’administration reste en français.
 
 ## 9. Plateforme et confiance
 - **F1. Litiges** : balaruc.fr est une simple mise en relation. En cas de litige, locataire et propriétaire règlent leur différend entre eux ; la plateforme n’arbitre pas.
