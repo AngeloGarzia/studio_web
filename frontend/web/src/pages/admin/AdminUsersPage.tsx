@@ -518,8 +518,8 @@ function OwnerTile({
         id: row.id,
         name: row.name,
         rentalKind: row.rentalKind,
-        monthlyRentCents: row.monthlyRentCents,
-        monthlyChargesCents: row.monthlyChargesCents,
+        monthlyRentCents: row.monthlyRentCents ?? 0,
+        monthlyChargesCents: row.monthlyChargesCents ?? 0,
         address: row.address,
         city: row.city,
         description: row.description,
@@ -653,6 +653,21 @@ function OwnerTile({
           onClick={() => void api.adminVerifyOwnerIdentity(owner.id).then(() => setError(null)).catch((e: unknown) => setError(messageOf(e)))}
         >
           Marquer l’identité comme vérifiée
+        </button>
+      ) : null}
+      {canManageAccounts ? (
+        <button
+          type="button"
+          className="sdg-btn-soft mt-2"
+          disabled={busy}
+          onClick={() =>
+            void api
+              .adminMarkOwnerSubscriptionPaid(owner.id, owner.subscription?.year)
+              .then(() => api.adminDirectory().then(onSaved))
+              .catch((e: unknown) => setError(messageOf(e)))
+          }
+        >
+          Marquer l’abonnement payé
         </button>
       ) : null}
       <button type="button" className="sdg-btn-primary mt-4" disabled={busy} onClick={() => void save()}>

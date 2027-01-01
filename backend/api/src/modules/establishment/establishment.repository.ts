@@ -224,7 +224,7 @@ export class PrismaEstablishmentRepository {
     return this.prisma.establishment.findMany({
       where: PUBLIC_PUBLISHED_WHERE,
       orderBy: { createdAt: "asc" },
-      select: { slug: true, updatedAt: true }
+      select: { slug: true, updatedAt: true, settings: { select: { city: true } } }
     });
   }
 
@@ -637,7 +637,8 @@ export class PrismaEstablishmentRepository {
           phone: true,
           role: true,
           isGuest: true,
-          tenantProfile: { select: { id: true } }
+          tenantProfile: { select: { id: true } },
+          ownerProfile: { select: { id: true } }
         }
       }),
       this.prisma.establishment.findMany({

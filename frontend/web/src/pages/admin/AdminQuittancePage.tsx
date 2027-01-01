@@ -230,9 +230,9 @@ export function AdminQuittancePage() {
             setTenantName(first?.name ?? "");
             setTenantEmail(first?.email ?? "");
             setTenantAddress(first?.formerAddress?.trim() ?? "");
-            setRentInput(centsToInput(active.monthlyRentCents));
-            setChargesInput(centsToInput(active.monthlyChargesCents));
-            setReceivedInput(centsToInput(active.monthlyRentCents + active.monthlyChargesCents));
+            setRentInput(centsToInput(active.monthlyRentCents ?? 0));
+            setChargesInput(centsToInput(active.monthlyChargesCents ?? 0));
+            setReceivedInput(centsToInput((active.monthlyRentCents ?? 0) + (active.monthlyChargesCents ?? 0)));
             if (bounds) {
               setMonth(currentYearMonth());
               setPeriodFrom(bounds.from);
@@ -449,7 +449,7 @@ export function AdminQuittancePage() {
                 ))}
               </select>
               {tenants.length === 0 ? (
-                <p className="mb-3 text-sm text-slate-600">Aucun locataire. Ajoute-le sur la page Établissements.</p>
+                <p className="mb-3 text-sm text-slate-600">Aucun locataire. Ajoutez-le sur la page Établissements.</p>
               ) : null}
               <label className="sdg-label" htmlFor="quittance-month">
                 Mois

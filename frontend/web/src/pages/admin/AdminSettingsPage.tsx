@@ -70,9 +70,9 @@ function settingsMessage(e: unknown) {
       ? (e as { issues: Array<{ path?: unknown }> }).issues
       : [];
   if (code === "VALIDATION_ERROR" && issues.some((issue) => Array.isArray(issue.path) && issue.path.includes("email"))) {
-    return "L’e-mail n’est pas valide. Laisse le champ vide, ou indique une adresse complète.";
+    return "L’e-mail n’est pas valide. Laissez le champ vide, ou indiquez une adresse complète.";
   }
-  if (code === "HAS_TENANTS") return "Retire les locataires avant de passer cet établissement en meublé de tourisme.";
+  if (code === "HAS_TENANTS") return "Retirez les locataires avant de passer cet établissement en meublé de tourisme.";
   if (code === "LAST_OWNER") return "Un établissement doit garder au moins un propriétaire.";
   if (code === "QUITTANCE_LINKED") return "Cette personne figure sur une quittance déjà envoyée.";
   if (code === "ALREADY_OWNER") return "Ce propriétaire est déjà rattaché à cet établissement.";

@@ -36,8 +36,8 @@ type EstablishmentRow = {
   rentalKind: RentalKind;
   tenants: Tenant[];
   owners: Owner[];
-  monthlyRentCents: number;
-  monthlyChargesCents: number;
+  monthlyRentCents?: number;
+  monthlyChargesCents?: number;
   address: string | null;
   city: string;
   studioName: string;
@@ -115,7 +115,7 @@ function messageOf(e: unknown) {
       : [];
   if (code === "VALIDATION_ERROR") {
     const emailIssue = issues.some((issue) => Array.isArray(issue.path) && issue.path.includes("email"));
-    if (emailIssue) return "L’e-mail n’est pas valide. Laisse le champ vide, ou indique une adresse complète.";
+    if (emailIssue) return "L’e-mail n’est pas valide. Laissez le champ vide, ou indiquez une adresse complète.";
     if (issues.some((issue) => Array.isArray(issue.path) && issue.path.includes("periodTo"))) {
       return "La fin de période doit être après le début.";
     }
@@ -131,7 +131,7 @@ function messageOf(e: unknown) {
   if (code === "QUITTANCE_LINKED") return "Cette personne figure sur une quittance déjà envoyée.";
   if (code === "MAIL_DISABLED") return "L’envoi d’e-mails n’est pas configuré.";
   if (code === "MAIL_SEND_FAILED") return "L’e-mail n’a pas pu être envoyé.";
-  if (code === "HAS_TENANTS") return "Retire les locataires avant de passer cet établissement en meublé de tourisme.";
+  if (code === "HAS_TENANTS") return "Retirez les locataires avant de passer cet établissement en meublé de tourisme.";
   if (code === "LAST_ESTABLISHMENT") return "Il doit rester au moins un établissement.";
   return code;
 }
@@ -166,9 +166,11 @@ function QuittanceModal({
   );
   const [periodFrom, setPeriodFrom] = React.useState(period.from);
   const [periodTo, setPeriodTo] = React.useState(period.to);
-  const [rentInput, setRentInput] = React.useState(centsToInput(establishment.monthlyRentCents));
-  const [chargesInput, setChargesInput] = React.useState(centsToInput(establishment.monthlyChargesCents));
-  const [receivedInput, setReceivedInput] = React.useState(centsToInput(establishment.monthlyRentCents + establishment.monthlyChargesCents));
+  const [rentInput, setRentInput] = React.useState(centsToInput(establishment.monthlyRentCents ?? 0));
+  const [chargesInput, setChargesInput] = React.useState(centsToInput(establishment.monthlyChargesCents ?? 0));
+  const [receivedInput, setReceivedInput] = React.useState(
+    centsToInput((establishment.monthlyRentCents ?? 0) + (establishment.monthlyChargesCents ?? 0))
+  );
   const [paymentDate, setPaymentDate] = React.useState(todayYmd);
   const [paymentMethod, setPaymentMethod] = React.useState("Virement");
   const [place, setPlace] = React.useState("Balaruc-les-Bains");
@@ -182,8 +184,8 @@ function QuittanceModal({
     const roster = (establishment.tenants ?? []).some((tenant) => tenant.id === tenantId)
       ? establishment.tenants
       : [{ id: tenantId, name: tenantName, email: tenantEmail, phone: null as string | null }, ...(establishment.tenants ?? [])];
-    const rents = splitCents(establishment.monthlyRentCents, roster.length);
-    const charges = splitCents(establishment.monthlyChargesCents, roster.length);
+    const rents = splitCents(establishment.monthlyRentCents ?? 0, roster.length);
+    const charges = splitCents(establishment.monthlyChargesCents ?? 0, roster.length);
     return roster.map((tenant, index) => ({
       tenantId: tenant.id,
       name: tenant.id === tenantId ? tenantName : tenant.name,
@@ -1346,7 +1348,7 @@ export function AdminEstablishmentsPage() {
               {row.active ? <p className="mt-1 text-sm font-bold text-water-800">En cours</p> : null}
             </div>
             <div className="flex flex-wrap gap-2 sm:justify-end">
-              <button type="button" className="sdg-btn-soft" disabled={busy} onClick={() => setEditing(row)}>
+              <button type="button" className="sdg-btn-soft" disabled={busy} onClick={() => setEditing({ ...row, monthlyRentCents: row.monthlyRentCents ?? 0, monthlyChargesCents: row.monthlyChargesCents ?? 0 })}>
                 Modifier
               </button>
               <button

@@ -170,8 +170,11 @@ export class BookingService {
 
   private async expireIfDeadlinePassed(id: string, booking: { status: string; respondBy: Date | null }) {
     if (!this.requestDeadlinePassed(booking)) return false;
-    await prisma.booking.update({ where: { id }, data: { status: "EXPIRED" } });
-    return true;
+    const updated = await prisma.booking.updateMany({
+      where: { id, status: "PENDING" },
+      data: { status: "EXPIRED" }
+    });
+    return updated.count > 0;
   }
 
   private assertOpenRequest(booking: { status: string; respondBy: Date | null }) {
@@ -192,16 +195,31 @@ export class BookingService {
     }
   }
 
-  private async freezeAgreedPrice(bookingId: string, recomputeStay: boolean) {
-    const detail = await prisma.booking.findUnique({ where: { id: bookingId } });
+  private async freezeContractTerms(bookingId: string) {
+    const detail = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { establishment: { include: { settings: true } } }
+    });
     if (!detail || detail.status !== "CONFIRMED") return;
+    if (detail.agreedTermsFrozenAt) return;
     let cents: number | null;
-    if (!recomputeStay && detail.priceProposalStatus === "ACCEPTED" && detail.proposedPriceCents != null) {
+    if (detail.priceProposalStatus === "ACCEPTED" && detail.proposedPriceCents != null) {
       cents = detail.proposedPriceCents;
     } else {
       cents = await this.stayPriceOnLodging(detail.establishmentId, detail.startDate, detail.endDate);
     }
-    await prisma.booking.update({ where: { id: bookingId }, data: { agreedPriceCents: cents } });
+    await prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        agreedPriceCents: cents,
+        agreedDepositCents: detail.establishment.depositCents,
+        agreedDepositReturnDays: detail.establishment.depositReturnDays,
+        agreedCancellationPolicy: detail.establishment.cancellationPolicy,
+        agreedCheckInTime: detail.establishment.settings?.checkInTime ?? null,
+        agreedCheckOutTime: detail.establishment.settings?.checkOutTime ?? null,
+        agreedTermsFrozenAt: new Date()
+      }
+    });
   }
 
   private async generateContractPdf(bookingId: string) {
@@ -215,6 +233,7 @@ export class BookingService {
       .map((link) => `${link.owner.firstName} ${link.owner.lastName}`.trim())
       .filter(Boolean)
       .join(", ");
+    const frozen = Boolean(detail.agreedTermsFrozenAt);
     return renderRentalContractPdf({
       lodgingName: lodging.name,
       lodgingAddress: lodging.settings?.address ?? "",
@@ -225,16 +244,16 @@ export class BookingService {
       endDate: detail.endDate.toISOString().slice(0, 10),
       guestCount: detail.guestCount,
       agreedRentCents: detail.agreedPriceCents,
-      depositCents: lodging.depositCents,
-      depositReturnDays: lodging.depositReturnDays,
-      cancellationPolicy: lodging.cancellationPolicy,
-      checkInTime: lodging.settings?.checkInTime ?? null,
-      checkOutTime: lodging.settings?.checkOutTime ?? null
+      depositCents: frozen ? detail.agreedDepositCents : lodging.depositCents,
+      depositReturnDays: frozen ? detail.agreedDepositReturnDays : lodging.depositReturnDays,
+      cancellationPolicy: frozen ? (detail.agreedCancellationPolicy ?? "") : lodging.cancellationPolicy,
+      checkInTime: frozen ? detail.agreedCheckInTime : (lodging.settings?.checkInTime ?? null),
+      checkOutTime: frozen ? detail.agreedCheckOutTime : (lodging.settings?.checkOutTime ?? null)
     });
   }
 
   private async afterConfirmed(bookingId: string) {
-    await this.freezeAgreedPrice(bookingId, false);
+    await this.freezeContractTerms(bookingId);
     const detail = await this.bookings.findByIdWithUser(bookingId);
     if (!detail) return;
     if (detail.user?.id) {
@@ -459,8 +478,47 @@ export class BookingService {
     return booking;
   }
 
-  listClients() {
-    return this.bookings.listClients();
+  async listClients(role: AppRole) {
+    const rows = await this.bookings.listClients();
+    if (role !== "MANAGER") return rows;
+    const hidden = await this.monthlyTenantKeys();
+    return rows.filter(
+      (row) => !hidden.ids.has(row.id) && !hidden.emails.has(row.email.trim().toLowerCase())
+    );
+  }
+
+  private async monthlyTenantKeys() {
+    const tenants = await prisma.monthlyTenant.findMany({
+      where: { establishmentId: currentEstablishmentId() },
+      select: { userId: true, email: true, name: true, firstName: true, lastName: true }
+    });
+    return {
+      ids: new Set(tenants.map((tenant) => tenant.userId).filter((id): id is string => Boolean(id))),
+      emails: new Set(
+        tenants.map((tenant) => tenant.email?.trim().toLowerCase()).filter((email): email is string => Boolean(email))
+      ),
+      names: new Set(
+        tenants
+          .flatMap((tenant) => [tenant.name, `${tenant.firstName} ${tenant.lastName}`.trim()])
+          .map((name) => name.trim().toLowerCase())
+          .filter(Boolean)
+      )
+    };
+  }
+
+  private async redactMonthlyTenantsFromBookings<
+    T extends { user: { email: string; profileName: string | null; phone: string | null } }
+  >(rows: T[]): Promise<T[]> {
+    const hidden = await this.monthlyTenantKeys();
+    return rows.map((row) => {
+      const email = row.user.email.trim().toLowerCase();
+      const name = (row.user.profileName ?? "").trim().toLowerCase();
+      if (!hidden.emails.has(email) && !hidden.names.has(name)) return row;
+      return {
+        ...row,
+        user: { ...row.user, email: "", profileName: "", phone: null }
+      };
+    });
   }
 
   /** Réservation confirmée posée sur le logement ouvert, pour un client existant ou un nouveau client. */
@@ -540,6 +598,26 @@ export class BookingService {
     if (await this.expireIfDeadlinePassed(id, existing)) throw new AppError("BOOKING_EXPIRED", 409);
     const start = new Date(`${body.startDate}T00:00:00.000Z`);
     const end = new Date(`${body.endDate}T00:00:00.000Z`);
+    const datesChangedBeforeWrite =
+      existing.startDate.getTime() !== start.getTime() || existing.endDate.getTime() !== end.getTime();
+    if (existing.status === "PENDING" && existing.priceProposalStatus === "ACCEPTED" && datesChangedBeforeWrite) {
+      throw new AppError("PRICE_ACCEPTED_LOCKED", 409, "Un prix accepté ne peut plus voir ses dates modifiées avant confirmation.");
+    }
+    if (
+      existing.status === "CONFIRMED" &&
+      datesChangedBeforeWrite &&
+      nightCount(start, end) > nightCount(existing.startDate, existing.endDate) &&
+      body.extensionPriceCents === undefined
+    ) {
+      throw new AppError(
+        "EXTENSION_PRICE_REQUIRED",
+        400,
+        "Le prix des nuits ajoutées doit être convenu entre les parties."
+      );
+    }
+    if (existing.status === "CONFIRMED") {
+      await this.freezeContractTerms(id);
+    }
     await this.assertRangeAndAvailability(this.bookings, start, end, id);
     if (existing.user) {
       await this.applyClientProfile(existing.user.id, {
@@ -565,7 +643,16 @@ export class BookingService {
     const datesChanged =
       existing.startDate.getTime() !== start.getTime() || existing.endDate.getTime() !== end.getTime();
     if (existing.status === "CONFIRMED" && datesChanged) {
-      await this.freezeAgreedPrice(id, true);
+      const previousNights = nightCount(existing.startDate, existing.endDate);
+      const nextNights = nightCount(start, end);
+      if (nextNights > previousNights) {
+        const current = await prisma.booking.findUniqueOrThrow({ where: { id } });
+        const nextTotal =
+          current.agreedPriceCents == null || body.extensionPriceCents === undefined
+            ? current.agreedPriceCents
+            : current.agreedPriceCents + body.extensionPriceCents;
+        await prisma.booking.update({ where: { id }, data: { agreedPriceCents: nextTotal } });
+      }
     }
     return { ok: true as const };
   }
@@ -639,11 +726,38 @@ export class BookingService {
     return this.bookings.findByUser(userId);
   }
 
-  adminList() {
-    return this.bookings.findAllWithUser();
+  async adminList(role: AppRole) {
+    const rows = await this.bookings.findAllWithUser();
+    if (role !== "MANAGER") return rows;
+    return this.redactMonthlyTenantsFromBookings(rows);
   }
 
   async remove(id: string) {
+    const existing = await this.bookings.findByIdWithUser(id);
+    if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (existing.status === "PENDING") {
+      await prisma.booking.update({ where: { id }, data: { status: "CANCELLED" } });
+      if (existing.user?.email) {
+        this.mail.notifyNotice({
+          to: existing.user.email,
+          name: existing.user.profileName,
+          subject: "Votre demande de réservation a été refusée",
+          text: "Le logement a refusé votre demande de réservation. Elle n’est plus en attente."
+        });
+      }
+      throw new AppError(
+        "BOOKING_PENDING_DELETE",
+        409,
+        "Une demande en attente ne se supprime pas. Elle a été refusée et le locataire est prévenu."
+      );
+    }
+    if (existing.status === "CONFIRMED") {
+      throw new AppError(
+        "BOOKING_CONFIRMED_DELETE",
+        409,
+        "Une réservation confirmée ne s’efface pas. Annulez-la pour en garder la trace."
+      );
+    }
     await this.bookings.deleteBooking(id);
     return { ok: true as const };
   }
@@ -668,7 +782,7 @@ export class BookingService {
       if (!existing) throw new AppError("NOT_FOUND", 404);
       if (existing.status === "EXPIRED") throw new AppError("BOOKING_EXPIRED", 409);
       if (this.requestDeadlinePassed(existing)) {
-        await bookings.updateStatus(id, "EXPIRED");
+        await prisma.booking.updateMany({ where: { id, status: "PENDING" }, data: { status: "EXPIRED" } });
         throw new AppError("BOOKING_EXPIRED", 409);
       }
       const allowed =
@@ -707,11 +821,17 @@ export class BookingService {
     return updated;
   }
 
-  async sendEmail(id: string) {
+  async sendEmail(id: string, role?: AppRole) {
     const detail = await this.bookings.findByIdWithUser(id);
     if (!detail) throw new AppError("NOT_FOUND", 404);
     const email = detail.user?.email?.trim();
     if (!email) throw new AppError("NO_GUEST_EMAIL", 400);
+    if (role === "MANAGER") {
+      const hidden = await this.monthlyTenantKeys();
+      if (hidden.emails.has(email.toLowerCase()) || (detail.user && hidden.ids.has(detail.user.id))) {
+        throw new AppError("FORBIDDEN", 403);
+      }
+    }
     const owners = await this.bookings.listOwnerContacts();
     const copies = quittanceOwnerCopies(
       owners.map((link) => link.owner),
@@ -749,6 +869,9 @@ export class BookingService {
     if (!detail) throw new AppError("NOT_FOUND", 404);
     if (await this.expireIfDeadlinePassed(id, detail)) throw new AppError("BOOKING_EXPIRED", 409);
     this.assertOpenRequest(detail);
+    if (detail.priceProposalStatus === "ACCEPTED") {
+      throw new AppError("PRICE_ACCEPTED_LOCKED", 409, "Un prix accepté ne peut plus être modifié avant confirmation.");
+    }
     const email = detail.user?.email?.trim();
     if (!email) throw new AppError("NO_GUEST_EMAIL", 400);
 
@@ -788,6 +911,9 @@ export class BookingService {
     if (!detail) throw new AppError("NOT_FOUND", 404);
     if (await this.expireIfDeadlinePassed(id, detail)) throw new AppError("BOOKING_EXPIRED", 409);
     this.assertOpenRequest(detail);
+    if (detail.priceProposalStatus === "ACCEPTED") {
+      throw new AppError("PRICE_ACCEPTED_LOCKED", 409, "Un prix accepté ne peut plus être re-proposé avant confirmation.");
+    }
     const token = makeSetupToken();
     await prisma.booking.update({
       where: { id },
@@ -848,7 +974,7 @@ export class BookingService {
     const isTenant = booking.userId === userId;
     const isOwner = booking.establishment.owners.some((link) => link.owner.userId === userId);
     if (!isTenant && !isOwner) throw new AppError("FORBIDDEN", 403);
-    if (booking.agreedPriceCents == null) await this.freezeAgreedPrice(bookingId, false);
+    if (!booking.agreedTermsFrozenAt) await this.freezeContractTerms(bookingId);
     return this.generateContractPdf(bookingId);
   }
 
@@ -860,6 +986,13 @@ export class BookingService {
   ) {
     const detail = await this.bookings.findByIdWithUser(id);
     if (!detail) throw new AppError("NOT_FOUND", 404);
+    if (actor?.role === "MANAGER") {
+      const hidden = await this.monthlyTenantKeys();
+      const email = detail.user?.email?.trim().toLowerCase() ?? "";
+      if ((detail.user && hidden.ids.has(detail.user.id)) || (email && hidden.emails.has(email))) {
+        throw new AppError("FORBIDDEN", 403);
+      }
+    }
     if (!detail.platform && body.rentCents + body.chargesCents <= 0) throw new AppError("VALIDATION_ERROR", 400);
     if (detail.status !== "CONFIRMED") throw new AppError("STAY_NOT_CONFIRMED", 409);
     const startYmd = detail.startDate.toISOString().slice(0, 10);
@@ -930,9 +1063,23 @@ export class BookingService {
     return { platformProof: { platform, image: Buffer.from(row.platformImage) } };
   }
 
-  async adminDetail(id: string) {
+  async adminDetail(id: string, role: AppRole) {
     const booking = await this.bookings.findByIdWithUser(id);
     if (!booking) throw new AppError("NOT_FOUND", 404);
+    if (role === "MANAGER") {
+      const hidden = await this.monthlyTenantKeys();
+      const email = booking.user.email.trim().toLowerCase();
+      const name = `${booking.user.firstName ?? ""} ${booking.user.lastName ?? ""}`.trim().toLowerCase();
+      const profile = (booking.user.profileName ?? "").trim().toLowerCase();
+      if (hidden.ids.has(booking.user.id) || hidden.emails.has(email) || hidden.names.has(name) || hidden.names.has(profile)) {
+        booking.user.email = "";
+        booking.user.profileName = "";
+        booking.user.firstName = "";
+        booking.user.lastName = "";
+        booking.user.phone = null;
+        booking.user.residenceAddress = null;
+      }
+    }
 
     const pricing = await this.pricing.computeStayPricingSummary(
       new Date(booking.startDate),

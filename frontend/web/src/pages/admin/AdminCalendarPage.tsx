@@ -229,6 +229,10 @@ function addBookingError(code: string): string {
   if (code === "IMAGE_TYPE") return "L’image doit être un JPEG, un PNG ou un WebP.";
   if (code === "IMAGE_TOO_LARGE") return "L’image dépasse 8 Mo.";
   if (code === "PLATFORM_REQUIRED") return "Choisissez d’abord une plateforme.";
+  if (code === "EXTENSION_PRICE_REQUIRED") return "Indiquez le prix convenu des nuits ajoutées.";
+  if (code === "PRICE_ACCEPTED_LOCKED") return "Un prix accepté ne peut plus être modifié avant confirmation.";
+  if (code === "BOOKING_PENDING_DELETE") return "Refusez d’abord la demande pour prévenir le locataire.";
+  if (code === "BOOKING_CONFIRMED_DELETE") return "Annulez la réservation confirmée pour en garder la trace.";
   return "Impossible d’enregistrer la réservation.";
 }
 
@@ -358,7 +362,11 @@ export function AdminCalendarPage() {
     platformEnabled: false,
     platform: DEFAULT_BOOKING_PLATFORM as BookingPlatform,
     notes: "",
-    hasImage: false
+    hasImage: false,
+    status: "",
+    originalEnd: "",
+    originalStart: "",
+    extensionPrice: ""
   });
   const [clients, setClients] = React.useState<BookingClient[]>([]);
   const [addForm, setAddForm] = React.useState({
@@ -1007,7 +1015,7 @@ export function AdminCalendarPage() {
     if (!proposal) return;
     const message = proposal.message.trim();
     if (!message) {
-      setProposalError("Écris le message de la contre-proposition.");
+      setProposalError("Écrivez le message de la contre-proposition.");
       return;
     }
     if (proposal.proposedEnd <= proposal.proposedStart) {
@@ -1056,6 +1064,7 @@ export function AdminCalendarPage() {
         booking: {
           startDate: string;
           endDate: string;
+          status?: string;
           notes?: string | null;
           platform?: string | null;
           platformImageType?: string | null;
@@ -1083,7 +1092,11 @@ export function AdminCalendarPage() {
         platformEnabled: Boolean(platform),
         platform: isBookingPlatform(platform) ? platform : DEFAULT_BOOKING_PLATFORM,
         notes: data.booking.notes ?? "",
-        hasImage: Boolean(data.booking.platformImageType)
+        hasImage: Boolean(data.booking.platformImageType),
+        status: data.booking.status ?? "",
+        originalEnd: dbNightYmd(data.booking.endDate),
+        originalStart: dbNightYmd(data.booking.startDate),
+        extensionPrice: ""
       });
       if (data.booking.platformImageType) setEditPreview(apiUrl(`/api/admin/bookings/${id}/platform-image`));
     } catch (e: unknown) {
@@ -1113,6 +1126,16 @@ export function AdminCalendarPage() {
     setEditSaving(true);
     setEditError(null);
     try {
+      const extending =
+        editForm.status === "CONFIRMED" &&
+        editForm.end > editForm.originalEnd &&
+        editForm.start === editForm.originalStart;
+      const extensionEuros = Number(editForm.extensionPrice.replace(",", "."));
+      if (extending && (!editForm.extensionPrice.trim() || !Number.isFinite(extensionEuros) || extensionEuros < 0)) {
+        setEditError("Indiquez le prix convenu des nuits ajoutées.");
+        setEditSaving(false);
+        return;
+      }
       await api.adminUpdateBooking(editForm.id, {
         startDate: editForm.start,
         endDate: editForm.end,
@@ -1121,7 +1144,8 @@ export function AdminCalendarPage() {
         residenceAddress: editForm.residenceAddress.trim(),
         firstName: editForm.firstName.trim(),
         lastName: editForm.lastName.trim(),
-        phone: editForm.phone.trim()
+        phone: editForm.phone.trim(),
+        ...(extending ? { extensionPriceCents: Math.round(extensionEuros * 100) } : {})
       });
       if (editForm.platformEnabled && editFile) {
         await api.adminUploadBookingPlatformImage(editForm.id, editFile);
@@ -2320,6 +2344,20 @@ export function AdminCalendarPage() {
                     <DateField id="edit-booking-end" className="sdg-input" value={editForm.end} onChange={(ymd) => setEditForm({ ...editForm, end: ymd })} />
                   </div>
                 </div>
+                {editForm.status === "CONFIRMED" && editForm.end > editForm.originalEnd ? (
+                  <div className="mt-3">
+                    <label className="sdg-label" htmlFor="edit-booking-extension-price">
+                      Prix convenu des nuits ajoutées (€)
+                    </label>
+                    <input
+                      id="edit-booking-extension-price"
+                      className="sdg-input"
+                      inputMode="decimal"
+                      value={editForm.extensionPrice}
+                      onChange={(e) => setEditForm({ ...editForm, extensionPrice: e.target.value })}
+                    />
+                  </div>
+                ) : null}
                 <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="sdg-label" htmlFor="edit-booking-firstname">

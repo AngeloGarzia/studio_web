@@ -2,7 +2,8 @@ import { prisma } from "../../infra/db.js";
 import {
   BOOKING_REMIND_BEFORE_MS,
   CALENDAR_STALE_MS,
-  REMINDER_GAP_MS
+  REMINDER_GAP_MS,
+  REMINDERS_BEFORE_HIDE
 } from "../../shared/publicCatalog.js";
 import type { MailService } from "../mail/mail.service.js";
 import { parseUiLocale } from "../../shared/uiLocale.js";
@@ -38,7 +39,11 @@ async function expireBookings(mail: MailService, now: Date) {
       }
     }
     if (now.getTime() >= booking.respondBy.getTime()) {
-      await prisma.booking.update({ where: { id: booking.id }, data: { status: "EXPIRED" } });
+      const expired = await prisma.booking.updateMany({
+        where: { id: booking.id, status: "PENDING" },
+        data: { status: "EXPIRED" }
+      });
+      if (expired.count === 0) continue;
       if (booking.user?.email) {
         const locale = parseUiLocale(booking.guestLocale === "en" || booking.user.preferredLocale === "en" ? "en" : "fr");
         const copy = mailCopy(locale);
@@ -97,7 +102,7 @@ async function remindCalendars(mail: MailService, now: Date) {
     }
     const last = lodging.calendarReminderAt;
     if (last && now.getTime() - last.getTime() < REMINDER_GAP_MS) continue;
-    if (lodging.calendarReminderCount >= 3) {
+    if (lodging.calendarReminderCount >= REMINDERS_BEFORE_HIDE) {
       await prisma.establishment.update({
         where: { id: lodging.id },
         data: { publicationStatus: "HIDDEN", isVisible: false }
@@ -111,7 +116,7 @@ async function remindCalendars(mail: MailService, now: Date) {
       nextCount === 1 ? "Mettez à jour le calendrier de votre logement" : `Relance ${nextCount - 1} : calendrier non mis à jour`,
       nextCount === 1
         ? `Le calendrier de « ${lodging.name} » n’a pas été mis à jour depuis 30 jours. Merci de le vérifier.`
-        : `Le calendrier de « ${lodging.name} » n’est toujours pas à jour. Après 3 relances restées sans effet, le logement sera masqué.`
+        : `Le calendrier de « ${lodging.name} » n’est toujours pas à jour. Après l’avis initial et 3 relances restées sans effet, le logement sera masqué.`
     );
     if (!sent) continue;
     await prisma.establishment.update({
@@ -133,7 +138,7 @@ async function remindSubscriptions(mail: MailService, now: Date) {
     const last = row.reminderAt;
     if (last && now.getTime() - last.getTime() < REMINDER_GAP_MS) continue;
     const nextCount = row.reminderCount + 1;
-    if (row.reminderCount >= 3) {
+    if (row.reminderCount >= REMINDERS_BEFORE_HIDE) {
       await prisma.ownerSubscription.update({
         where: { id: row.id },
         data: { status: "HIDDEN" }
@@ -141,7 +146,7 @@ async function remindSubscriptions(mail: MailService, now: Date) {
       for (const link of row.owner.establishments) {
         await prisma.establishment.update({
           where: { id: link.establishmentId },
-          data: { publicationStatus: "HIDDEN", isVisible: false }
+          data: { publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: true }
         });
       }
       continue;

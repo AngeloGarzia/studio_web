@@ -7,6 +7,7 @@ import {
   UpsertDayConfigBodySchema
 } from "./calendar.dto.js";
 import type { CalendarService } from "./calendar.service.js";
+import { AppError } from "../../shared/http.js";
 import { requirePublicSeasonalLodging } from "../../shared/publicLodging.js";
 
 export class CalendarController {
@@ -14,7 +15,14 @@ export class CalendarController {
 
   getPublic = asyncHandler(async (req, res) => {
     if ((req.path || "").startsWith("/public")) {
-      await requirePublicSeasonalLodging();
+      try {
+        await requirePublicSeasonalLodging();
+      } catch (error) {
+        if (error instanceof AppError && error.status === 404) {
+          return res.json({ bookings: [], blocks: [], dayConfigs: [] });
+        }
+        throw error;
+      }
     }
     const query = PublicCalendarQuerySchema.parse(req.query);
     return res.json(await this.calendar.getPublic(query));

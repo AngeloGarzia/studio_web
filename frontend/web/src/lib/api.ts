@@ -128,6 +128,7 @@ export type AdminBooking = ClientBooking & {
 
 export type AdminBookingDetail = {
   booking: ClientBooking & {
+    status: BookingStatus;
     platform?: string | null;
     platformImageType?: string | null;
     user?: {
@@ -252,6 +253,7 @@ export type DirectoryOwner = {
   establishments: Array<{ id: string; name: string }>;
   hasSignature: boolean;
   user: Omit<DirectoryAccount, "isGuest"> | null;
+  subscription?: { year: number; status: string };
 };
 
 export type DirectoryTenant = {
@@ -561,6 +563,7 @@ export const api = {
     firstName?: string;
     lastName?: string;
     phone?: string;
+    extensionPriceCents?: number;
   }) => request<{ ok: true }>(`/admin/bookings/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminCreateBooking: (payload: {
     startDate: string;
@@ -688,8 +691,8 @@ export const api = {
           companyName: string | null;
           hasSignature: boolean;
         }>;
-        monthlyRentCents: number;
-        monthlyChargesCents: number;
+        monthlyRentCents?: number;
+        monthlyChargesCents?: number;
         address: string | null;
         city: string;
         latitude: number | null;
@@ -809,6 +812,11 @@ export const api = {
       "/admin/deletion-requests"
     ),
   adminCompleteDeletion: (id: string) => request(`/admin/users/${id}/delete-data`, { method: "POST" }),
+  adminMarkOwnerSubscriptionPaid: (ownerId: string, year?: number) =>
+    request<{ year: number; status: string; paymentEnabled: false }>(`/admin/owners/${ownerId}/subscription/paid`, {
+      method: "POST",
+      body: JSON.stringify(year ? { year } : {})
+    }),
   adminProposeBookingPrice: (id: string, payload: { proposedPriceCents: number; message: string }) =>
     request(`/admin/bookings/${id}/price-proposal`, { method: "POST", body: JSON.stringify(payload) }),
   adminSaveChargeRegularization: (

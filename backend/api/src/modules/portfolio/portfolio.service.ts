@@ -53,7 +53,11 @@ export class PortfolioService {
 
   async listPublic() {
     const { requirePublicLodging } = await import("../../shared/publicLodging.js");
-    await requirePublicLodging();
+    try {
+      await requirePublicLodging();
+    } catch {
+      return [];
+    }
     const rows = await this.media.findPublishedOrdered();
     return rows.map(toMediaDto);
   }
