@@ -8,6 +8,7 @@ import {
   CreateBookingBodySchema,
   PriceProposalBodySchema,
   PriceProposalDecisionSchema,
+  PublicPriceDecisionSchema,
   ProposeBookingBodySchema,
   PublicBookingRequestBodySchema,
   SendQuittanceBodySchema,
@@ -101,8 +102,13 @@ export class BookingController {
     return res.json(await this.bookings.decidePrice(req.auth!.sub, routeParam(req, "id"), body));
   });
 
+  publicDecidePrice = asyncHandler(async (req, res) => {
+    const body = PublicPriceDecisionSchema.parse(req.body);
+    return res.json(await this.bookings.decidePriceWithToken(routeParam(req, "id"), body.token, body.accept));
+  });
+
   contract = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    const pdf = await this.bookings.readContract(req.auth!.sub, req.auth!.role, routeParam(req, "id"));
+    const pdf = await this.bookings.readContract(req.auth!.sub, routeParam(req, "id"));
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", 'inline; filename="contrat-location.pdf"');
     return res.send(pdf);

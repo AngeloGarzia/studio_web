@@ -3,9 +3,13 @@ import { AppError } from "../../shared/http.js";
 import type { AppRole } from "../../shared/roles.js";
 import type { MailService } from "../mail/mail.service.js";
 import { getEnv } from "../../config/env.js";
+import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 
 export class ComplianceService {
-  constructor(private readonly mail: MailService) {}
+  constructor(
+    private readonly mail: MailService,
+    private readonly sockets: SocketAccess = noopSocketAccess
+  ) {}
 
   async createReview(userId: string, bookingId: string, rating: number, body: string) {
     const booking = await prisma.booking.findFirst({
@@ -122,6 +126,7 @@ export class ComplianceService {
       where: { id: userId },
       data: { blockedAt: new Date(), sessionVersion: { increment: 1 } }
     });
+    await this.sockets.refreshUser(userId);
     return { ok: true as const };
   }
 
@@ -144,6 +149,46 @@ export class ComplianceService {
         where: { senderId: userId },
         data: { body: "[message supprimé]" }
       });
+      await tx.review.updateMany({
+        where: { authorId: userId },
+        data: { body: "[avis supprimé]", ownerReply: null }
+      });
+      await tx.booking.updateMany({
+        where: { userId },
+        data: { notes: null }
+      });
+      await tx.establishmentMember.deleteMany({ where: { userId } });
+      const owners = await tx.owner.findMany({ where: { userId }, select: { id: true } });
+      for (const owner of owners) {
+        await tx.owner.update({
+          where: { id: owner.id },
+          data: {
+            userId: null,
+            email: null,
+            phone: null,
+            address: null,
+            firstName: "",
+            lastName: "Propriétaire supprimé",
+            signaturePng: null,
+            companyName: null
+          }
+        });
+      }
+      await tx.monthlyTenant.updateMany({
+        where: { userId },
+        data: {
+          userId: null,
+          email: null,
+          phone: null,
+          birthDate: null,
+          nationality: null,
+          visaNumber: null,
+          formerAddress: null,
+          name: "Locataire supprimé",
+          firstName: "",
+          lastName: "supprimé"
+        }
+      });
       await tx.user.update({
         where: { id: userId },
         data: {
@@ -155,11 +200,14 @@ export class ComplianceService {
           residenceAddress: null,
           passwordHash: "deleted",
           isGuest: true,
+          role: "CLIENT",
+          blockedAt: new Date(),
           deletionRequestedAt: user.deletionRequestedAt ?? new Date(),
           sessionVersion: { increment: 1 }
         }
       });
     });
+    await this.sockets.refreshUser(userId);
     return { ok: true as const };
   }
 

@@ -121,7 +121,7 @@ export function createCompositionRoot(io: SocketServer): {
   const portfolioService = new PortfolioService(portfolioRepo, storage);
   const chatService = new ChatService(chatRepo, chatEmitter, mailService);
   const accessLogService = new AccessLogService(accessLogRepo);
-  const complianceService = new ComplianceService(mailService);
+  const complianceService = new ComplianceService(mailService, socketAccess);
 
   const routers: AppRouters = {
     health: createHealthRouter(new HealthController()),

@@ -133,6 +133,12 @@ export const PriceProposalDecisionSchema = z.object({
 });
 export type PriceProposalDecision = z.infer<typeof PriceProposalDecisionSchema>;
 
+export const PublicPriceDecisionSchema = z.object({
+  token: z.string().trim().min(16).max(200),
+  accept: z.boolean()
+});
+export type PublicPriceDecision = z.infer<typeof PublicPriceDecisionSchema>;
+
 export const ProposeBookingBodySchema = z
   .object({
     proposedStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

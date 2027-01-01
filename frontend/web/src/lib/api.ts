@@ -158,7 +158,7 @@ export type AdminBookingDetail = {
       finalCents: number;
       missingConfig: boolean;
     }>;
-    ancillaryFees: Array<{ id?: string; label: string; priceCents: number }>;
+    ancillaryFees: Array<{ id?: string; label: string; labelEn?: string; priceCents: number }>;
     ancillaryTotalCents: number;
     grandTotalCents: number | null;
   };
@@ -437,6 +437,8 @@ export const api = {
       rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
       summary: string;
       description: string;
+      descriptionEn?: string;
+      cancellationPolicyEn?: string;
       city: string;
       address: string | null;
       latitude: number | null;
@@ -466,7 +468,7 @@ export const api = {
   clearPublicEstablishment: () => request<{ ok: true }>("/public/establishments/choice", { method: "DELETE" }),
   adminEstablishmentImages: (id: string) =>
     request<Array<{ id: string; title: string | null; thumbUrl: string }>>(`/admin/establishments/${id}/images`),
-  publicAncillaryFees: () => request<Array<{ id: string; label: string; priceCents: number }>>("/public/ancillary-fees"),
+  publicAncillaryFees: () => request<Array<{ id: string; label: string; labelEn?: string; priceCents: number }>>("/public/ancillary-fees"),
   publicPortfolio: () =>
     request<
       Array<{
@@ -508,7 +510,7 @@ export const api = {
         promoCents: number;
         missingConfig: boolean;
       }>;
-      ancillaryFees: Array<{ id: string; label: string; priceCents: number }>;
+      ancillaryFees: Array<{ id: string; label: string; labelEn?: string; priceCents: number }>;
       ancillaryTotalCents: number;
       grandTotalCents: number | null;
     }>("/public/booking-pricing-preview", { method: "POST", body: JSON.stringify(payload) }),
@@ -690,6 +692,8 @@ export const api = {
         longitude: number | null;
         studioName: string;
         description: string;
+        descriptionEn?: string;
+        cancellationPolicyEn?: string;
         summary: string;
         coverMediaId: string | null;
         coverUrl: string | null;
@@ -721,6 +725,8 @@ export const api = {
       address: string;
       city: string;
       description: string;
+      descriptionEn?: string;
+      cancellationPolicyEn?: string;
       coverMediaId: string | null;
       rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
       isVisible: boolean;
@@ -754,6 +760,11 @@ export const api = {
     request<{ ok: true; priceProposalStatus: "ACCEPTED" | "REFUSED" }>(`/bookings/${id}/price-decision`, {
       method: "POST",
       body: JSON.stringify({ accept })
+    }),
+  decidePublicBookingPrice: (id: string, token: string, accept: boolean) =>
+    request<{ ok: true; priceProposalStatus: "ACCEPTED" | "REFUSED" }>(`/public/bookings/${id}/price-decision`, {
+      method: "POST",
+      body: JSON.stringify({ token, accept })
     }),
   reportListing: (establishmentId: string, reason: string) =>
     request<{ id: string }>(`/public/establishments/${establishmentId}/report`, {

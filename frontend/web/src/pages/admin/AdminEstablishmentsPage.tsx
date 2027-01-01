@@ -51,6 +51,8 @@ type EstablishmentRow = {
   partiesAllowed?: boolean | null;
   pmrAccessible?: boolean;
   cancellationPolicy?: string;
+  descriptionEn?: string;
+  cancellationPolicyEn?: string;
   depositCents?: number | null;
   depositReturnDays?: number | null;
   maxGuests: number;
@@ -1388,9 +1390,11 @@ export function AdminEstablishmentsPage() {
                   Ouvrir
                 </button>
               )}
+              {isAdmin || (row.publicationStatus !== "PUBLISHED" && row.publicationStatus !== "PENDING_WITHDRAWAL") ? (
               <button type="button" className="sdg-btn-danger" disabled={busy} onClick={() => void remove(row)}>
                 Supprimer
               </button>
+              ) : null}
             </div>
             </div>
             <EstablishmentOwners

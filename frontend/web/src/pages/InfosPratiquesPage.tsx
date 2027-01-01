@@ -1,5 +1,5 @@
 import React from "react";
-import { api, readApiError, type PublicSettings } from "../lib/api";
+import { api, type PublicSettings } from "../lib/api";
 import { useLocale } from "../lib/locale";
 
 function mapQuery(address: string) {
@@ -87,8 +87,8 @@ export function InfosPratiquesPage() {
       setErr(null);
       try {
         setSettings(await api.publicSettings());
-      } catch (e: unknown) {
-        setErr(readApiError(e).code || t("infos.loadFail"));
+      } catch {
+        setErr(t("infos.loadFail"));
       }
     })();
   }, [t]);

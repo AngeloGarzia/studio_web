@@ -97,8 +97,29 @@ function emptyToUndef(v: string | undefined): string | undefined {
   return t ? t : undefined;
 }
 
+/** Enregistre les envois en mémoire pendant les tests, sans SMTP. */
+const testOutbox: SendMailInput[] = [];
+
+class TestMailSender implements MailSender {
+  readonly enabled = true;
+  async send(input: SendMailInput): Promise<void> {
+    testOutbox.push(input);
+  }
+}
+
+export function getTestMailOutbox(): SendMailInput[] {
+  return testOutbox;
+}
+
+export function resetTestMailOutbox(): void {
+  testOutbox.length = 0;
+}
+
 export function createMailSender(): MailSender {
   const env = getEnv();
+  if (env.NODE_ENV === "test") {
+    return new TestMailSender();
+  }
   const host = emptyToUndef(env.MAIL_HOST);
   const user = emptyToUndef(env.MAIL_USERNAME);
   const pass = emptyToUndef(env.MAIL_PASSWORD);

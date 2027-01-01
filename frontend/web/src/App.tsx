@@ -14,6 +14,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { ChoosePasswordPage } from "./pages/ChoosePasswordPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ClientBookingsPage } from "./pages/ClientBookingsPage";
+import { PriceDecisionPage } from "./pages/PriceDecisionPage";
 import { ChatPage } from "./pages/ChatPage";
 
 const AdminCalendarPage = React.lazy(() =>
@@ -835,6 +836,7 @@ export function App() {
           <Route path="/portfolio" element={<PortfolioPage />} />
           <Route path="/connexion" element={<LoginPage />} />
           <Route path="/choisir-mot-de-passe" element={<ChoosePasswordPage />} />
+          <Route path="/decision-prix" element={<PriceDecisionPage />} />
           <Route path="/inscription" element={<RegisterPage />} />
 
           <Route

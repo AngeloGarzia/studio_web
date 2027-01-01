@@ -1,7 +1,9 @@
-/** Logement visible dans la vitrine : publié et marqué visible. */
+/** Logement visible dans la vitrine : publié, ou en attente de retrait validé par l’admin. */
+export const PUBLIC_PUBLICATION_STATUSES = ["PUBLISHED", "PENDING_WITHDRAWAL"] as const;
+
 export const PUBLIC_PUBLISHED_WHERE = {
   isVisible: true,
-  publicationStatus: "PUBLISHED" as const
+  publicationStatus: { in: [...PUBLIC_PUBLICATION_STATUSES] }
 };
 
 export const PUBLIC_SEASONAL_WHERE = {
@@ -18,3 +20,7 @@ export const CALENDAR_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 export const REMINDER_GAP_MS = 48 * 60 * 60 * 1000;
 export const BOOKING_RESPONSE_MS = 24 * 60 * 60 * 1000;
 export const BOOKING_REMIND_BEFORE_MS = 6 * 60 * 60 * 1000;
+
+export function isPublicPublicationStatus(status: string | null | undefined): boolean {
+  return status === "PUBLISHED" || status === "PENDING_WITHDRAWAL";
+}

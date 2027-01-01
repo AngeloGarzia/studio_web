@@ -1,5 +1,6 @@
 import React from "react";
 import { api, parseSocialLinks, readApiError, type AdminSettings, type SocialLink } from "../../lib/api";
+import { L2_COMMUNES } from "../../lib/communes";
 
 type SettingsForm = {
   studioName: string;
@@ -422,8 +423,7 @@ export function AdminSettingsPage() {
       setStatus("Enregistré.");
     } catch (e: unknown) {
       const parsed = readApiError(e);
-      const issue = parsed.issues[0] ? `${parsed.issues[0].path?.join(".")}: ${parsed.issues[0].message}` : null;
-      setStatus(`Erreur: ${issue ?? parsed.code ?? "UNKNOWN"}`);
+      setStatus(parsed.message || (parsed.code === "CITY_OUT_OF_SCOPE" ? "Commune hors périmètre." : "Erreur d’enregistrement."));
     }
   };
 
@@ -532,7 +532,12 @@ export function AdminSettingsPage() {
           </div>
           <div className="md:col-span-6">
             <label className="sdg-label">Ville</label>
-            <input className="sdg-input" value={model.city ?? ""} maxLength={80} onChange={(e) => setModel({ ...model, city: e.target.value })} />
+            <select className="sdg-input" value={model.city ?? ""} onChange={(e) => setModel({ ...model, city: e.target.value })}>
+              <option value="">Choisissez une commune</option>
+              {L2_COMMUNES.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
           </div>
           <div className="md:col-span-12">
             <label className="sdg-label">Adresse</label>
@@ -662,19 +667,6 @@ export function AdminSettingsPage() {
           </div>
 
           <div className="md:col-span-12 mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
-            <label className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white/60 p-3">
-              <input
-                className="mt-1 h-4 w-4 accent-water-600"
-                type="checkbox"
-                checked={!!model.bookingAutoConfirm}
-                onChange={(e) => setModel({ ...model, bookingAutoConfirm: e.target.checked })}
-              />
-              <span>
-                <span className="block text-sm font-extrabold text-slate-900">Auto-confirmation</span>
-                <span className="block text-sm text-slate-600">Confirme automatiquement les demandes (sinon: “PENDING”).</span>
-              </span>
-            </label>
-
             <label className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white/60 p-3">
               <input
                 className="mt-1 h-4 w-4 accent-water-600"

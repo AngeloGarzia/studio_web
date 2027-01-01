@@ -81,6 +81,8 @@ export const UpdateEstablishmentBodySchema = z.object({
   address: z.string().trim().max(300).optional(),
   city: z.string().trim().max(80).optional(),
   description: z.string().max(4000).optional(),
+  descriptionEn: z.string().max(4000).optional(),
+  cancellationPolicyEn: z.string().max(4000).optional(),
   coverMediaId: z.union([z.string().trim().min(1), z.null()]).optional(),
   rentalKind: RentalKindSchema.optional(),
   isVisible: z.boolean().optional(),

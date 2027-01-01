@@ -5,6 +5,7 @@ import { readPublicEstablishmentId } from "../shared/publicEstablishmentCookie.j
 import { runWithEstablishment } from "../shared/establishmentContext.js";
 import type { AuthedRequest } from "./auth.js";
 import { isManagerRole } from "../shared/roles.js";
+import { PUBLIC_PUBLISHED_WHERE } from "../shared/publicCatalog.js";
 
 async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
   const path = req.path || "";
@@ -14,7 +15,7 @@ async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
     const picked = readPublicEstablishmentId(req);
     if (picked) {
       const chosen = await prisma.establishment.findFirst({
-        where: { id: picked, isVisible: true },
+        where: { id: picked, ...PUBLIC_PUBLISHED_WHERE },
         select: { id: true }
       });
       if (chosen) return chosen.id;
@@ -55,10 +56,10 @@ async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
 
   const fallback =
     (await prisma.establishment.findFirst({
-      where: { isDefault: true, isVisible: true },
+      where: { isDefault: true, ...PUBLIC_PUBLISHED_WHERE },
       orderBy: { createdAt: "asc" }
     })) ??
-    (await prisma.establishment.findFirst({ where: { isVisible: true }, orderBy: { createdAt: "asc" } }));
+    (await prisma.establishment.findFirst({ where: PUBLIC_PUBLISHED_WHERE, orderBy: { createdAt: "asc" } }));
   if (!fallback) throw new AppError("NO_ESTABLISHMENT", 503);
   return fallback.id;
 }
@@ -72,6 +73,7 @@ export function establishmentContext(req: AuthedRequest, _res: Response, next: N
     path === "/public/establishments" ||
     path === "/public/monthly-establishments" ||
     path.startsWith("/public/establishments/by-slug/") ||
+    path.startsWith("/public/bookings/") ||
     /^\/public\/establishments\/[^/]+\/report$/.test(path) ||
     path === "/public/sitemap.xml" ||
     path === "/public/robots.txt" ||

@@ -74,7 +74,7 @@ export function LoginPage() {
       } else if (code === "INVALID_CREDENTIALS") {
         setError(t("login.invalid"));
       } else {
-        setError(code || t("login.error"));
+        setError(t("login.error"));
       }
     }
   };

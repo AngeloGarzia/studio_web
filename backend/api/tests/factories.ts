@@ -80,7 +80,7 @@ export async function createOwnerWithLodging(input: {
       isVisible: input.isVisible ?? true,
       publicationStatus: (input.isVisible ?? true) ? "PUBLISHED" : "HIDDEN",
       calendarUpdatedAt: new Date(),
-      settings: { create: { studioName: input.lodgingName, equipments: [] } }
+      settings: { create: { studioName: input.lodgingName, city: "Balaruc-les-Bains", equipments: [] } }
     }
   });
   const ownerProfile = await prisma.owner.create({
@@ -156,7 +156,7 @@ export async function seedVisibleEstablishment(name = "Logement public") {
       isVisible: true,
       publicationStatus: "PUBLISHED",
       calendarUpdatedAt: new Date(),
-      settings: { create: { studioName: name, equipments: [] } }
+      settings: { create: { studioName: name, city: "Balaruc-les-Bains", equipments: [] } }
     }
   });
 }
