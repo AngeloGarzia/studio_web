@@ -4,6 +4,7 @@ import { api, parseSocialLinks, readApiError, type AdminSettings, type SocialLin
 type SettingsForm = {
   studioName: string;
   heroPoints: string;
+  heroPointsEn: string;
   ownerName: string;
   address: string;
   city: string;
@@ -25,6 +26,7 @@ function formFromSettings(prev: SettingsForm, s: AdminSettings): SettingsForm {
     ...prev,
     studioName: s.studioName ?? prev.studioName,
     heroPoints: s.heroPoints ?? prev.heroPoints,
+    heroPointsEn: s.heroPointsEn ?? prev.heroPointsEn,
     ownerName: s.ownerName ?? "",
     address: s.address ?? "",
     city: s.city ?? "",
@@ -93,7 +95,7 @@ function OwnerCreateModal({
 
   const submit = async () => {
     if (!lastName.trim()) {
-      setError("Indique le nom du propriétaire.");
+      setError("Indiquez le nom du propriétaire.");
       return;
     }
     setError(null);
@@ -241,6 +243,8 @@ export function AdminSettingsPage() {
     studioName: "Studio des Grenadiers",
     heroPoints:
       "Réservations en direct propriétaire\nPrise de contact téléphonique\nContrat et bail envoyés par la poste\n100 % humain",
+    heroPointsEn:
+      "Direct bookings with the owner\nPhone contact\nContract and lease sent by post\n100% human",
     ownerName: "",
     address: "",
     city: "",
@@ -395,6 +399,7 @@ export function AdminSettingsPage() {
       await api.adminSaveSettings({
         studioName: String(model.studioName ?? "").trim() || "Studio des Grenadiers",
         heroPoints: String(model.heroPoints ?? ""),
+        heroPointsEn: String(model.heroPointsEn ?? ""),
         ownerName: String(model.ownerName ?? "").trim() || null,
         address: String(model.address ?? "").trim() || null,
         city: String(model.city ?? "").trim() || null,
@@ -446,6 +451,18 @@ export function AdminSettingsPage() {
               onChange={(e) => setModel({ ...model, heroPoints: e.target.value })}
             />
             <p className="mt-1 text-xs text-slate-500">Une ligne par point, affichés sur la page d’accueil du logement ouvert.</p>
+          </div>
+          <div className="md:col-span-12">
+            <label className="sdg-label" htmlFor="settings-hero-points-en">
+              Points sous le titre (anglais)
+            </label>
+            <textarea
+              id="settings-hero-points-en"
+              className="sdg-input min-h-28"
+              value={model.heroPointsEn ?? ""}
+              onChange={(e) => setModel({ ...model, heroPointsEn: e.target.value })}
+            />
+            <p className="mt-1 text-xs text-slate-500">Même liste, affichée lorsque le visiteur choisit l’anglais.</p>
           </div>
           <div className="md:col-span-6">
             <label className="sdg-label">Email public</label>
@@ -685,7 +702,7 @@ export function AdminSettingsPage() {
       <div className="sdg-card mt-6 p-4 md:p-5">
         <div className="text-sm font-extrabold tracking-tight text-slate-900">Frais annexes</div>
         <p className="mt-1 text-sm text-slate-600">
-          Chaque ligne s’ajoute au montant du séjour lors d’une demande de réservation (visiteur ou client connecté). Tu peux en
+          Chaque ligne s’ajoute au montant du séjour lors d’une demande de réservation (visiteur ou client connecté). Vous pouvez en
           créer ou modifier autant que nécessaire ; seules les lignes <span className="font-semibold">actives</span> sont facturées.
         </p>
 

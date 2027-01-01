@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 export type CatalogStayKind = "" | "CURE" | "VACATION";
 export type CatalogTravelers = "" | "1" | "2" | "3" | "4";
 
@@ -7,12 +9,13 @@ export type CatalogSearchCriteria = {
   departure: string;
   stayKind: CatalogStayKind;
   travelers: CatalogTravelers;
+  pmr: boolean;
 };
 
 const STORAGE_KEY = "sdg_catalog_search";
 
 export function emptyCatalogSearch(): CatalogSearchCriteria {
-  return { place: "", arrival: "", departure: "", stayKind: "", travelers: "" };
+  return { place: "", arrival: "", departure: "", stayKind: "", travelers: "", pmr: false };
 }
 
 function asStayKind(value: unknown): CatalogStayKind {
@@ -37,7 +40,8 @@ function normalizeCriteria(parsed: Partial<CatalogSearchCriteria>): CatalogSearc
     arrival: asYmd(parsed.arrival),
     departure: asYmd(parsed.departure),
     stayKind: asStayKind(parsed.stayKind),
-    travelers: asTravelers(parsed.travelers)
+    travelers: asTravelers(parsed.travelers),
+    pmr: parsed.pmr === true
   };
 }
 
@@ -63,7 +67,8 @@ export function catalogSearchFromParams(params: URLSearchParams): CatalogSearchC
     arrival: params.get("arrival") ?? "",
     departure: params.get("departure") ?? "",
     stayKind: (params.get("stayKind") ?? "") as CatalogStayKind,
-    travelers: (params.get("travelers") ?? "") as CatalogTravelers
+    travelers: (params.get("travelers") ?? "") as CatalogTravelers,
+    pmr: params.get("pmr") === "1"
   });
 }
 
@@ -74,6 +79,7 @@ export function catalogSearchToParams(criteria: CatalogSearchCriteria): URLSearc
   if (criteria.departure) params.set("departure", criteria.departure);
   if (criteria.stayKind) params.set("stayKind", criteria.stayKind);
   if (criteria.travelers) params.set("travelers", criteria.travelers);
+  if (criteria.pmr) params.set("pmr", "1");
   return params;
 }
 
@@ -84,7 +90,7 @@ export function catalogSearchQuery(criteria: CatalogSearchCriteria): string {
 }
 
 export function hasCatalogSearch(criteria: CatalogSearchCriteria): boolean {
-  return Boolean(criteria.place || criteria.arrival || criteria.departure || criteria.stayKind || criteria.travelers);
+  return Boolean(criteria.place || criteria.arrival || criteria.departure || criteria.stayKind || criteria.travelers || criteria.pmr);
 }
 
 export function readCatalogSearchPreferringUrl(params: URLSearchParams): CatalogSearchCriteria {
@@ -93,31 +99,31 @@ export function readCatalogSearchPreferringUrl(params: URLSearchParams): Catalog
   return readCatalogSearch();
 }
 
-export function catalogSearchError(criteria: CatalogSearchCriteria, todayYmd: string): string | null {
-  if (criteria.arrival && criteria.arrival < todayYmd) return "La date d’arrivée ne peut pas être dans le passé.";
-  if (!criteria.arrival && criteria.departure) return "Indique une date d’arrivée.";
-  if (criteria.arrival && !criteria.departure) return "Indique une date de départ.";
+export function catalogSearchError(criteria: CatalogSearchCriteria, todayYmd: string, locale: "fr" | "en" = "fr"): string | null {
+  if (criteria.arrival && criteria.arrival < todayYmd) return t("search.pastArrival", locale);
+  if (!criteria.arrival && criteria.departure) return t("search.needArrival", locale);
+  if (criteria.arrival && !criteria.departure) return t("search.needDeparture", locale);
   if (criteria.arrival && criteria.departure && !(criteria.departure > criteria.arrival)) {
-    return "La date de départ doit être après la date d’arrivée.";
+    return t("search.departureAfter", locale);
   }
   return null;
 }
 
-export function catalogSearchSummary(criteria: CatalogSearchCriteria): string | null {
+export function catalogSearchSummary(criteria: CatalogSearchCriteria, locale: "fr" | "en" = "fr"): string | null {
   const parts: string[] = [];
-  if (criteria.arrival && criteria.departure) parts.push(`du ${formatFr(criteria.arrival)} au ${formatFr(criteria.departure)}`);
-  else if (criteria.arrival) parts.push(`à partir du ${formatFr(criteria.arrival)}`);
+  if (criteria.arrival && criteria.departure) {
+    parts.push(t("search.fromTo", locale, { from: formatFr(criteria.arrival), to: formatFr(criteria.departure) }));
+  } else if (criteria.arrival) parts.push(t("search.from", locale, { from: formatFr(criteria.arrival) }));
   if (criteria.place) parts.push(criteria.place);
-  if (criteria.stayKind === "CURE") parts.push("cure (3 semaines)");
-  if (criteria.stayKind === "VACATION") parts.push("vacances");
-  if (criteria.travelers === "1") parts.push("1 voyageur");
-  if (criteria.travelers && criteria.travelers !== "1") parts.push(`${criteria.travelers} voyageurs`);
+  if (criteria.stayKind === "CURE") parts.push(t("search.cureShort", locale));
+  if (criteria.stayKind === "VACATION") parts.push(t("search.vacationShort", locale));
+  if (criteria.travelers === "1") parts.push(t("search.travelerOne", locale));
+  if (criteria.travelers && criteria.travelers !== "1") parts.push(t("search.travelersN", locale, { count: criteria.travelers }));
+  if (criteria.pmr) parts.push(t("search.pmrShort", locale));
   if (parts.length === 0) return null;
   const stayNote =
-    criteria.stayKind === "CURE" || criteria.stayKind === "VACATION"
-      ? " Le type de séjour est noté, sans filtrer le catalogue."
-      : "";
-  return `Recherche : ${parts.join(" · ")}.${stayNote}`;
+    criteria.stayKind === "CURE" || criteria.stayKind === "VACATION" ? t("search.stayNote", locale) : "";
+  return `${t("search.summary", locale, { parts: parts.join(" · ") })}${stayNote}`;
 }
 
 function formatFr(ymd: string): string {

@@ -631,7 +631,7 @@ export function AdminQuittancePage() {
             </p>
           ) : null}
           {amountsOk && dueCents === 0 && !bookingPlatform ? (
-            <p className="mt-4 text-sm font-semibold text-rose-700">Indique un loyer ou des charges supérieurs à zéro.</p>
+            <p className="mt-4 text-sm font-semibold text-rose-700">Indiquez un loyer ou des charges supérieurs à zéro.</p>
           ) : null}
 
           <div className="mt-5">
@@ -848,7 +848,7 @@ export function AdminQuittancePage() {
           </div>
         ) : (
           <p className="sdg-quittance-ui mt-8 text-sm text-slate-600">
-            {monthly ? "Indique le loyer du mois pour afficher la quittance." : "Choisis un séjour pour afficher la quittance."}
+            {monthly ? "Indiquez le loyer du mois pour afficher la quittance." : "Choisissez un séjour pour afficher la quittance."}
           </p>
         )}
       </article>

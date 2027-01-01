@@ -1,5 +1,6 @@
 import React from "react";
 import L from "leaflet";
+import { useLocale } from "../lib/locale";
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
@@ -36,6 +37,7 @@ const defaultIcon = L.icon({
 L.Marker.prototype.options.icon = defaultIcon;
 
 export function EstablishmentsMap({ establishments, choosingId, actionLabel, onSelect }: Props) {
+  const { t } = useLocale();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const mapRef = React.useRef<L.Map | null>(null);
   const markersRef = React.useRef<L.LayerGroup | null>(null);
@@ -94,7 +96,7 @@ export function EstablishmentsMap({ establishments, choosingId, actionLabel, onS
       const placeEl = popup.querySelector(".sdg-map-popup-place");
       if (placeEl) placeEl.textContent = place;
       const btn = popup.querySelector("button")!;
-      btn.textContent = choosingId === pin.id ? "Ouverture…" : actionLabel;
+      btn.textContent = choosingId === pin.id ? t("map.open") : actionLabel;
       btn.disabled = choosingId === pin.id;
       btn.addEventListener("click", () => onSelectRef.current(pin.id));
       marker.bindPopup(popup, { maxWidth: 260 });
@@ -110,13 +112,13 @@ export function EstablishmentsMap({ establishments, choosingId, actionLabel, onS
       map.setView(BALARUC, 12);
     }
     requestAnimationFrame(() => map.invalidateSize());
-  }, [pins, choosingId, actionLabel]);
+  }, [pins, choosingId, actionLabel, t]);
 
   if (pins.length === 0) return null;
 
   return (
     <div className="mb-6 overflow-hidden rounded-2xl border border-water-200/70 shadow-sm">
-      <div ref={containerRef} className="h-[280px] w-full md:h-[360px]" role="img" aria-label="Carte des établissements" />
+      <div ref={containerRef} className="h-[280px] w-full md:h-[360px]" role="img" aria-label={t("map.aria")} />
       <style>{`
         .sdg-map-popup { font-family: inherit; min-width: 160px; }
         .sdg-map-popup-title { font-weight: 800; font-size: 14px; color: #0f172a; }

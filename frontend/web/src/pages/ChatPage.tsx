@@ -2,6 +2,7 @@ import React from "react";
 import { io } from "socket.io-client";
 import { API_BASE, api, type ChatConversation, type ChatMessage } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { useLocale } from "../lib/locale";
 import { isManagerRole } from "../lib/roles";
 
 function AttentionMark({ className }: { className?: string }) {
@@ -18,7 +19,10 @@ function AttentionMark({ className }: { className?: string }) {
 
 export function ChatPage() {
   const { state } = useAuth();
+  const { locale, t } = useLocale();
   const me = state.status === "authed" ? state.me : null;
+  const managerView = Boolean(me && isManagerRole(me.role));
+  const dateLocale = locale === "en" && !managerView ? "en-GB" : "fr-FR";
   const [convs, setConvs] = React.useState<ChatConversation[]>([]);
   const [activeConvId, setActiveConvId] = React.useState<string | null>(null);
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
@@ -84,7 +88,7 @@ export function ChatPage() {
       for (const r of rooms) socket.emit("join", r);
     });
     socket.on("connect_error", () => {
-      setSocketError("La messagerie en direct n’a pas pu se connecter. Recharge la page ou reconnecte-toi.");
+      setSocketError(managerView ? "La messagerie en direct n’a pas pu se connecter. Rechargez la page ou reconnectez-vous." : t("chat.socket"));
     });
 
     socket.on("chat:new_message", (payload: { conversationId?: string; message?: ChatMessage }) => {
@@ -96,7 +100,7 @@ export function ChatPage() {
     return () => {
       socket.disconnect();
     };
-  }, [activeConvId, convs, me, refreshAdminConvs]);
+  }, [activeConvId, convs, managerView, me, refreshAdminConvs, t]);
 
   const send = async () => {
     if (!activeConvId || !body.trim()) return;
@@ -109,9 +113,17 @@ export function ChatPage() {
 
   return (
     <div className="sdg-container py-10">
-      <h1 className="sdg-title">Messagerie</h1>
-      <p className="sdg-subtitle mt-2">Pose tes questions, demande des infos, ou gère les conversations en admin.</p>
-      {lodgingName ? <p className="mt-2 text-sm font-semibold text-water-800">Logement : {lodgingName}</p> : null}
+      <h1 className="sdg-title">{managerView ? "Messagerie" : t("chat.title")}</h1>
+      <p className="sdg-subtitle mt-2">
+        {managerView
+          ? "Posez vos questions, demandez des infos, ou gérez les conversations en admin. Vous pourrez ensuite échanger vos coordonnées directes."
+          : t("chat.lead")}
+      </p>
+      {lodgingName ? (
+        <p className="mt-2 text-sm font-semibold text-water-800">
+          {managerView ? `Logement : ${lodgingName}` : t("chat.lodging", { name: lodgingName })}
+        </p>
+      ) : null}
       {socketError ? (
         <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{socketError}</div>
       ) : null}
@@ -154,9 +166,9 @@ export function ChatPage() {
 
           <div className={isManagerRole(state.me.role) ? "md:col-span-2" : ""}>
             <div className="flex items-center justify-between">
-              <div className="text-sm font-extrabold tracking-tight text-slate-900">Chat</div>
+              <div className="text-sm font-extrabold tracking-tight text-slate-900">{managerView ? "Chat" : t("chat.chat")}</div>
               <div className="text-xs font-semibold text-slate-500">
-                {activeConvId ? "Connecté" : "Choisis une conversation"}
+                {activeConvId ? (managerView ? "Connecté" : t("chat.connected")) : managerView ? "Choisissez une conversation" : t("chat.pick")}
               </div>
             </div>
 
@@ -171,22 +183,41 @@ export function ChatPage() {
                       }`}
                     >
                       <div className={`text-[12px] font-semibold ${mine ? "text-white/80" : "text-slate-500"}`}>
-                        {new Date(m.createdAt).toLocaleString("fr-FR")}
+                        {new Date(m.createdAt).toLocaleString(dateLocale)}
                       </div>
                       <div className="mt-1 whitespace-pre-wrap">{m.body}</div>
                     </div>
                   </div>
                 );
               })}
-              {messages.length === 0 && <div className="text-sm text-slate-600">Aucun message.</div>}
+              {messages.length === 0 && <div className="text-sm text-slate-600">{managerView ? "Aucun message." : t("chat.empty")}</div>}
             </div>
 
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <input className="sdg-input" value={body} onChange={(e) => setBody(e.target.value)} placeholder="Écrire un message…" />
+              <input
+                className="sdg-input"
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder={managerView ? "Écrire un message…" : t("chat.placeholder")}
+              />
               <button className="sdg-btn-primary sm:w-32" onClick={() => void send()}>
-                Envoyer
+                {managerView ? "Envoyer" : t("chat.send")}
               </button>
             </div>
+            {isManagerRole(state.me.role) && activeConvId ? (
+              <button
+                type="button"
+                className="sdg-btn-soft mt-2"
+                onClick={() => {
+                  const conv = convs.find((item) => item.id === activeConvId);
+                  const reason = window.prompt("Motif du signalement de ce locataire");
+                  if (!conv?.clientId || !reason?.trim()) return;
+                  void api.reportUser(conv.clientId, reason.trim()).catch(() => setSocketError("Le signalement n’a pas pu être envoyé."));
+                }}
+              >
+                Signaler ce locataire
+              </button>
+            ) : null}
           </div>
         </div>
       </div>

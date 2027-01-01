@@ -9,14 +9,49 @@ datasource db {
 
 enum UserRole {
   ADMIN
+  MANAGER
   OWNER
   CLIENT
+}
+
+enum UiLocale {
+  fr
+  en
 }
 
 enum BookingStatus {
   PENDING
   CONFIRMED
   CANCELLED
+  EXPIRED
+}
+
+enum PublicationStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+  PENDING_WITHDRAWAL
+  HIDDEN
+}
+
+enum SubscriptionStatus {
+  FREE
+  DUE
+  OVERDUE
+  HIDDEN
+}
+
+enum ReviewStatus {
+  PENDING
+  PUBLISHED
+  REJECTED
+}
+
+enum PriceProposalStatus {
+  NONE
+  PENDING
+  ACCEPTED
+  REFUSED
 }
 
 enum EstablishmentRentalKind {
@@ -42,6 +77,11 @@ model User {
   /** Compte créé via demande anonyme — activé seulement après le lien e-mail à usage unique. */
   isGuest Boolean @default(false)
 
+  /** Compte bloqué par l’admin après signalement. */
+  blockedAt DateTime?
+  /** Demande de suppression du compte et des données. */
+  deletionRequestedAt DateTime?
+
   /** Protection brute-force login. */
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
@@ -60,6 +100,8 @@ model User {
   firstName    String?
   lastName     String?
   phone        String?
+  /** Langue des e-mails destinés à ce compte (pages publiques FR/EN). */
+  preferredLocale UiLocale @default(fr)
   /** Adresse de résidence principale, saisie à l’ajout d’une réservation. */
   residenceAddress String?
 
@@ -75,6 +117,9 @@ model User {
   ownerProfile Owner?
   /** Fiche locataire liée à ce compte, s’il en a une. */
   tenantProfile MonthlyTenant?
+  reviews      Review[]
+  reportsMade  UserReport[] @relation("ReporterReports")
+  reportsReceived UserReport[] @relation("ReportedReports")
 }
 
 model Establishment {
@@ -110,7 +155,21 @@ model Establishment {
   /** Établissement vu par les visiteurs non connectés en admin. */
   isDefault Boolean  @default(false)
   /** Affiché sur l’accueil public (catalogue visiteurs). Les managers le voient toujours. */
-  isVisible Boolean  @default(true)
+  isVisible Boolean  @default(false)
+  /** Validation admin avant publication, et avant retrait. */
+  publicationStatus PublicationStatus @default(DRAFT)
+  /** Numéro d’enregistrement du meublé de tourisme, non bloquant. */
+  tourismRegistrationNumber String?
+  petsAllowed Boolean?
+  smokingAllowed Boolean?
+  partiesAllowed Boolean?
+  pmrAccessible Boolean @default(false)
+  cancellationPolicy String @default("")
+  depositCents Int?
+  depositReturnDays Int?
+  calendarUpdatedAt DateTime?
+  calendarReminderCount Int @default(0)
+  calendarReminderAt DateTime?
 
   members            EstablishmentMember[]
   activeFor          User[]                 @relation("UserActiveEstablishment")
@@ -127,6 +186,10 @@ model Establishment {
   quittances         Quittance[]
   /** Au moins un propriétaire. Un propriétaire peut n’être rattaché à aucun établissement. */
   owners             EstablishmentOwner[]
+  reviews            Review[]
+  listingReports     ListingReport[]
+  chargeRegularizations ChargeRegularization[]
+  rentalContracts    RentalContract[]
 }
 
 /** Personne propriétaire : 0 à n établissements. */
@@ -152,8 +215,12 @@ model Owner {
   userId String? @unique
   user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
+  /** Identité vérifiée par l’admin avant la première publication. */
+  identityVerifiedAt DateTime?
+
   establishments EstablishmentOwner[]
   quittances    QuittanceOwner[]
+  subscriptions OwnerSubscription[]
 }
 
 /** Lien propriétaire ↔ établissement. Un établissement n’est jamais laissé sans propriétaire. */
@@ -190,6 +257,7 @@ model MonthlyTenant {
   establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   receipts        RentReceipt[]
   quittances      QuittanceTenant[]
+  chargeRegularizations ChargeRegularization[]
 
   /** Compte de l’application, s’il en a un. */
   userId String? @unique
@@ -306,6 +374,14 @@ model Booking {
 
   notes       String?
   equipment   String?       // demande d'info équipement / besoins
+  /** Langue des e-mails envoyés au locataire pour cette demande. */
+  guestLocale UiLocale @default(fr)
+  guestCount  Int?
+  capacityOverflowRequested Boolean @default(false)
+  respondBy   DateTime?
+  reminderSentAt DateTime?
+  proposedPriceCents Int?
+  priceProposalStatus PriceProposalStatus @default(NONE)
   /** Site de location externe, si la réservation vient d’une plateforme. */
   platform    String?
   /** Capture liée à la plateforme (confirmation, reçu…). */
@@ -324,6 +400,8 @@ model Booking {
 
   /** Messages de chat créés avec la demande. Supprimés avec la réservation. */
   messages Message[]
+  contract RentalContract?
+  review   Review?
 }
 
 /** Frais annexes configurables par l’admin (ajoutés à chaque demande de réservation). */
@@ -455,6 +533,8 @@ model SiteSettings {
   studioName            String   @default("Studio des Grenadiers")
   /** Points sous le titre de l’accueil. Une ligne = un point. */
   heroPoints            String   @default("Réservations en direct propriétaire\nPrise de contact téléphonique\nContrat et bail envoyés par la poste\n100 % humain")
+  /** Même liste en anglais, affichée sur les pages publiques en anglais. */
+  heroPointsEn          String   @default("Direct bookings with the owner\nPhone contact\nContract and lease sent by post\n100% human")
   /** Nom affiché du propriétaire (infos pratiques publiques). */
   ownerName             String?
   address               String?
@@ -480,6 +560,91 @@ model SiteSettings {
 
   bookingAutoConfirm    Boolean  @default(false)
   maintenanceMode       Boolean  @default(false)
+}
+
+model OwnerSubscription {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ownerId String
+  owner   Owner  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  year    Int
+  status  SubscriptionStatus @default(FREE)
+  reminderCount Int @default(0)
+  reminderAt DateTime?
+
+  @@unique([ownerId, year])
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  rating  Int
+  body    String
+  status  ReviewStatus @default(PENDING)
+  ownerReply String?
+  ownerRepliedAt DateTime?
+
+  establishmentId String
+  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  authorId        String
+  author          User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  bookingId       String        @unique
+  booking         Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([establishmentId, status])
+}
+
+model UserReport {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  reason String
+  reporterId String
+  reporter   User   @relation("ReporterReports", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedId String
+  reported   User   @relation("ReportedReports", fields: [reportedId], references: [id], onDelete: Cascade)
+}
+
+model ListingReport {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  reason String
+  ownerContactedAt DateTime?
+  establishmentId String
+  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+}
+
+model ChargeRegularization {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  year Int
+  chargesDueCents Int
+  chargesPaidCents Int
+  notes String @default("")
+
+  establishmentId String
+  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  tenantId        String
+  tenant          MonthlyTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, year])
+}
+
+model RentalContract {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  bookingId String  @unique
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  establishmentId String
+  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  pdfBytes  Bytes
 }
 
 model AccessLog {

@@ -34,9 +34,11 @@ export interface BookingRepository {
     phone: string;
     isGuest: boolean;
     residenceAddress?: string | null;
+    preferredLocale?: "fr" | "en";
   }): Promise<User>;
   updateUser(id: string, data: Record<string, unknown>): Promise<User>;
   findSettings(): Promise<{ bookingAutoConfirm: boolean; minNights: number; maintenanceMode: boolean } | null>;
+  findLodgingCapacity(): Promise<{ maxGuests: number } | null>;
   createBooking(data: {
     userId: string;
     startDate: Date;
@@ -47,6 +49,10 @@ export interface BookingRepository {
     status: BookingStatus;
     ancillaryTotalCents: number;
     ancillarySnapshot: Prisma.InputJsonValue;
+    guestCount?: number | null;
+    capacityOverflowRequested?: boolean;
+    respondBy?: Date | null;
+    guestLocale?: "fr" | "en";
   }): Promise<Booking>;
   updateBooking(
     id: string,
@@ -79,6 +85,7 @@ export interface BookingRepository {
           lastName: string | null;
           phone: string | null;
           residenceAddress: string | null;
+          preferredLocale: "fr" | "en";
         };
       })
     | null
@@ -168,6 +175,7 @@ export class PrismaBookingRepository implements BookingRepository {
     phone: string;
     isGuest: boolean;
     residenceAddress?: string | null;
+    preferredLocale?: "fr" | "en";
   }) {
     return this.prisma.user.create({
       data: { ...data, role: "CLIENT" }
@@ -187,6 +195,13 @@ export class PrismaBookingRepository implements BookingRepository {
       : null;
   }
 
+  async findLodgingCapacity() {
+    return this.prisma.establishment.findUnique({
+      where: { id: currentEstablishmentId() },
+      select: { maxGuests: true }
+    });
+  }
+
   async createBooking(data: {
     userId: string;
     startDate: Date;
@@ -197,6 +212,10 @@ export class PrismaBookingRepository implements BookingRepository {
     status: BookingStatus;
     ancillaryTotalCents: number;
     ancillarySnapshot: Prisma.InputJsonValue;
+    guestCount?: number | null;
+    capacityOverflowRequested?: boolean;
+    respondBy?: Date | null;
+    guestLocale?: "fr" | "en";
   }) {
     try {
       return await this.prisma.booking.create({ data: { ...data, establishmentId: currentEstablishmentId() } });
@@ -344,7 +363,7 @@ export class PrismaBookingRepository implements BookingRepository {
       omit: { platformImage: true },
       include: {
         user: {
-          select: { id: true, email: true, profileName: true, firstName: true, lastName: true, phone: true, residenceAddress: true }
+          select: { id: true, email: true, profileName: true, firstName: true, lastName: true, phone: true, residenceAddress: true, preferredLocale: true }
         }
       }
     });

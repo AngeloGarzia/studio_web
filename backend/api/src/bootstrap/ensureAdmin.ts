@@ -27,6 +27,9 @@ export async function ensureAdmin(prisma: PrismaClient): Promise<void> {
         name: "Studio des Grenadiers",
         slug,
         isDefault: true,
+        isVisible: true,
+        publicationStatus: "PUBLISHED",
+        calendarUpdatedAt: new Date(),
         settings: { create: { studioName: "Studio des Grenadiers", equipments: [] } }
       }
     });

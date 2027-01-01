@@ -15,7 +15,8 @@ export const PublicEstablishmentQuerySchema = z.object({
   arrival: optionalYmd,
   departure: optionalYmd,
   travelers: z.enum(["1", "2", "3", "4"]).optional(),
-  stayKind: z.enum(["CURE", "VACATION"]).optional()
+  stayKind: z.enum(["CURE", "VACATION"]).optional(),
+  pmr: z.enum(["1", "true"]).optional()
 });
 export type PublicEstablishmentQuery = z.infer<typeof PublicEstablishmentQuerySchema>;
 
@@ -49,7 +50,7 @@ const AccountBodySchema = z.object({
   email: z.string().trim().email(),
   profileName: z.string().trim().max(120),
   phone: z.string().trim().max(40),
-  role: z.enum(["ADMIN", "OWNER", "CLIENT"]),
+  role: z.enum(["ADMIN", "MANAGER", "OWNER", "CLIENT"]),
   password: z.union([z.string().trim().min(10).max(128).regex(/[A-Za-z]/).regex(/[0-9]/), z.literal("")])
 });
 
@@ -87,7 +88,15 @@ export const UpdateEstablishmentBodySchema = z.object({
   tenantName: z.string().trim().max(200).nullable().optional(),
   tenantEmail: z.union([z.string().trim().email(), z.literal("")]).nullable().optional(),
   monthlyRentCents: z.number().int().nonnegative().max(100_000_000).optional(),
-  monthlyChargesCents: z.number().int().nonnegative().max(100_000_000).optional()
+  monthlyChargesCents: z.number().int().nonnegative().max(100_000_000).optional(),
+  tourismRegistrationNumber: z.string().trim().max(80).nullable().optional(),
+  petsAllowed: z.boolean().nullable().optional(),
+  smokingAllowed: z.boolean().nullable().optional(),
+  partiesAllowed: z.boolean().nullable().optional(),
+  pmrAccessible: z.boolean().optional(),
+  cancellationPolicy: z.string().max(4000).optional(),
+  depositCents: z.number().int().nonnegative().max(100_000_000).nullable().optional(),
+  depositReturnDays: z.number().int().min(0).max(365).nullable().optional()
 });
 export type UpdateEstablishmentBody = z.infer<typeof UpdateEstablishmentBodySchema>;
 
@@ -124,7 +133,7 @@ export const NewAccountSchema = z.object({
   email: z.string().trim().email(),
   profileName: z.string().trim().max(120),
   phone: z.string().trim().max(40),
-  role: z.enum(["ADMIN", "OWNER", "CLIENT"]),
+  role: z.enum(["ADMIN", "MANAGER", "OWNER", "CLIENT"]),
   /** Conservé vide pour le frontend existant. Un mot de passe fourni est refusé. */
   password: z.literal("").optional()
 });
@@ -150,6 +159,19 @@ export const SendAccountConfirmationBodySchema = z.object({
   password: z.literal("").optional()
 });
 export type SendAccountConfirmationBody = z.infer<typeof SendAccountConfirmationBodySchema>;
+
+export const CreateManagerBodySchema = z.object({
+  email: z.string().trim().email(),
+  profileName: z.string().trim().max(120).default(""),
+  phone: z.string().trim().max(40).default(""),
+  establishmentIds: z.array(z.string().trim().min(1)).min(1).max(50)
+});
+export type CreateManagerBody = z.infer<typeof CreateManagerBodySchema>;
+
+export const AssignManagerBodySchema = z.object({
+  establishmentIds: z.array(z.string().trim().min(1)).max(50)
+});
+export type AssignManagerBody = z.infer<typeof AssignManagerBodySchema>;
 
 export const QuittanceOccupantSchema = z.object({
   tenantId: z.string().trim().min(1),

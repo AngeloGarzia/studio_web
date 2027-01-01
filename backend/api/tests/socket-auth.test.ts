@@ -100,6 +100,7 @@ describe("Socket.io authentifié", () => {
         slug: "logement-chat",
         isDefault: true,
         isVisible: true,
+        publicationStatus: "PUBLISHED",
         settings: { create: { studioName: "Logement chat", equipments: [] } }
       }
     });
@@ -153,6 +154,7 @@ describe("Socket.io authentifié", () => {
         slug: "logement-admin-chat",
         isDefault: true,
         isVisible: true,
+        publicationStatus: "PUBLISHED",
         settings: { create: { studioName: "Logement admin chat", equipments: [] } }
       }
     });

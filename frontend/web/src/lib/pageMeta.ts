@@ -1,6 +1,11 @@
-const DEFAULT_TITLE = "balaruc.fr — Location de logements à Balaruc-les-Bains";
-const DEFAULT_DESCRIPTION =
-  "Avec balaruc.fr, trouvez ou proposez un logement à Balaruc-les-Bains sans intermédiaire, en toute confiance";
+import { detectLocale, t } from "./i18n";
+
+function defaultTitle() {
+  return t("meta.defaultTitle", detectLocale());
+}
+function defaultDescription() {
+  return t("meta.defaultDescription", detectLocale());
+}
 
 function upsertMeta(selector: string, attributes: Record<string, string>) {
   let node = document.head.querySelector(selector);
@@ -30,8 +35,8 @@ export function setPageMeta(input: { title: string; description: string; canonic
 
 export function resetPageMeta() {
   setPageMeta({
-    title: DEFAULT_TITLE,
-    description: DEFAULT_DESCRIPTION,
+    title: defaultTitle(),
+    description: defaultDescription(),
     canonical: "https://www.balaruc.fr/",
     image: "https://www.balaruc.fr/hero-balaruc.jpg"
   });

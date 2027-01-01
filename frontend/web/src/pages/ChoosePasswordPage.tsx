@@ -2,10 +2,12 @@ import React from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { useLocale } from "../lib/locale";
 
 export function ChoosePasswordPage() {
   const nav = useNavigate();
   const { refresh } = useAuth();
+  const { t } = useLocale();
   const [params] = useSearchParams();
   const token = params.get("token") ?? "";
   const [password, setPassword] = React.useState("");
@@ -16,15 +18,15 @@ export function ChoosePasswordPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) {
-      setError("Ce lien n’est pas valide. Demandez un nouvel e-mail de création de compte.");
+      setError(t("password.invalid"));
       return;
     }
     if (password.length < 10 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
-      setError("Le mot de passe doit faire au moins 10 caractères, avec une lettre et un chiffre.");
+      setError(t("password.rules"));
       return;
     }
     if (password !== confirm) {
-      setError("Les deux mots de passe ne sont pas identiques.");
+      setError(t("password.mismatch"));
       return;
     }
     setBusy(true);
@@ -37,10 +39,10 @@ export function ChoosePasswordPage() {
       nav("/");
     } catch (err: unknown) {
       const code = err && typeof err === "object" && "error" in err ? String((err as { error: unknown }).error) : "";
-      if (code === "TOKEN_EXPIRED") setError("Ce lien a expiré. Demandez un nouvel e-mail.");
-      else if (code === "TOKEN_INVALID") setError("Ce lien n’est plus valable. Demandez un nouvel e-mail.");
-      else if (code === "RATE_LIMITED") setError("Trop de tentatives. Attends quelques minutes puis réessaie.");
-      else setError("Le mot de passe n’a pas pu être enregistré.");
+      if (code === "TOKEN_EXPIRED") setError(t("password.expired"));
+      else if (code === "TOKEN_INVALID") setError(t("password.used"));
+      else if (code === "RATE_LIMITED") setError(t("login.rate"));
+      else setError(t("password.saveFail"));
     } finally {
       setBusy(false);
     }
@@ -48,12 +50,12 @@ export function ChoosePasswordPage() {
 
   return (
     <div className="sdg-container py-12">
-      <h1 className="sdg-title">Nouveau mot de passe</h1>
-      <p className="sdg-subtitle mt-2">Définis ton mot de passe via le lien reçu par e-mail.</p>
+      <h1 className="sdg-title">{t("password.title")}</h1>
+      <p className="sdg-subtitle mt-2">{t("password.lead")}</p>
       <div className="sdg-card mx-auto mt-6 max-w-md p-5">
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <div>
-            <label className="sdg-label">Nouveau mot de passe</label>
+            <label className="sdg-label">{t("password.new")}</label>
             <input
               className="sdg-input"
               value={password}
@@ -64,7 +66,7 @@ export function ChoosePasswordPage() {
             />
           </div>
           <div>
-            <label className="sdg-label">Confirmation</label>
+            <label className="sdg-label">{t("password.confirm")}</label>
             <input
               className="sdg-input"
               value={confirm}
@@ -76,7 +78,7 @@ export function ChoosePasswordPage() {
           </div>
           {error ? <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div> : null}
           <button className="sdg-btn-primary w-full" type="submit" disabled={busy}>
-            Enregistrer et se connecter
+            {t("password.submit")}
           </button>
         </form>
       </div>

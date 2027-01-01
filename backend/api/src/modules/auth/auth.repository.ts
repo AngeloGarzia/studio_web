@@ -13,6 +13,8 @@ export type AuthUserRow = Pick<
   | "failedLoginAttempts"
   | "lockedUntil"
   | "sessionVersion"
+  | "blockedAt"
+  | "preferredLocale"
 >;
 
 export interface AuthRepository {
@@ -24,12 +26,14 @@ export interface AuthRepository {
     profileName?: string | null;
     phone?: string | null;
     isGuest?: boolean;
+    preferredLocale?: "fr" | "en";
   }): Promise<AuthUserRow>;
   recordFailedLogin(id: string, failedLoginAttempts: number, lockedUntil: Date | null): Promise<void>;
   clearLoginFailures(id: string): Promise<void>;
   findByPasswordSetupHash(hash: string): Promise<(AuthUserRow & { passwordSetupExpires: Date | null }) | null>;
   setPasswordSetup(id: string, tokenHash: string, expires: Date): Promise<void>;
   completePasswordSetup(id: string, tokenHash: string, passwordHash: string): Promise<AuthUserRow | null>;
+  setPreferredLocale(id: string, locale: "fr" | "en"): Promise<void>;
 }
 
 const authUserSelect = {
@@ -43,7 +47,9 @@ const authUserSelect = {
   mustSetPassword: true,
   failedLoginAttempts: true,
   lockedUntil: true,
-  sessionVersion: true
+  sessionVersion: true,
+  blockedAt: true,
+  preferredLocale: true
 } as const;
 
 export class PrismaAuthRepository implements AuthRepository {
@@ -69,6 +75,7 @@ export class PrismaAuthRepository implements AuthRepository {
     profileName?: string | null;
     phone?: string | null;
     isGuest?: boolean;
+    preferredLocale?: "fr" | "en";
   }) {
     return this.prisma.user.create({
       data: {
@@ -76,6 +83,7 @@ export class PrismaAuthRepository implements AuthRepository {
         passwordHash: data.passwordHash,
         role: "CLIENT",
         isGuest: data.isGuest ?? false,
+        preferredLocale: data.preferredLocale ?? "fr",
         profileName: data.profileName ?? undefined,
         phone: data.phone ?? undefined
       },
@@ -134,5 +142,9 @@ export class PrismaAuthRepository implements AuthRepository {
     });
     if (consumed.count !== 1) return null;
     return this.findById(id);
+  }
+
+  async setPreferredLocale(id: string, locale: "fr" | "en") {
+    await this.prisma.user.update({ where: { id }, data: { preferredLocale: locale } });
   }
 }

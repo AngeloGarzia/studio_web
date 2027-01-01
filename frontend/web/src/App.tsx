@@ -2,7 +2,10 @@ import React from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { api } from "./lib/api";
-import { isAdminRole, isManagerRole } from "./lib/roles";
+import { LanguageSelector } from "./components/LanguageSelector";
+import { useLocale } from "./lib/locale";
+import { resetPageMeta } from "./lib/pageMeta";
+import { isAdminRole, isManagerRole, isMonthlyBackofficeRole } from "./lib/roles";
 
 import { HomePage } from "./pages/HomePage";
 import { InfosPratiquesPage } from "./pages/InfosPratiquesPage";
@@ -39,7 +42,8 @@ const AdminTenantsPage = React.lazy(() =>
 );
 
 function PageFallback() {
-  return <div className="sdg-hero">Chargement…</div>;
+  const { t } = useLocale();
+  return <div className="sdg-hero">{t("loading")}</div>;
 }
 
 function AttentionMark({ className }: { className?: string }) {
@@ -98,8 +102,19 @@ function BurgerIcon({ open }: { open: boolean }) {
 
 function Shell({ children }: { children: React.ReactNode }) {
   const { state, logout } = useAuth();
+  const { locale, t } = useLocale();
   const location = useLocation();
   const navigate = useNavigate();
+  const isManager = state.status === "authed" && isManagerRole(state.me.role);
+  const publicUi =
+    !location.pathname.startsWith("/admin") && !(isManager && location.pathname === "/chat");
+
+  React.useEffect(() => {
+    document.documentElement.lang = publicUi ? locale : "fr";
+    if (!publicUi) return;
+    if (location.pathname.startsWith("/logement/")) return;
+    resetPageMeta();
+  }, [publicUi, locale, location.pathname]);
   const [open, setOpen] = React.useState(false);
   const [mobileSheet, setMobileSheet] = React.useState<null | "plus" | "gestion">(null);
   const [burgerChatUnread, setBurgerChatUnread] = React.useState(false);
@@ -190,10 +205,17 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const burgerAttentionTitle = burgerChatUnread ? "Attention — message client non lu" : "";
 
-  const burgerAria =
-    open ? "Fermer le menu" : showBurgerAttention ? "Ouvrir le menu — message client non lu" : "Ouvrir le menu";
-
-  const isManager = state.status === "authed" && isManagerRole(state.me.role);
+  const burgerAria = open
+    ? publicUi
+      ? t("nav.closeMenu")
+      : "Fermer le menu"
+    : showBurgerAttention
+      ? publicUi
+        ? t("nav.openMenuUnread")
+        : "Ouvrir le menu — message client non lu"
+      : publicUi
+        ? t("nav.openMenu")
+        : "Ouvrir le menu";
 
   const greetFirstName =
     state.status === "authed"
@@ -294,55 +316,57 @@ function Shell({ children }: { children: React.ReactNode }) {
           </Link>
 
           {greetFirstName ? (
-            <span className="sdg-site-greeting">Bonjour, {greetFirstName}</span>
+            <span className="sdg-site-greeting">{publicUi ? t("nav.hello", { name: greetFirstName }) : `Bonjour, ${greetFirstName}`}</span>
           ) : !isManager ? (
             <button type="button" className="sdg-site-propose-mobile" onClick={proposeLodging}>
-              Proposer mon bien
+              {publicUi ? t("nav.propose") : "Proposer mon bien"}
             </button>
           ) : null}
 
-          <nav className="sdg-site-nav" aria-label="Navigation principale">
+          <nav className="sdg-site-nav" aria-label={publicUi ? t("nav.main") : "Navigation principale"}>
             <button
               type="button"
               className={`sdg-site-nav-link${location.pathname === "/" ? " sdg-site-nav-link-active" : ""}`}
               onClick={goCatalog}
             >
-              Accueil
+              {publicUi ? t("nav.home") : "Accueil"}
             </button>
             <button type="button" className="sdg-site-nav-link" onClick={() => goHomeSection("sdg-catalog")}>
-              Nos logements
+              {publicUi ? t("nav.lodgings") : "Nos logements"}
             </button>
             <button type="button" className="sdg-site-nav-link" onClick={() => goHomeSection("sdg-carte")}>
-              Carte
+              {publicUi ? t("nav.map") : "Carte"}
             </button>
             <NavLinkItem to="/infos-pratiques" onNavigate={() => setOpen(false)}>
-              Infos curistes
+              {publicUi ? t("nav.infos") : "Infos curistes"}
             </NavLinkItem>
             <NavLinkItem to="/portfolio" onNavigate={() => setOpen(false)}>
-              Portfolio
+              {publicUi ? t("nav.portfolio") : "Portfolio"}
             </NavLinkItem>
             <NavLinkItem to="/chat" onNavigate={() => setOpen(false)} badge={showBurgerAttention}>
-              Messages
+              {publicUi ? t("nav.messages") : "Messages"}
             </NavLinkItem>
             {state.status === "authed" && state.me.role === "CLIENT" ? (
               <NavLinkItem to="/mon-compte" onNavigate={() => setOpen(false)}>
-                Mes réservations
+                {publicUi ? t("nav.bookings") : "Mes réservations"}
               </NavLinkItem>
             ) : null}
           </nav>
 
+          {publicUi ? <LanguageSelector /> : null}
+
           <div className="sdg-site-actions">
             {state.status === "authed" ? (
               <button type="button" className="sdg-site-login" onClick={() => void logout()}>
-                Déconnexion
+                {publicUi ? t("nav.logout") : "Déconnexion"}
               </button>
             ) : (
               <Link className="sdg-site-login" to="/connexion">
-                Se connecter
+                {publicUi ? t("nav.login") : "Se connecter"}
               </Link>
             )}
             <button type="button" className="sdg-site-propose" onClick={proposeLodging}>
-              Proposer mon bien
+              {publicUi ? t("nav.propose") : "Proposer mon bien"}
             </button>
           </div>
         </div>
@@ -353,7 +377,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             className="fixed inset-0 z-[55] hidden bg-slate-900/35 md:block"
-            aria-label="Fermer le menu"
+            aria-label={publicUi ? t("nav.closeMenu") : "Fermer le menu"}
             onClick={() => setOpen(false)}
           />
           <nav
@@ -379,7 +403,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 className="sdg-nav-burger shrink-0 !h-10 !w-10 !shadow-none"
-                aria-label="Fermer le menu"
+                aria-label={publicUi ? t("nav.closeMenu") : "Fermer le menu"}
                 onClick={() => setOpen(false)}
               >
                 <BurgerIcon open />
@@ -388,16 +412,16 @@ function Shell({ children }: { children: React.ReactNode }) {
             <div className="border-t border-slate-200 px-4 py-4">
               <div className="flex flex-col gap-0.5">
                 <NavLinkItem to="/" onNavigate={() => setOpen(false)} end>
-                  Accueil
+                  {publicUi ? t("nav.home") : "Accueil"}
                 </NavLinkItem>
                 <button type="button" className="sdg-nav-link" onClick={() => goHomeSection("sdg-catalog")}>
-                  Nos logements
+                  {publicUi ? t("nav.lodgings") : "Nos logements"}
                 </button>
                 <button type="button" className="sdg-nav-link" onClick={() => goHomeSection("sdg-carte")}>
-                  Carte
+                  {publicUi ? t("nav.map") : "Carte"}
                 </button>
                 <button type="button" className="sdg-nav-link" onClick={goHowItWorks}>
-                  Comment ça marche
+                  {publicUi ? t("nav.how") : "Comment ça marche"}
                 </button>
                 <NavLinks state={state} chatUnread={showBurgerAttention} placement="drawer" onNavigate={() => setOpen(false)} />
               </div>
@@ -414,21 +438,25 @@ function Shell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             className="sdg-nav-sheet-overlay md:hidden"
-            aria-label="Fermer le menu"
+            aria-label={publicUi ? t("nav.closeMenu") : "Fermer le menu"}
             onClick={() => setMobileSheet(null)}
           />
-          <div className="sdg-nav-sheet md:hidden" role="dialog" aria-modal="true" aria-label={mobileSheet === "gestion" ? "Gestion" : "Plus"}>
+          <div className="sdg-nav-sheet md:hidden" role="dialog" aria-modal="true" aria-label={mobileSheet === "gestion" ? "Gestion" : publicUi ? t("nav.plus") : "Plus"}>
             <div className="sdg-nav-sheet-handle" aria-hidden />
-            <div className="sdg-nav-sheet-title">{mobileSheet === "gestion" ? "Gestion" : "Plus"}</div>
+            <div className="sdg-nav-sheet-title">{mobileSheet === "gestion" ? "Gestion" : publicUi ? t("nav.plus") : "Plus"}</div>
             <div className="flex flex-col gap-0.5">
               {mobileSheet === "gestion" ? (
                 <>
                   {sheetLink("/admin/etablissements", "Établissements")}
                   {sheetLink("/admin/utilisateurs", "Utilisateurs")}
                   {sheetLink("/admin/calendrier", "Calendrier")}
-                  {sheetLink("/admin/quittance", "Quittance")}
+                  {state.status === "authed" && isMonthlyBackofficeRole(state.me.role)
+                    ? sheetLink("/admin/quittance", "Quittance")
+                    : null}
                   {sheetLink("/admin/portfolio", "Médias")}
-                  {sheetLink("/admin/locataires", "Locataires")}
+                  {state.status === "authed" && isMonthlyBackofficeRole(state.me.role)
+                    ? sheetLink("/admin/locataires", "Locataires")
+                    : null}
                   {state.status === "authed" && isAdminRole(state.me.role)
                     ? sheetLink("/admin/acces", "Logs d’accès")
                     : null}
@@ -444,13 +472,13 @@ function Shell({ children }: { children: React.ReactNode }) {
                       goHowItWorks();
                     }}
                   >
-                    Comment ça marche
+                    {publicUi ? t("nav.how") : "Comment ça marche"}
                   </button>
-                  {sheetLink("/infos-pratiques", "Infos curistes")}
-                  {sheetLink("/portfolio", "Portfolio")}
+                  {sheetLink("/infos-pratiques", publicUi ? t("nav.infos") : "Infos curistes")}
+                  {sheetLink("/portfolio", publicUi ? t("nav.portfolio") : "Portfolio")}
                   {!isManager ? (
                     <button type="button" className="sdg-nav-link" onClick={proposeLodging}>
-                      Proposer mon bien
+                      {publicUi ? t("nav.propose") : "Proposer mon bien"}
                     </button>
                   ) : null}
                   {state.status === "authed" ? (
@@ -464,11 +492,11 @@ function Shell({ children }: { children: React.ReactNode }) {
                           void logout();
                         }}
                       >
-                        Déconnexion
+                        {publicUi ? t("nav.logout") : "Déconnexion"}
                       </button>
                     </>
                   ) : (
-                    sheetLink("/inscription", "Créer un compte")
+                    sheetLink("/inscription", publicUi ? t("nav.createAccount") : "Créer un compte")
                   )}
                 </>
               )}
@@ -479,21 +507,21 @@ function Shell({ children }: { children: React.ReactNode }) {
 
       <nav className="sdg-nav-bottom md:hidden" aria-label="Navigation">
         <div className="sdg-nav-tabs">
-          {mobileTab("Logements", "home", tabActive("/"), goTab("/"))}
+          {mobileTab(publicUi ? t("nav.lodgingsTab") : "Logements", "home", tabActive("/"), goTab("/"))}
           {isManager
             ? mobileTab("Calendrier", "calendar", tabActive("/admin/calendrier"), goTab("/admin/calendrier"))
             : isClient
-              ? mobileTab("Réservations", "ticket", tabActive("/mon-compte"), goTab("/mon-compte"))
-              : mobileTab("Infos", "info", tabActive("/infos-pratiques"), goTab("/infos-pratiques"))}
-          {mobileTab("Messages", "chat", tabActive("/chat"), goTab("/chat"), showBurgerAttention)}
+              ? mobileTab(publicUi ? t("nav.reservations") : "Réservations", "ticket", tabActive("/mon-compte"), goTab("/mon-compte"))
+              : mobileTab(publicUi ? t("nav.infosShort") : "Infos", "info", tabActive("/infos-pratiques"), goTab("/infos-pratiques"))}
+          {mobileTab(publicUi ? t("nav.messages") : "Messages", "chat", tabActive("/chat"), goTab("/chat"), showBurgerAttention)}
           {isManager
             ? mobileTab("Gestion", "grid", mobileSheet === "gestion" || location.pathname.startsWith("/admin/"), () =>
                 setMobileSheet(mobileSheet === "gestion" ? null : "gestion")
               )
             : isClient
               ? null
-              : mobileTab("Connexion", "user", tabActive("/connexion"), goTab("/connexion"))}
-          {mobileTab("Plus", "menu", mobileSheet === "plus", () =>
+              : mobileTab(publicUi ? t("nav.loginShort") : "Connexion", "user", tabActive("/connexion"), goTab("/connexion"))}
+          {mobileTab(publicUi ? t("nav.plus") : "Plus", "menu", mobileSheet === "plus", () =>
             setMobileSheet(mobileSheet === "plus" ? null : "plus")
           )}
         </div>
@@ -572,9 +600,9 @@ function NavLinkItem({
 
 const OWNER_NAV = [
   { to: "/admin/calendrier", label: "Calendrier" },
-  { to: "/admin/quittance", label: "Quittance" },
+  { to: "/admin/quittance", label: "Quittance", monthly: true },
   { to: "/admin/portfolio", label: "Médias" },
-  { to: "/admin/locataires", label: "Locataire" }
+  { to: "/admin/locataires", label: "Locataire", monthly: true }
 ] as const;
 
 function pathIsOwnerSection(pathname: string) {
@@ -583,6 +611,10 @@ function pathIsOwnerSection(pathname: string) {
 
 function OwnerNavGroup({ onNavigate, placement }: { onNavigate: () => void; placement: "drawer" | "bar" }) {
   const location = useLocation();
+  const { state } = useAuth();
+  const items = OWNER_NAV.filter(
+    (item) => !("monthly" in item && item.monthly) || (state.status === "authed" && isMonthlyBackofficeRole(state.me.role))
+  );
   const sectionActive = pathIsOwnerSection(location.pathname);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = React.useState(placement === "drawer" && sectionActive);
@@ -636,7 +668,7 @@ function OwnerNavGroup({ onNavigate, placement }: { onNavigate: () => void; plac
       </button>
       {expanded && placement === "drawer" ? (
         <div id={`sdg-owner-nav-${placement}`} className="sdg-nav-sub ml-3 border-l border-slate-200 pl-1">
-          {OWNER_NAV.map((item) => (
+          {items.map((item) => (
             <NavLinkItem key={item.to} to={item.to} onNavigate={close}>
               {item.label}
             </NavLinkItem>
@@ -645,7 +677,7 @@ function OwnerNavGroup({ onNavigate, placement }: { onNavigate: () => void; plac
       ) : null}
       {expanded && placement === "bar" ? (
         <div id={`sdg-owner-nav-${placement}`} className="sdg-nav-owner-panel" role="menu">
-          {OWNER_NAV.map((item) => (
+          {items.map((item) => (
             <NavLinkItem key={item.to} to={item.to} onNavigate={close}>
               {item.label}
             </NavLinkItem>
@@ -667,20 +699,23 @@ function NavLinks({
   chatUnread?: boolean;
   placement: "drawer" | "bar";
 }) {
+  const { t } = useLocale();
+  const location = useLocation();
+  const publicUi = !location.pathname.startsWith("/admin");
   return (
     <>
       <NavLinkItem to="/infos-pratiques" onNavigate={onNavigate}>
-        {placement === "bar" ? "Infos" : "Infos curistes"}
+        {placement === "bar" ? (publicUi ? t("nav.infosShort") : "Infos") : publicUi ? t("nav.infos") : "Infos curistes"}
       </NavLinkItem>
       <NavLinkItem to="/portfolio" onNavigate={onNavigate}>
-        Portfolio
+        {publicUi ? t("nav.portfolio") : "Portfolio"}
       </NavLinkItem>
       <NavLinkItem to="/chat" onNavigate={onNavigate} badge={chatUnread}>
-        Messages
+        {publicUi ? t("nav.messages") : "Messages"}
       </NavLinkItem>
       {state.status === "authed" && state.me.role === "CLIENT" && (
         <NavLinkItem to="/mon-compte" onNavigate={onNavigate}>
-          Mes réservations
+          {publicUi ? t("nav.bookings") : "Mes réservations"}
         </NavLinkItem>
       )}
       {state.status === "authed" && isManagerRole(state.me.role) && (
@@ -717,18 +752,21 @@ function AuthActions({
   onNavigate: () => void;
   layout?: "stack" | "bar";
 }) {
+  const { t } = useLocale();
+  const location = useLocation();
+  const publicUi = !location.pathname.startsWith("/admin");
   if (layout === "bar") {
     if (state.status === "authed") {
       return (
         <button type="button" className="sdg-nav-link sdg-nav-bar-btn" onClick={() => void onLogout()}>
-          Déconnexion
+          {publicUi ? t("nav.logout") : "Déconnexion"}
         </button>
       );
     }
     return (
       <>
         <Link className="sdg-nav-link" to="/connexion" onClick={onNavigate}>
-          Connexion
+          {publicUi ? t("nav.loginShort") : "Connexion"}
         </Link>
       </>
     );
@@ -739,7 +777,7 @@ function AuthActions({
       <div className="flex flex-col gap-3">
         <div className="sdg-nav-user">{state.me.email}</div>
         <button type="button" className="sdg-btn-soft w-full" onClick={() => void onLogout()}>
-          Déconnexion
+          {publicUi ? t("nav.logout") : "Déconnexion"}
         </button>
       </div>
     );
@@ -748,7 +786,7 @@ function AuthActions({
   return (
     <div className="flex flex-col gap-2">
       <Link className="sdg-btn-primary w-full" to="/connexion" onClick={onNavigate}>
-        Connexion
+        {publicUi ? t("nav.loginShort") : "Connexion"}
       </Link>
     </div>
   );
@@ -775,6 +813,14 @@ function RequireSuperAdmin({ children }: { children: React.ReactNode }) {
   if (state.status === "loading") return <PageFallback />;
   if (state.status !== "authed") return <Navigate to="/connexion" replace />;
   if (!isAdminRole(state.me.role)) return <Navigate to="/" replace />;
+  return <React.Suspense fallback={<PageFallback />}>{children}</React.Suspense>;
+}
+
+function RequireMonthlyBackoffice({ children }: { children: React.ReactNode }) {
+  const { state } = useAuth();
+  if (state.status === "loading") return <PageFallback />;
+  if (state.status !== "authed") return <Navigate to="/connexion" replace />;
+  if (!isMonthlyBackofficeRole(state.me.role)) return <Navigate to="/" replace />;
   return <React.Suspense fallback={<PageFallback />}>{children}</React.Suspense>;
 }
 
@@ -835,9 +881,9 @@ export function App() {
           <Route
             path="/admin/quittance"
             element={
-              <RequireAdmin>
+              <RequireMonthlyBackoffice>
                 <AdminQuittancePage />
-              </RequireAdmin>
+              </RequireMonthlyBackoffice>
             }
           />
           <Route
@@ -851,9 +897,9 @@ export function App() {
           <Route
             path="/admin/locataires"
             element={
-              <RequireAdmin>
+              <RequireMonthlyBackoffice>
                 <AdminTenantsPage />
-              </RequireAdmin>
+              </RequireMonthlyBackoffice>
             }
           />
           <Route

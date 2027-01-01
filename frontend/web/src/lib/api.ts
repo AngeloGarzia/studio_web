@@ -2,6 +2,7 @@
 // Dev: chemin relatif + proxy Vite (`/api` -> backend).
 // Prod (front/back séparés): définir VITE_API_URL = origine de l’API, sans slash final.
 import type { AppRole } from "./roles";
+import { detectLocale } from "./i18n";
 
 function normalizeApiOrigin(raw: unknown): string {
   if (typeof raw !== "string") return "";
@@ -70,6 +71,7 @@ export function parseSocialLinks(raw: unknown): SocialLink[] {
 export type PublicSettings = {
   studioName: string;
   heroPoints: string;
+  heroPointsEn: string;
   ownerName: string | null;
   address: string | null;
   city: string | null;
@@ -105,7 +107,7 @@ export type PublicCalendar = {
   }>;
 };
 
-export type BookingStatus = "PENDING" | "CONFIRMED" | "CANCELLED";
+export type BookingStatus = "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
 
 export type ClientBooking = {
   id: string;
@@ -114,6 +116,8 @@ export type ClientBooking = {
   status: BookingStatus;
   notes: string | null;
   equipment: string | null;
+  proposedPriceCents?: number | null;
+  priceProposalStatus?: "NONE" | "PENDING" | "ACCEPTED" | "REFUSED" | null;
 };
 
 export type AdminBooking = ClientBooking & {
@@ -210,6 +214,7 @@ export type ChatMessage = {
 export type AdminSettingsPayload = {
   studioName?: string;
   heroPoints?: string;
+  heroPointsEn?: string;
   ownerName?: string | null;
   address?: string | null;
   city?: string | null;
@@ -265,11 +270,20 @@ export type DirectoryTenant = {
   user: Omit<DirectoryAccount, "isGuest"> | null;
 };
 
+export type DirectoryManager = {
+  id: string;
+  email: string;
+  profileName: string;
+  phone: string;
+  establishments: Array<{ id: string; name: string }>;
+};
+
 export type DirectoryPayload = {
   owners: DirectoryOwner[];
   tenants: DirectoryTenant[];
   users: DirectoryAccount[];
   establishments: Array<{ id: string; name: string }>;
+  managers?: DirectoryManager[];
   mail?: { ok: true; to: string } | { ok: false; error: string };
 };
 
@@ -301,6 +315,7 @@ async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      "X-Locale": detectLocale(),
       ...(init?.headers ?? {})
     },
     credentials: "include"
@@ -327,6 +342,7 @@ async function request<T = unknown>(path: string, init?: RequestInit): Promise<T
     ...init,
     headers: {
       "Content-Type": "application/json",
+      "X-Locale": detectLocale(),
       ...(init?.headers ?? {})
     },
     credentials: "include"
@@ -341,6 +357,8 @@ export const api = {
   publicPing: () => request<{ ok: boolean }>("/public/ping", { method: "POST" }),
 
   me: () => request<{ id: string; email: string; role: AppRole; profileName?: string; phone?: string }>("/me"),
+  savePreferredLocale: (locale: "fr" | "en") =>
+    request<{ ok: true }>("/me/locale", { method: "PUT", body: JSON.stringify({ locale }) }),
   login: (email: string, password: string) => request("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   setupPassword: (token: string, password: string) =>
     request("/auth/setup-password", { method: "POST", body: JSON.stringify({ token, password }) }),
@@ -360,6 +378,7 @@ export const api = {
     departure?: string;
     travelers?: string;
     stayKind?: string;
+    pmr?: string;
   }) => {
     const params = new URLSearchParams();
     if (query?.place) params.set("place", query.place);
@@ -367,8 +386,31 @@ export const api = {
     if (query?.departure) params.set("departure", query.departure);
     if (query?.travelers) params.set("travelers", query.travelers);
     if (query?.stayKind) params.set("stayKind", query.stayKind);
+    if (query?.pmr) params.set("pmr", query.pmr);
     const suffix = params.toString();
     return request<
+      Array<{
+        id: string;
+        slug: string;
+        name: string;
+        rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
+        summary: string;
+        city: string;
+        address: string | null;
+        latitude: number | null;
+        longitude: number | null;
+        surfaceM2: number | null;
+        maxGuests: number;
+        pmrAccessible?: boolean;
+        equipments: string[];
+        priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null;
+        coverUrl: string | null;
+        ringImages: string[];
+      }>
+    >(`/public/establishments${suffix ? `?${suffix}` : ""}`);
+  },
+  publicMonthlyEstablishments: () =>
+    request<
       Array<{
         id: string;
         slug: string;
@@ -386,8 +428,7 @@ export const api = {
         coverUrl: string | null;
         ringImages: string[];
       }>
-    >(`/public/establishments${suffix ? `?${suffix}` : ""}`);
-  },
+    >("/public/monthly-establishments"),
   publicEstablishmentBySlug: (slug: string) =>
     request<{
       id: string;
@@ -402,6 +443,18 @@ export const api = {
       longitude: number | null;
       surfaceM2: number | null;
       maxGuests: number;
+      pmrAccessible?: boolean;
+      petsAllowed?: boolean | null;
+      smokingAllowed?: boolean | null;
+      partiesAllowed?: boolean | null;
+      cancellationPolicy?: string;
+      depositCents?: number | null;
+      depositReturnDays?: number | null;
+      tourismRegistrationNumber?: string | null;
+      minNights?: number;
+      checkInTime?: string | null;
+      checkOutTime?: string | null;
+      reviews?: Array<{ rating: number; body: string; ownerReply: string | null; createdAt: string }>;
       equipments: string[];
       priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null;
       coverUrl: string | null;
@@ -459,7 +512,7 @@ export const api = {
       ancillaryTotalCents: number;
       grandTotalCents: number | null;
     }>("/public/booking-pricing-preview", { method: "POST", body: JSON.stringify(payload) }),
-  publicBookingRequest: (payload: { startDate: string; endDate: string; name?: string; email?: string; phone?: string; notes?: string; equipment?: string }) =>
+  publicBookingRequest: (payload: { startDate: string; endDate: string; name?: string; email?: string; phone?: string; notes?: string; equipment?: string; guestCount?: number; capacityOverflowRequested?: boolean; locale?: "fr" | "en" }) =>
     request("/public/booking-request", { method: "POST", body: JSON.stringify(payload) }),
   publicCalendar: (from?: string, to?: string) => {
     const q = new URLSearchParams();
@@ -476,7 +529,7 @@ export const api = {
     return request<PublicCalendar>(`/admin/calendar${qs ? `?${qs}` : ""}`);
   },
 
-  createBooking: (payload: { startDate: string; endDate: string; notes?: string; equipment?: string }) =>
+  createBooking: (payload: { startDate: string; endDate: string; notes?: string; equipment?: string; guestCount?: number; capacityOverflowRequested?: boolean; locale?: "fr" | "en" }) =>
     request("/bookings", { method: "POST", body: JSON.stringify(payload) }),
   myBookings: () => request<ClientBooking[]>("/bookings/me"),
 
@@ -642,6 +695,15 @@ export const api = {
         coverUrl: string | null;
         ringImages: string[];
         isVisible: boolean;
+        publicationStatus?: string;
+        tourismRegistrationNumber?: string | null;
+        petsAllowed?: boolean | null;
+        smokingAllowed?: boolean | null;
+        partiesAllowed?: boolean | null;
+        pmrAccessible?: boolean;
+        cancellationPolicy?: string;
+        depositCents?: number | null;
+        depositReturnDays?: number | null;
         maxGuests: number;
         slug: string;
         active: boolean;
@@ -667,8 +729,82 @@ export const api = {
       tenantEmail: string | null;
       monthlyRentCents: number;
       monthlyChargesCents: number;
+      tourismRegistrationNumber?: string | null;
+      petsAllowed?: boolean | null;
+      smokingAllowed?: boolean | null;
+      partiesAllowed?: boolean | null;
+      pmrAccessible?: boolean;
+      cancellationPolicy?: string;
+      depositCents?: number | null;
+      depositReturnDays?: number | null;
     }>
   ) => request(`/admin/establishments/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  adminRequestPublication: (id: string) =>
+    request(`/admin/establishments/${id}/publication-request`, { method: "POST" }),
+  adminPublishEstablishment: (id: string) => request(`/admin/establishments/${id}/publish`, { method: "POST" }),
+  adminRequestWithdrawal: (id: string) => request(`/admin/establishments/${id}/withdraw-request`, { method: "POST" }),
+  adminApproveWithdrawal: (id: string) => request(`/admin/establishments/${id}/withdraw`, { method: "POST" }),
+  adminVerifyOwnerIdentity: (ownerId: string) =>
+    request(`/admin/directory/owners/${ownerId}/verify-identity`, { method: "POST" }),
+  requestAccountDeletion: () => request("/me/deletion-request", { method: "POST" }),
+  bookingContractUrl: (id: string) => apiUrl(`/bookings/${id}/contract`),
+  createReview: (payload: { bookingId: string; rating: number; body: string }) =>
+    request<{ id: string; status: string }>("/reviews", { method: "POST", body: JSON.stringify(payload) }),
+  decideBookingPrice: (id: string, accept: boolean) =>
+    request<{ ok: true; priceProposalStatus: "ACCEPTED" | "REFUSED" }>(`/bookings/${id}/price-decision`, {
+      method: "POST",
+      body: JSON.stringify({ accept })
+    }),
+  reportListing: (establishmentId: string, reason: string) =>
+    request<{ id: string }>(`/public/establishments/${establishmentId}/report`, {
+      method: "POST",
+      body: JSON.stringify({ reason })
+    }),
+  reportUser: (userId: string, reason: string) =>
+    request<{ id: string }>(`/reports/users/${userId}`, { method: "POST", body: JSON.stringify({ reason }) }),
+  adminPendingReviews: () =>
+    request<Array<{ id: string; rating: number; body: string; establishment: { name: string }; author: { email: string } }>>(
+      "/admin/reviews"
+    ),
+  adminPublishedReviews: () =>
+    request<Array<{ id: string; rating: number; body: string; ownerReply: string | null; establishment: { name: string } }>>(
+      "/admin/reviews/published"
+    ),
+  adminModerateReview: (id: string, status: "PUBLISHED" | "REJECTED") =>
+    request(`/admin/reviews/${id}/moderate`, { method: "POST", body: JSON.stringify({ status }) }),
+  adminReplyReview: (id: string, reply: string) =>
+    request(`/admin/reviews/${id}/reply`, { method: "POST", body: JSON.stringify({ reply }) }),
+  adminListingReports: () =>
+    request<Array<{ id: string; reason: string; ownerContactedAt: string | null; establishment: { name: string } }>>(
+      "/admin/listing-reports"
+    ),
+  adminMarkListingContacted: (id: string) => request(`/admin/listing-reports/${id}/contacted`, { method: "POST" }),
+  adminHideReportedListing: (id: string) => request(`/admin/listing-reports/${id}/hide`, { method: "POST" }),
+  adminUserReports: () =>
+    request<
+      Array<{
+        id: string;
+        reason: string;
+        reported: { id: string; email: string; profileName: string | null; blockedAt: string | null };
+      }>
+    >("/admin/user-reports"),
+  adminBlockUser: (id: string) => request(`/admin/users/${id}/block`, { method: "POST" }),
+  adminDeletionRequests: () =>
+    request<Array<{ id: string; email: string; profileName: string | null; deletionRequestedAt: string }>>(
+      "/admin/deletion-requests"
+    ),
+  adminCompleteDeletion: (id: string) => request(`/admin/users/${id}/delete-data`, { method: "POST" }),
+  adminProposeBookingPrice: (id: string, payload: { proposedPriceCents: number; message: string }) =>
+    request(`/admin/bookings/${id}/price-proposal`, { method: "POST", body: JSON.stringify(payload) }),
+  adminSaveChargeRegularization: (
+    establishmentId: string,
+    tenantId: string,
+    payload: { year: number; chargesDueCents: number; chargesPaidCents: number; notes?: string }
+  ) =>
+    request(`/admin/establishments/${establishmentId}/tenants/${tenantId}/charges`, {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
   adminDeleteEstablishment: (id: string) => request<{ ok: true }>(`/admin/establishments/${id}`, { method: "DELETE" }),
   adminActivateEstablishment: (id: string) =>
     request<{ ok: true; id: string }>(`/admin/establishments/${id}/activate`, { method: "POST" }),
@@ -731,6 +867,13 @@ export const api = {
     request<{ hasSignature: false }>(`/admin/directory/owners/${ownerId}/signature`, { method: "DELETE" }),
   adminUpdateDirectoryTenant: (tenantId: string, payload: DirectoryTenantPayload) =>
     request<DirectoryPayload>(`/admin/directory/tenants/${tenantId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  adminCreateManager: (payload: { email: string; profileName: string; phone: string; establishmentIds: string[] }) =>
+    request<DirectoryPayload>("/admin/managers", { method: "POST", body: JSON.stringify(payload) }),
+  adminAssignManager: (managerId: string, establishmentIds: string[]) =>
+    request<DirectoryPayload>(`/admin/managers/${managerId}/establishments`, {
+      method: "PUT",
+      body: JSON.stringify({ establishmentIds })
+    }),
   adminCreateDirectoryOwner: (payload: {
     firstName: string;
     lastName: string;

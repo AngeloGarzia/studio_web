@@ -13,6 +13,15 @@ export type EditableEstablishment = {
   coverMediaId: string | null;
   isVisible: boolean;
   maxGuests: number;
+  publicationStatus?: string;
+  tourismRegistrationNumber?: string | null;
+  petsAllowed?: boolean | null;
+  smokingAllowed?: boolean | null;
+  partiesAllowed?: boolean | null;
+  pmrAccessible?: boolean;
+  cancellationPolicy?: string;
+  depositCents?: number | null;
+  depositReturnDays?: number | null;
 };
 
 type RentalKind = EditableEstablishment["rentalKind"];
@@ -29,7 +38,7 @@ function parseEuroToCents(raw: string): number | null {
 
 function messageOf(e: unknown) {
   const code = e && typeof e === "object" && "error" in e ? String((e as { error: unknown }).error) : "Erreur";
-  if (code === "COVER_NOT_FOUND") return "Choisis une photo publiée de cet établissement.";
+  if (code === "COVER_NOT_FOUND") return "Choisissez une photo publiée de cet établissement.";
   if (code === "HAS_TENANTS") return "Retire les locataires avant de passer cet établissement en meublé de tourisme.";
   if (code === "VALIDATION_ERROR") return "Certaines informations saisies ne sont pas valides.";
   return code;
@@ -50,8 +59,19 @@ export function EditEstablishmentModal({
   const [city, setCity] = React.useState(establishment.city ?? "");
   const [description, setDescription] = React.useState(establishment.description ?? "");
   const [coverMediaId, setCoverMediaId] = React.useState<string | null>(establishment.coverMediaId);
-  const [isVisible, setIsVisible] = React.useState(establishment.isVisible);
   const [maxGuests, setMaxGuests] = React.useState(String(establishment.maxGuests || 2));
+  const [registration, setRegistration] = React.useState(establishment.tourismRegistrationNumber ?? "");
+  const [petsAllowed, setPetsAllowed] = React.useState(establishment.petsAllowed ?? false);
+  const [smokingAllowed, setSmokingAllowed] = React.useState(establishment.smokingAllowed ?? false);
+  const [partiesAllowed, setPartiesAllowed] = React.useState(establishment.partiesAllowed ?? false);
+  const [pmrAccessible, setPmrAccessible] = React.useState(Boolean(establishment.pmrAccessible));
+  const [cancellationPolicy, setCancellationPolicy] = React.useState(establishment.cancellationPolicy ?? "");
+  const [depositInput, setDepositInput] = React.useState(
+    establishment.depositCents != null ? centsToInput(establishment.depositCents) : ""
+  );
+  const [depositReturnDays, setDepositReturnDays] = React.useState(
+    establishment.depositReturnDays != null ? String(establishment.depositReturnDays) : ""
+  );
   const [images, setImages] = React.useState<Array<{ id: string; title: string | null; thumbUrl: string }>>([]);
   const [rentInput, setRentInput] = React.useState(centsToInput(establishment.monthlyRentCents));
   const [chargesInput, setChargesInput] = React.useState(centsToInput(establishment.monthlyChargesCents));
@@ -65,8 +85,15 @@ export function EditEstablishmentModal({
     setCity(establishment.city ?? "");
     setDescription(establishment.description ?? "");
     setCoverMediaId(establishment.coverMediaId);
-    setIsVisible(establishment.isVisible);
     setMaxGuests(String(establishment.maxGuests || 2));
+    setRegistration(establishment.tourismRegistrationNumber ?? "");
+    setPetsAllowed(establishment.petsAllowed ?? false);
+    setSmokingAllowed(establishment.smokingAllowed ?? false);
+    setPartiesAllowed(establishment.partiesAllowed ?? false);
+    setPmrAccessible(Boolean(establishment.pmrAccessible));
+    setCancellationPolicy(establishment.cancellationPolicy ?? "");
+    setDepositInput(establishment.depositCents != null ? centsToInput(establishment.depositCents) : "");
+    setDepositReturnDays(establishment.depositReturnDays != null ? String(establishment.depositReturnDays) : "");
     setRentInput(centsToInput(establishment.monthlyRentCents));
     setChargesInput(centsToInput(establishment.monthlyChargesCents));
     setError(null);
@@ -79,7 +106,7 @@ export function EditEstablishmentModal({
   const save = async () => {
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Indique le nom de l’établissement.");
+      setError("Indiquez le nom de l’établissement.");
       return;
     }
     const rentCents = parseEuroToCents(rentInput);
@@ -103,8 +130,15 @@ export function EditEstablishmentModal({
         description,
         coverMediaId,
         rentalKind: kind,
-        isVisible,
         maxGuests: guests,
+        tourismRegistrationNumber: registration.trim() || null,
+        petsAllowed,
+        smokingAllowed,
+        partiesAllowed,
+        pmrAccessible,
+        cancellationPolicy,
+        depositCents: depositInput.trim() ? parseEuroToCents(depositInput) : null,
+        depositReturnDays: depositReturnDays.trim() ? Number(depositReturnDays) : null,
         ...(kind === "UNFURNISHED_MONTHLY" ? { monthlyRentCents: rentCents ?? 0, monthlyChargesCents: chargesCents ?? 0 } : {})
       });
       onSaved();
@@ -165,21 +199,38 @@ export function EditEstablishmentModal({
           <label className="text-sm font-semibold text-slate-700">
             Descriptif
             <textarea className="sdg-input mt-1 min-h-28" value={description} maxLength={4000} onChange={(e) => setDescription(e.target.value)} />
-            <span className="mt-1 block text-xs font-normal text-slate-500">L’accueil en montre un résumé pour les visiteurs non connectés.</span>
+            <span className="mt-1 block text-xs font-normal text-slate-500">L’accueil en montre un résumé pour les visiteurs non connectés. Les photos doivent être les vôtres, récentes et sans filigrane d’une autre plateforme.</span>
           </label>
-          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 accent-water-600"
-              checked={isVisible}
-              onChange={(e) => setIsVisible(e.target.checked)}
-            />
-            <span>
-              <span className="block text-sm font-semibold text-slate-800">Visible sur l’accueil</span>
-              <span className="mt-0.5 block text-xs font-normal text-slate-500">
-                Si décoché, les visiteurs ne voient plus ce logement sur la page d’accueil (catalogue, anneau, carte).
-              </span>
-            </span>
+          <p className="text-xs text-slate-500">
+            La publication publique est validée par l’administrateur. Statut : {establishment.publicationStatus ?? "DRAFT"}.
+          </p>
+          <label className="text-sm font-semibold text-slate-700">
+            Numéro d’enregistrement (facultatif)
+            <input className="sdg-input mt-1" value={registration} maxLength={80} onChange={(e) => setRegistration(e.target.value)} />
+          </label>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={petsAllowed} onChange={(e) => setPetsAllowed(e.target.checked)} /> Animaux acceptés
+          </label>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={smokingAllowed} onChange={(e) => setSmokingAllowed(e.target.checked)} /> Fumeur autorisé
+          </label>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={partiesAllowed} onChange={(e) => setPartiesAllowed(e.target.checked)} /> Fêtes autorisées
+          </label>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={pmrAccessible} onChange={(e) => setPmrAccessible(e.target.checked)} /> Accessible PMR
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            Conditions d’annulation
+            <textarea className="sdg-input mt-1 min-h-20" value={cancellationPolicy} maxLength={4000} onChange={(e) => setCancellationPolicy(e.target.value)} />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            Caution (€)
+            <input className="sdg-input mt-1" inputMode="decimal" value={depositInput} onChange={(e) => setDepositInput(e.target.value)} />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            Délai de restitution de la caution (jours)
+            <input className="sdg-input mt-1" inputMode="numeric" value={depositReturnDays} onChange={(e) => setDepositReturnDays(e.target.value)} />
           </label>
           <div>
             <p className="text-sm font-semibold text-slate-700">Image d’accroche</p>
@@ -202,7 +253,7 @@ export function EditEstablishmentModal({
                 </button>
               ))}
             </div>
-            {images.length === 0 ? <p className="mt-1 text-xs text-slate-500">Publie une photo dans les médias de ce logement pour l’utiliser ici.</p> : null}
+            {images.length === 0 ? <p className="mt-1 text-xs text-slate-500">Publiez une photo dans les médias de ce logement pour l’utiliser ici.</p> : null}
           </div>
           {kind === "UNFURNISHED_MONTHLY" ? (
             <>

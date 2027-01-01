@@ -58,6 +58,7 @@ export function createApp(routers: AppRouters) {
   api.use(routers.calendar);
   api.use(routers.portfolio);
   api.use(routers.chat);
+  api.use(routers.compliance);
 
   app.use("/api", api);
   app.use(errorHandler);

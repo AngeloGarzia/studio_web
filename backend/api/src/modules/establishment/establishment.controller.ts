@@ -10,8 +10,10 @@ import {
   CreateOwnerBodySchema,
   UpdateOwnerBodySchema,
   SendMonthlyQuittanceBodySchema,
+  AssignManagerBodySchema,
   CreateDirectoryOwnerBodySchema,
   CreateDirectoryTenantBodySchema,
+  CreateManagerBodySchema,
   NewAccountSchema,
   OwnerSignatureBodySchema,
   SendAccountConfirmationBodySchema,
@@ -29,7 +31,12 @@ export class EstablishmentController {
 
   publicList = asyncHandler(async (req, res) => {
     const query = PublicEstablishmentQuerySchema.parse(req.query);
-    return res.json(await this.establishments.listPublicCards(query));
+    return res.json(await this.establishments.listPublicCards(query, "seasonal"));
+  });
+
+  publicMonthlyList = asyncHandler(async (req, res) => {
+    const query = PublicEstablishmentQuerySchema.parse(req.query);
+    return res.json(await this.establishments.listPublicCards(query, "monthly"));
   });
 
   publicBySlug = asyncHandler(async (req, res) => {
@@ -49,7 +56,10 @@ export class EstablishmentController {
   publicVisit = asyncHandler(async (req, res) => {
     const picked = readPublicEstablishmentId(req);
     if (!picked) return res.json({ establishmentId: null });
-    const rows = await this.establishments.listPublicCards();
+    const rows = [
+      ...(await this.establishments.listPublicCards()),
+      ...(await this.establishments.listPublicCards({}, "monthly"))
+    ];
     if (!rows.some((row) => row.id === picked)) {
       clearPublicEstablishmentCookie(res);
       return res.json({ establishmentId: null });
@@ -59,7 +69,10 @@ export class EstablishmentController {
 
   choosePublic = asyncHandler(async (req, res) => {
     const id = routeParam(req, "id");
-    const rows = await this.establishments.listPublicCards();
+    const rows = [
+      ...(await this.establishments.listPublicCards()),
+      ...(await this.establishments.listPublicCards({}, "monthly"))
+    ];
     if (!rows.some((row) => row.id === id)) return res.status(404).json({ error: "NOT_FOUND" });
     setPublicEstablishmentCookie(res, id);
     return res.json({ ok: true, establishmentId: id });
@@ -86,6 +99,16 @@ export class EstablishmentController {
   createDirectoryTenant = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = CreateDirectoryTenantBodySchema.parse(req.body);
     return res.status(201).json(await this.establishments.createDirectoryTenant(req.auth!.sub, req.auth!.role, body));
+  });
+
+  createManager = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const body = CreateManagerBodySchema.parse(req.body);
+    return res.status(201).json(await this.establishments.createManager(req.auth!.sub, req.auth!.role, body));
+  });
+
+  assignManager = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const body = AssignManagerBodySchema.parse(req.body);
+    return res.json(await this.establishments.assignManager(req.auth!.sub, req.auth!.role, routeParam(req, "managerId"), body));
   });
 
   createOwnerAccount = asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -167,7 +190,7 @@ export class EstablishmentController {
 
   create = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = CreateEstablishmentBodySchema.parse(req.body);
-    return res.status(201).json(await this.establishments.create(req.auth!.sub, body));
+    return res.status(201).json(await this.establishments.create(req.auth!.sub, req.auth!.role, body));
   });
 
   activate = asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -181,6 +204,26 @@ export class EstablishmentController {
   update = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = UpdateEstablishmentBodySchema.parse(req.body);
     return res.json(await this.establishments.update(req.auth!.sub, req.auth!.role, routeParam(req, "id"), body));
+  });
+
+  requestPublication = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.requestPublication(req.auth!.sub, req.auth!.role, routeParam(req, "id")));
+  });
+
+  publish = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.publish(req.auth!.sub, req.auth!.role, routeParam(req, "id")));
+  });
+
+  requestWithdrawal = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.requestWithdrawal(req.auth!.sub, req.auth!.role, routeParam(req, "id")));
+  });
+
+  approveWithdrawal = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.approveWithdrawal(req.auth!.sub, req.auth!.role, routeParam(req, "id")));
+  });
+
+  verifyOwnerIdentity = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.verifyOwnerIdentity(req.auth!.role, routeParam(req, "ownerId")));
   });
 
   createTenant = asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -220,6 +263,9 @@ export class EstablishmentController {
 
   previewMonthlyQuittance = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = SendMonthlyQuittanceBodySchema.parse(req.body);
+    if (req.auth!.role === "MANAGER") {
+      return res.status(403).json({ error: "FORBIDDEN" });
+    }
     if (body.establishmentId) {
       await this.establishments.assertManagerAccess(req.auth!.sub, req.auth!.role, body.establishmentId);
     }

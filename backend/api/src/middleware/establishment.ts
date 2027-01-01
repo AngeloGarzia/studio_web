@@ -25,12 +25,14 @@ async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
     const isAdmin = req.auth.role === "ADMIN";
     const scope = isAdmin
       ? {}
-      : {
-          OR: [
-            { members: { some: { userId: req.auth.sub } } },
-            { owners: { some: { owner: { userId: req.auth.sub } } } }
-          ]
-        };
+      : req.auth.role === "MANAGER"
+        ? { members: { some: { userId: req.auth.sub } } }
+        : {
+            OR: [
+              { members: { some: { userId: req.auth.sub } } },
+              { owners: { some: { owner: { userId: req.auth.sub } } } }
+            ]
+          };
     const user = await prisma.user.findUnique({
       where: { id: req.auth.sub },
       select: { activeEstablishmentId: true }
@@ -64,12 +66,25 @@ async function resolveEstablishmentId(req: AuthedRequest): Promise<string> {
 export function establishmentContext(req: AuthedRequest, _res: Response, next: NextFunction) {
   const path = req.path || "";
   if (path === "/health" || path.endsWith("/health")) return next();
-  // Catalogue, fiche par slug et fichiers SEO n’ont pas besoin d’un logement courant.
+  // Catalogue, fiche par slug, fichiers SEO, auth et comptes n’ont pas besoin d’un logement courant.
   if (
+    path.startsWith("/auth/") ||
     path === "/public/establishments" ||
+    path === "/public/monthly-establishments" ||
     path.startsWith("/public/establishments/by-slug/") ||
+    /^\/public\/establishments\/[^/]+\/report$/.test(path) ||
     path === "/public/sitemap.xml" ||
-    path === "/public/robots.txt"
+    path === "/public/robots.txt" ||
+    path === "/reviews" ||
+    path === "/me/deletion-request" ||
+    path === "/me/locale" ||
+    path.startsWith("/reports/") ||
+    path.startsWith("/admin/reviews") ||
+    path.startsWith("/admin/user-reports") ||
+    path.startsWith("/admin/listing-reports") ||
+    path.startsWith("/admin/deletion-requests") ||
+    path.startsWith("/admin/users/") ||
+    path === "/admin/subscription"
   ) {
     return next();
   }

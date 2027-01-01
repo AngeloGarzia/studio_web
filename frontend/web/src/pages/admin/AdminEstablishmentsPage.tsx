@@ -1,7 +1,9 @@
 import React from "react";
 import { EditEstablishmentModal } from "../../components/EditEstablishmentModal";
 import { api } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { DateField } from "../../lib/dateField";
+import { isAdminRole } from "../../lib/roles";
 
 type RentalKind = "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
 
@@ -42,6 +44,15 @@ type EstablishmentRow = {
   description: string;
   coverMediaId: string | null;
   isVisible: boolean;
+  publicationStatus?: string;
+  tourismRegistrationNumber?: string | null;
+  petsAllowed?: boolean | null;
+  smokingAllowed?: boolean | null;
+  partiesAllowed?: boolean | null;
+  pmrAccessible?: boolean;
+  cancellationPolicy?: string;
+  depositCents?: number | null;
+  depositReturnDays?: number | null;
   maxGuests: number;
   active: boolean;
 };
@@ -108,10 +119,10 @@ function messageOf(e: unknown) {
     }
     return "Certaines informations saisies ne sont pas valides.";
   }
-  if (code === "COVER_NOT_FOUND") return "Choisis une photo publiée de cet établissement.";
+  if (code === "COVER_NOT_FOUND") return "Choisissez une photo publiée de cet établissement.";
   if (code === "LAST_OWNER") return "Un établissement doit garder au moins un propriétaire.";
   if (code === "ALREADY_OWNER") return "Ce propriétaire est déjà rattaché à cet établissement.";
-  if (code === "NO_GUEST_EMAIL") return "Indique l’e-mail du locataire avant d’envoyer la quittance.";
+  if (code === "NO_GUEST_EMAIL") return "Indiquez l’e-mail du locataire avant d’envoyer la quittance.";
   if (code === "OWNERS_REQUIRED" || code === "QUITTANCE_PARTIES_REQUIRED") {
     return "Une quittance doit concerner au moins un propriétaire et un locataire.";
   }
@@ -269,7 +280,7 @@ function QuittanceModal({
         return null;
       }
       if (shareRows.some((row) => row.rent == null || row.charges == null || row.received == null || row.rent + row.charges <= 0)) {
-        setError("Indique le loyer ou les charges de chaque locataire.");
+        setError("Indiquez le loyer ou les charges de chaque locataire.");
         return null;
       }
       const first = shareRows[0];
@@ -309,7 +320,7 @@ function QuittanceModal({
         return null;
       }
       if (rentCents == null || chargesCents == null || receivedCents == null || dueCents <= 0) {
-        setError("Indique un loyer ou des charges supérieurs à zéro.");
+        setError("Indiquez un loyer ou des charges supérieurs à zéro.");
         return null;
       }
       setError(null);
@@ -335,7 +346,7 @@ function QuittanceModal({
       return null;
     }
     if (rentCents == null || chargesCents == null || receivedCents == null || dueCents <= 0) {
-      setError("Indique un loyer ou des charges supérieurs à zéro.");
+      setError("Indiquez un loyer ou des charges supérieurs à zéro.");
       return null;
     }
     setError(null);
@@ -384,7 +395,7 @@ function QuittanceModal({
       return;
     }
     if (rent == null || charges == null || received == null || rent + charges <= 0) {
-      setError("Indique le loyer ou les charges de ce locataire.");
+      setError("Indiquez le loyer ou les charges de ce locataire.");
       return;
     }
     await showPreview({
@@ -426,7 +437,7 @@ function QuittanceModal({
             <h2 id="tenant-quittance-title" className="text-lg font-bold text-slate-900">
               {partial ? "Reçu de loyer" : "Quittance de loyer"}
             </h2>
-            <p className="mt-1 text-sm text-slate-600">Document prérempli. Tu peux tout modifier, y compris la période, avant l’envoi.</p>
+            <p className="mt-1 text-sm text-slate-600">Document prérempli. Vous pouvez tout modifier, y compris la période, avant l’envoi.</p>
           </div>
           <button type="button" className="sdg-btn-soft" onClick={onClose}>
             Fermer
@@ -839,7 +850,7 @@ function MonthlyTenants({
 
   const add = async () => {
     if (!name.trim()) {
-      setError("Indique le nom du locataire.");
+      setError("Indiquez le nom du locataire.");
       return;
     }
     setBusy(true);
@@ -890,6 +901,28 @@ function MonthlyTenants({
               <button type="button" className="sdg-btn-soft" onClick={() => setOpenId(tenant.id)}>
                 Fiche
               </button>
+              <button
+                type="button"
+                className="sdg-btn-soft"
+                disabled={busy}
+                onClick={() => {
+                  const due = window.prompt("Charges dues cette année, en euros");
+                  const paid = window.prompt("Charges déjà versées, en euros");
+                  const dueEuros = Number(String(due ?? "").replace(",", "."));
+                  const paidEuros = Number(String(paid ?? "").replace(",", "."));
+                  if (!Number.isFinite(dueEuros) || !Number.isFinite(paidEuros)) return;
+                  void api
+                    .adminSaveChargeRegularization(establishment.id, tenant.id, {
+                      year: new Date().getFullYear(),
+                      chargesDueCents: Math.round(dueEuros * 100),
+                      chargesPaidCents: Math.round(paidEuros * 100)
+                    })
+                    .then(() => setError(null))
+                    .catch((e: unknown) => setError(messageOf(e)));
+                }}
+              >
+                Régulariser les charges
+              </button>
               <button type="button" className="sdg-btn-soft" disabled={busy} onClick={() => void remove(tenant.id)}>
                 Retirer
               </button>
@@ -938,7 +971,7 @@ function EstablishmentOwners({
 
   const attach = async () => {
     if (!ownerId) {
-      setError("Choisis un propriétaire.");
+      setError("Choisissez un propriétaire.");
       return;
     }
     setBusy(true);
@@ -967,7 +1000,7 @@ function EstablishmentOwners({
 
   const save = async () => {
     if (!editingId || !form.lastName.trim()) {
-      setError("Indique le nom du propriétaire.");
+      setError("Indiquez le nom du propriétaire.");
       return;
     }
     setBusy(true);
@@ -1071,7 +1104,7 @@ function OwnerDirectory({
 
   const add = async () => {
     if (!lastName.trim()) {
-      setError("Indique le nom du propriétaire.");
+      setError("Indiquez le nom du propriétaire.");
       return;
     }
     setBusy(true);
@@ -1138,6 +1171,42 @@ function OwnerDirectory({
   );
 }
 
+function OwnerReviewReplies() {
+  const [reviews, setReviews] = React.useState<Awaited<ReturnType<typeof api.adminPublishedReviews>>>([]);
+  React.useEffect(() => {
+    void api.adminPublishedReviews().then(setReviews).catch(() => setReviews([]));
+  }, []);
+  if (reviews.length === 0) return null;
+  return (
+    <section className="sdg-card mt-6 p-4">
+      <h2 className="text-lg font-extrabold text-slate-900">Avis publiés</h2>
+      <ul className="mt-3 space-y-3">
+        {reviews.map((review) => (
+          <li key={review.id} className="text-sm text-slate-700">
+            <p>
+              {review.establishment.name} · {review.rating}/5 — {review.body}
+            </p>
+            {review.ownerReply ? <p className="mt-1">Votre réponse : {review.ownerReply}</p> : null}
+            <button
+              type="button"
+              className="sdg-btn-soft mt-2"
+              onClick={() => {
+                const reply = window.prompt("Réponse publique à cet avis");
+                if (!reply?.trim()) return;
+                void api.adminReplyReview(review.id, reply.trim()).then(() =>
+                  api.adminPublishedReviews().then(setReviews)
+                );
+              }}
+            >
+              Répondre
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function AdminEstablishmentsPage() {
   const [rows, setRows] = React.useState<EstablishmentRow[]>([]);
   const [owners, setOwners] = React.useState<Array<Owner & { establishments: Array<{ id: string; name: string }> }>>([]);
@@ -1146,6 +1215,8 @@ export function AdminEstablishmentsPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [editing, setEditing] = React.useState<EstablishmentRow | null>(null);
+  const { state } = useAuth();
+  const isAdmin = state.status === "authed" && isAdminRole(state.me.role);
 
   const reload = React.useCallback(async () => {
     setError(null);
@@ -1174,7 +1245,7 @@ export function AdminEstablishmentsPage() {
   const create = async () => {
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Indique le nom de l’établissement.");
+      setError("Indiquez le nom de l’établissement.");
       return;
     }
     setBusy(true);
@@ -1224,7 +1295,7 @@ export function AdminEstablishmentsPage() {
       <p className="sdg-subtitle mt-2">
         {active
           ? `Établissement en cours : ${active.name}. Le calendrier, les réservations, les médias et les paramètres suivent ce choix.`
-          : "Crée un établissement, puis ouvre-le pour travailler dessus."}
+          : "Créez un établissement, puis ouvrez-le pour travailler dessus."}
       </p>
 
       <div id="nouveau" className="sdg-card mt-6 scroll-mt-24 p-4 md:p-6">
@@ -1268,6 +1339,7 @@ export function AdminEstablishmentsPage() {
               <p className="mt-1 text-sm font-semibold text-slate-800">{kindLabel(row.rentalKind)}</p>
               <p className={`mt-1 text-sm font-semibold ${row.isVisible ? "text-emerald-800" : "text-slate-500"}`}>
                 {row.isVisible ? "Visible sur l’accueil" : "Masqué sur l’accueil"}
+                {row.publicationStatus ? ` · ${row.publicationStatus}` : ""}
               </p>
               {row.active ? <p className="mt-1 text-sm font-bold text-water-800">En cours</p> : null}
             </div>
@@ -1275,6 +1347,42 @@ export function AdminEstablishmentsPage() {
               <button type="button" className="sdg-btn-soft" disabled={busy} onClick={() => setEditing(row)}>
                 Modifier
               </button>
+              <button
+                type="button"
+                className="sdg-btn-soft"
+                disabled={busy}
+                onClick={() => void api.adminRequestPublication(row.id).then(() => reload())}
+              >
+                Demander la publication
+              </button>
+              <button
+                type="button"
+                className="sdg-btn-soft"
+                disabled={busy}
+                onClick={() => void api.adminRequestWithdrawal(row.id).then(() => reload())}
+              >
+                Demander le retrait
+              </button>
+              {isAdmin ? (
+                <>
+                  <button
+                    type="button"
+                    className="sdg-btn-soft"
+                    disabled={busy}
+                    onClick={() => void api.adminPublishEstablishment(row.id).then(() => reload())}
+                  >
+                    Publier
+                  </button>
+                  <button
+                    type="button"
+                    className="sdg-btn-soft"
+                    disabled={busy}
+                    onClick={() => void api.adminApproveWithdrawal(row.id).then(() => reload())}
+                  >
+                    Valider le retrait
+                  </button>
+                </>
+              ) : null}
               {row.active ? null : (
                 <button type="button" className="sdg-btn-soft" disabled={busy} onClick={() => void activate(row.id)}>
                   Ouvrir
@@ -1298,6 +1406,7 @@ export function AdminEstablishmentsPage() {
         ))}
         {rows.length === 0 ? <p className="text-sm text-slate-600">Aucun établissement.</p> : null}
       </div>
+      <OwnerReviewReplies />
       {editing ? (
         <EditEstablishmentModal
           establishment={editing}

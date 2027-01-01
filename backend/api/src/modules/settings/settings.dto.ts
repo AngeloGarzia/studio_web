@@ -11,20 +11,26 @@ function emptyToNull(v: unknown): unknown {
 export const DEFAULT_HERO_POINTS =
   "Réservations en direct propriétaire\nPrise de contact téléphonique\nContrat et bail envoyés par la poste\n100 % humain";
 
+export const DEFAULT_HERO_POINTS_EN =
+  "Direct bookings with the owner\nPhone contact\nContract and lease sent by post\n100% human";
+
+function normalizeHeroPoints(v: unknown): unknown {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string") return "";
+  return v
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
 export const UpdateSettingsBodySchema = z.object({
   studioName: z.preprocess((v) => {
     const t = emptyToNull(v);
     return t === null ? undefined : t;
   }, z.string().min(1).optional()),
-  heroPoints: z.preprocess((v) => {
-    if (v === undefined) return undefined;
-    if (typeof v !== "string") return "";
-    return v
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .join("\n");
-  }, z.string().max(2000).optional()),
+  heroPoints: z.preprocess(normalizeHeroPoints, z.string().max(2000).optional()),
+  heroPointsEn: z.preprocess(normalizeHeroPoints, z.string().max(2000).optional()),
   ownerName: z.preprocess(emptyToNull, z.string().max(200).nullable().optional()),
   address: z.preprocess(emptyToNull, z.string().nullable().optional()),
   city: z.preprocess(emptyToNull, z.string().max(80).nullable().optional()),
@@ -56,6 +62,7 @@ export type UpdateSettingsBody = z.infer<typeof UpdateSettingsBodySchema>;
 export const DEFAULT_PUBLIC_SETTINGS = {
   studioName: "Studio des Grenadiers",
   heroPoints: DEFAULT_HERO_POINTS,
+  heroPointsEn: DEFAULT_HERO_POINTS_EN,
   ownerName: null,
   address: null,
   city: null,

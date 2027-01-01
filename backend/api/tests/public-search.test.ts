@@ -15,6 +15,8 @@ async function seedLodging(input: {
       name: input.name,
       slug: input.slug,
       isVisible: input.isVisible ?? true,
+      publicationStatus: (input.isVisible ?? true) ? "PUBLISHED" : "HIDDEN",
+      calendarUpdatedAt: new Date(),
       maxGuests: input.maxGuests ?? 2,
       description: `Description ${input.name}`,
       settings: { create: { studioName: input.name, city: input.city ?? "Balaruc-les-Bains", equipments: [] } }
@@ -35,7 +37,7 @@ describe("recherche publique et fiches logement", () => {
     expect(res.body[0]).not.toHaveProperty("monthlyRentCents");
   });
 
-  it("filtre les dates : libre, occupé partiellement, bloc, PENDING non bloquant", async () => {
+  it("filtre les dates : libre, occupé partiellement, bloc, PENDING bloquant", async () => {
     const free = await seedLodging({ name: "Libre", slug: "libre" });
     const partial = await seedLodging({ name: "Partiel", slug: "partiel" });
     const blocked = await seedLodging({ name: "Bloqué", slug: "bloque" });
@@ -78,7 +80,7 @@ describe("recherche publique et fiches logement", () => {
     const res = await httpClient().get("/api/public/establishments?arrival=2027-07-10&departure=2027-07-14");
     expect(res.status).toBe(200);
     const slugs = res.body.map((row: { slug: string }) => row.slug).sort();
-    expect(slugs).toEqual(["demande", "libre"]);
+    expect(slugs).toEqual(["libre"]);
     expect(slugs).not.toContain("partiel");
     expect(slugs).not.toContain("bloque");
     expect(free.slug).toBe("libre");
@@ -115,6 +117,12 @@ describe("recherche publique et fiches logement", () => {
     expect(after.slug).toBe("villa-des-pins");
     expect(after.maxGuests).toBe(3);
     expect(after.name).toBe("Villa Renommée");
+    expect(after.publicationStatus).toBe("DRAFT");
+    expect((await httpClient().get("/api/public/establishments/by-slug/villa-des-pins")).status).toBe(404);
+    await prisma.establishment.update({
+      where: { id: row.id },
+      data: { publicationStatus: "PUBLISHED", isVisible: true }
+    });
 
     const detail = await httpClient().get("/api/public/establishments/by-slug/villa-des-pins");
     expect(detail.status).toBe(200);

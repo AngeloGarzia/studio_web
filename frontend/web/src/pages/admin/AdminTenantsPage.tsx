@@ -6,7 +6,7 @@ function messageOf(error: unknown) {
   const code = error && typeof error === "object" && "error" in error ? String((error as { error: unknown }).error) : "Erreur";
   if (code === "NOT_MONTHLY_RENTAL") return "Le logement choisi n’est pas une location au mois.";
   if (code === "USER_ALREADY_LINKED") return "Ce compte est déjà lié à une autre fiche.";
-  if (code === "VALIDATION_ERROR") return "Vérifie les champs, notamment l’e-mail et les dates.";
+  if (code === "VALIDATION_ERROR") return "Vérifiez les champs, notamment l’e-mail et les dates.";
   return code === "Erreur" ? "Erreur" : String(code);
 }
 
