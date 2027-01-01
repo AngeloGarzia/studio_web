@@ -134,6 +134,8 @@ export class PrismaEstablishmentRepository {
       monthlyRentCents?: number;
       monthlyChargesCents?: number;
       description?: string;
+      descriptionEn?: string;
+      cancellationPolicyEn?: string;
       coverMediaId?: string | null;
       isVisible?: boolean;
       maxGuests?: number;
@@ -161,6 +163,7 @@ export class PrismaEstablishmentRepository {
         name: true,
         rentalKind: true,
         description: true,
+        descriptionEn: true,
         maxGuests: true,
         monthlyRentCents: true,
         pmrAccessible: true,
@@ -168,6 +171,7 @@ export class PrismaEstablishmentRepository {
         smokingAllowed: true,
         partiesAllowed: true,
         cancellationPolicy: true,
+        cancellationPolicyEn: true,
         depositCents: true,
         depositReturnDays: true,
         tourismRegistrationNumber: true,
@@ -192,6 +196,7 @@ export class PrismaEstablishmentRepository {
         name: true,
         rentalKind: true,
         description: true,
+        descriptionEn: true,
         maxGuests: true,
         monthlyRentCents: true,
         pmrAccessible: true,
@@ -199,6 +204,7 @@ export class PrismaEstablishmentRepository {
         smokingAllowed: true,
         partiesAllowed: true,
         cancellationPolicy: true,
+        cancellationPolicyEn: true,
         depositCents: true,
         depositReturnDays: true,
         tourismRegistrationNumber: true,

@@ -1,5 +1,6 @@
 import React from "react";
 import { api, mediaUrl } from "../lib/api";
+import { L2_COMMUNES } from "../lib/communes";
 
 export type EditableEstablishment = {
   id: string;
@@ -10,6 +11,8 @@ export type EditableEstablishment = {
   address: string | null;
   city: string;
   description: string;
+  descriptionEn?: string;
+  cancellationPolicyEn?: string;
   coverMediaId: string | null;
   isVisible: boolean;
   maxGuests: number;
@@ -41,7 +44,12 @@ function messageOf(e: unknown) {
   if (code === "COVER_NOT_FOUND") return "Choisissez une photo publiée de cet établissement.";
   if (code === "HAS_TENANTS") return "Retire les locataires avant de passer cet établissement en meublé de tourisme.";
   if (code === "VALIDATION_ERROR") return "Certaines informations saisies ne sont pas valides.";
-  return code;
+  if (code === "CITY_OUT_OF_SCOPE") {
+    return e && typeof e === "object" && "message" in e && typeof (e as { message?: unknown }).message === "string"
+      ? String((e as { message: string }).message)
+      : "Ce logement est hors du périmètre autorisé. Choisissez une commune de la liste.";
+  }
+  return "Certaines informations n’ont pas pu être enregistrées.";
 }
 
 export function EditEstablishmentModal({
@@ -58,6 +66,8 @@ export function EditEstablishmentModal({
   const [address, setAddress] = React.useState(establishment.address ?? "");
   const [city, setCity] = React.useState(establishment.city ?? "");
   const [description, setDescription] = React.useState(establishment.description ?? "");
+  const [descriptionEn, setDescriptionEn] = React.useState(establishment.descriptionEn ?? "");
+  const [cancellationPolicyEn, setCancellationPolicyEn] = React.useState(establishment.cancellationPolicyEn ?? "");
   const [coverMediaId, setCoverMediaId] = React.useState<string | null>(establishment.coverMediaId);
   const [maxGuests, setMaxGuests] = React.useState(String(establishment.maxGuests || 2));
   const [registration, setRegistration] = React.useState(establishment.tourismRegistrationNumber ?? "");
@@ -84,6 +94,8 @@ export function EditEstablishmentModal({
     setAddress(establishment.address ?? "");
     setCity(establishment.city ?? "");
     setDescription(establishment.description ?? "");
+    setDescriptionEn(establishment.descriptionEn ?? "");
+    setCancellationPolicyEn(establishment.cancellationPolicyEn ?? "");
     setCoverMediaId(establishment.coverMediaId);
     setMaxGuests(String(establishment.maxGuests || 2));
     setRegistration(establishment.tourismRegistrationNumber ?? "");
@@ -128,6 +140,8 @@ export function EditEstablishmentModal({
         address,
         city,
         description,
+        descriptionEn,
+        cancellationPolicyEn,
         coverMediaId,
         rentalKind: kind,
         maxGuests: guests,
@@ -190,7 +204,17 @@ export function EditEstablishmentModal({
           </label>
           <label className="text-sm font-semibold text-slate-700">
             Ville
-            <input className="sdg-input mt-1" value={city} maxLength={80} onChange={(e) => setCity(e.target.value)} />
+            <select className="sdg-input mt-1" value={city} onChange={(e) => setCity(e.target.value)}>
+              <option value="">Choisissez une commune</option>
+              {city && !L2_COMMUNES.includes(city as (typeof L2_COMMUNES)[number]) ? (
+                <option value={city}>{city} (hors liste)</option>
+              ) : null}
+              {L2_COMMUNES.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="text-sm font-semibold text-slate-700">
             Adresse
@@ -200,6 +224,11 @@ export function EditEstablishmentModal({
             Descriptif
             <textarea className="sdg-input mt-1 min-h-28" value={description} maxLength={4000} onChange={(e) => setDescription(e.target.value)} />
             <span className="mt-1 block text-xs font-normal text-slate-500">L’accueil en montre un résumé pour les visiteurs non connectés. Les photos doivent être les vôtres, récentes et sans filigrane d’une autre plateforme.</span>
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            Description en anglais
+            <textarea className="sdg-input mt-1 min-h-20" value={descriptionEn} maxLength={4000} onChange={(e) => setDescriptionEn(e.target.value)} />
+            <span className="mt-1 block text-xs font-normal text-slate-500">Si ce champ est vide, la fiche anglaise indiquera « Description en français ».</span>
           </label>
           <p className="text-xs text-slate-500">
             La publication publique est validée par l’administrateur. Statut : {establishment.publicationStatus ?? "DRAFT"}.
@@ -223,6 +252,10 @@ export function EditEstablishmentModal({
           <label className="text-sm font-semibold text-slate-700">
             Conditions d’annulation
             <textarea className="sdg-input mt-1 min-h-20" value={cancellationPolicy} maxLength={4000} onChange={(e) => setCancellationPolicy(e.target.value)} />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            Conditions d’annulation en anglais
+            <textarea className="sdg-input mt-1 min-h-20" value={cancellationPolicyEn} maxLength={4000} onChange={(e) => setCancellationPolicyEn(e.target.value)} />
           </label>
           <label className="text-sm font-semibold text-slate-700">
             Caution (€)

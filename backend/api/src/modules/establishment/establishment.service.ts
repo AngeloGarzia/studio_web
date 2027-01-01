@@ -5,6 +5,8 @@ import { quittanceOwnerCopies, type MailService, type QuittanceMailPayload } fro
 import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import { isMonthlyBackofficeRole, type AppRole } from "../../shared/roles.js";
+import { CITY_OUT_OF_SCOPE_MESSAGE, resolveL2Commune } from "../../shared/communes.js";
+import { prisma } from "../../infra/db.js";
 import { hashPassword, hashRandomGuestPassword, makeSetupToken, normalizeEmail } from "../../shared/password.js";
 import { assertStayRange, parseStayDate } from "../../shared/stayDates.js";
 import type { AssignManagerBody, CreateDirectoryOwnerBody, CreateDirectoryTenantBody, CreateEstablishmentBody, CreateManagerBody, CreateMonthlyTenantBody, CreateOwnerBody, NewAccountBody, PublicEstablishmentQuery, SendAccountConfirmationBody, SendMonthlyQuittanceBody, UpdateDirectoryOwnerBody, UpdateDirectoryTenantBody, UpdateEstablishmentBody, UpdateMonthlyTenantBody, UpdateOwnerBody } from "./establishment.dto.js";
@@ -123,13 +125,16 @@ export class EstablishmentService {
       slug: row.slug,
       maxGuests: row.maxGuests,
       rentalKind: row.rentalKind,
-      tenants: row.monthlyTenants.map((tenant) => ({
-        id: tenant.id,
-        name: tenant.name,
-        email: tenant.email,
-        phone: tenant.phone,
-        formerAddress: tenant.formerAddress
-      })),
+      tenants:
+        role === "MANAGER"
+          ? []
+          : row.monthlyTenants.map((tenant) => ({
+              id: tenant.id,
+              name: tenant.name,
+              email: tenant.email,
+              phone: tenant.phone,
+              formerAddress: tenant.formerAddress
+            })),
       monthlyRentCents: row.monthlyRentCents,
       monthlyChargesCents: row.monthlyChargesCents,
       owners: row.owners.map((link) => ({
@@ -149,6 +154,8 @@ export class EstablishmentService {
       longitude: row.settings?.longitude ?? null,
       studioName: row.settings?.studioName ?? row.name,
       description: row.description,
+      descriptionEn: row.descriptionEn,
+      cancellationPolicyEn: row.cancellationPolicyEn,
       summary: summarizeDescription(row.description),
       coverMediaId: row.coverMediaId,
       coverUrl: (() => {
@@ -218,6 +225,8 @@ export class EstablishmentService {
     return {
       ...this.toPublicCard(row, minNight),
       description: row.description,
+      descriptionEn: row.descriptionEn,
+      cancellationPolicyEn: row.cancellationPolicyEn,
       reviews: await this.publicReviews(row.id)
     };
   }
@@ -264,6 +273,8 @@ export class EstablishmentService {
       smokingAllowed?: boolean | null;
       partiesAllowed?: boolean | null;
       cancellationPolicy?: string;
+      descriptionEn?: string;
+      cancellationPolicyEn?: string;
       depositCents?: number | null;
       depositReturnDays?: number | null;
       tourismRegistrationNumber?: string | null;
@@ -306,6 +317,8 @@ export class EstablishmentService {
       smokingAllowed: row.smokingAllowed ?? null,
       partiesAllowed: row.partiesAllowed ?? null,
       cancellationPolicy: row.cancellationPolicy ?? "",
+      descriptionEn: row.descriptionEn ?? "",
+      cancellationPolicyEn: row.cancellationPolicyEn ?? "",
       depositCents: row.depositCents ?? null,
       depositReturnDays: row.depositReturnDays ?? null,
       tourismRegistrationNumber: row.tourismRegistrationNumber ?? null,
@@ -360,6 +373,7 @@ export class EstablishmentService {
   private async assertOwnSignature(userId: string, role: AppRole, ownerId: string) {
     const owner = await this.establishments.findOwner(ownerId);
     if (!owner) throw new AppError("NOT_FOUND", 404);
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     if (role === "ADMIN") return owner;
     if (owner.userId !== userId) throw new AppError("FORBIDDEN", 403);
     return owner;
@@ -394,6 +408,7 @@ export class EstablishmentService {
   }
 
   async createOwner(userId: string, role: AppRole, body: CreateOwnerBody) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const owner = await this.establishments.createOwner({
       firstName: body.firstName.trim(),
       lastName: body.lastName.trim(),
@@ -407,6 +422,7 @@ export class EstablishmentService {
   }
 
   async updateOwner(userId: string, role: AppRole, ownerId: string, body: UpdateOwnerBody) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     await this.assertOwnerInScope(userId, role, ownerId);
     const owner = await this.establishments.updateOwner(ownerId, {
       firstName: body.firstName.trim(),
@@ -423,6 +439,7 @@ export class EstablishmentService {
       this.establishments.ownerIdsWithSignature(),
       role === "ADMIN" ? this.establishments.listManagers() : Promise.resolve([])
     ]);
+    const visibleTenants = role === "MANAGER" ? [] : tenants;
     const signed = new Set(signedRows.map((row) => row.id));
     return {
       owners: owners.map((owner) => ({
@@ -438,7 +455,7 @@ export class EstablishmentService {
         hasSignature: signed.has(owner.id),
         user: accountView(owner.user)
       })),
-      tenants: tenants.map((tenant) => ({
+      tenants: visibleTenants.map((tenant) => ({
         id: tenant.id,
         establishmentId: tenant.establishmentId,
         establishmentName: tenant.establishment.name,
@@ -509,6 +526,7 @@ export class EstablishmentService {
   }
 
   async updateDirectoryOwner(actorId: string, role: AppRole, ownerId: string, body: UpdateDirectoryOwnerBody) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const existing = await this.assertOwnerInScope(actorId, role, ownerId);
     this.assertNoAccountMutation(role, body.account, body.userId, existing.userId);
     const userId = body.userId.trim() || null;
@@ -536,6 +554,7 @@ export class EstablishmentService {
   }
 
   async updateDirectoryTenant(actorId: string, role: AppRole, tenantId: string, body: UpdateDirectoryTenantBody) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const existing = await this.establishments.findTenantById(tenantId);
     if (!existing) throw new AppError("NOT_FOUND", 404);
     await this.assertManagerAccess(actorId, role, existing.establishmentId);
@@ -613,6 +632,7 @@ export class EstablishmentService {
   }
 
   async createDirectoryOwner(actorId: string, role: AppRole, body: CreateDirectoryOwnerBody) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     if (body.account) this.assertAdmin(role);
     const built = body.account ? await this.accountRecord(body.account) : null;
     let created;
@@ -641,6 +661,7 @@ export class EstablishmentService {
   }
 
   async createDirectoryTenant(actorId: string, role: AppRole, body: CreateDirectoryTenantBody) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     if (body.account) this.assertAdmin(role);
     await this.assertManagerAccess(actorId, role, body.establishmentId);
     const establishment = await this.establishments.findEstablishment(body.establishmentId);
@@ -775,6 +796,7 @@ export class EstablishmentService {
   }
 
   async deleteOwner(userId: string, role: AppRole, ownerId: string) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const owner = await this.assertOwnerInScope(userId, role, ownerId);
     if (role !== "ADMIN") {
       const ids = (await this.scopedEstablishmentIds(userId, role)) ?? [];
@@ -796,6 +818,7 @@ export class EstablishmentService {
   }
 
   async attachOwner(userId: string, role: AppRole, establishmentId: string, ownerId: string) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const establishment = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!establishment) throw new AppError("FORBIDDEN", 403);
     const owner = await this.establishments.findOwner(ownerId);
@@ -813,6 +836,7 @@ export class EstablishmentService {
   }
 
   async detachOwner(userId: string, role: AppRole, establishmentId: string, ownerId: string) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const establishment = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!establishment) throw new AppError("FORBIDDEN", 403);
     const existing = await this.establishments.findOwnerLink(establishmentId, ownerId);
@@ -845,6 +869,20 @@ export class EstablishmentService {
       if (!image) throw new AppError("COVER_NOT_FOUND", 400);
     }
     if (body.isVisible !== undefined && role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    let city = body.city;
+    if (body.city !== undefined) {
+      const trimmed = body.city.trim();
+      if (!trimmed) {
+        if (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL") {
+          throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+        }
+        city = "";
+      } else {
+        const resolved = resolveL2Commune(trimmed);
+        if (!resolved) throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+        city = resolved;
+      }
+    }
     const updated = await this.establishments.updateForAdmin(establishmentId, {
       name: body.name?.trim(),
       rentalKind: body.rentalKind,
@@ -853,6 +891,8 @@ export class EstablishmentService {
       monthlyRentCents: body.monthlyRentCents,
       monthlyChargesCents: body.monthlyChargesCents,
       description: body.description === undefined ? undefined : body.description.trim(),
+      descriptionEn: body.descriptionEn === undefined ? undefined : body.descriptionEn.trim(),
+      cancellationPolicyEn: body.cancellationPolicyEn === undefined ? undefined : body.cancellationPolicyEn.trim(),
       coverMediaId,
       isVisible: role === "ADMIN" ? body.isVisible : undefined,
       maxGuests: body.maxGuests,
@@ -877,7 +917,7 @@ export class EstablishmentService {
       await this.establishments.savePublicIdentity(establishmentId, {
         ...(body.name !== undefined ? { studioName: body.name.trim() } : {}),
         ...(body.address !== undefined ? { address: body.address.trim() || null } : {}),
-        ...(body.city !== undefined ? { city: body.city.trim() || null } : {})
+        ...(body.city !== undefined ? { city: (city ?? "").trim() || null } : {})
       });
     }
     return {
@@ -912,6 +952,8 @@ export class EstablishmentService {
         ? existing.monthlyRentCents > 0
         : Boolean(await this.establishments.hasPricedNight(establishmentId));
     if (photos < 1 || !priced || !existing.description.trim()) throw new AppError("LISTING_INCOMPLETE", 409);
+    const settings = await prisma.siteSettings.findUnique({ where: { establishmentId } });
+    if (!resolveL2Commune(settings?.city)) throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
     if (!(await this.establishments.ownersIdentityReady(establishmentId))) throw new AppError("IDENTITY_NOT_VERIFIED", 409);
     const updated = await this.establishments.updateForAdmin(establishmentId, {
       publicationStatus: "PUBLISHED",
@@ -1063,8 +1105,22 @@ export class EstablishmentService {
   }
 
   async remove(userId: string, role: AppRole, establishmentId: string) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (role !== "ADMIN") {
+      if (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL") {
+        throw new AppError("PUBLISHED_DELETE_FORBIDDEN", 403, "Un logement publié ne peut être supprimé qu’après validation du retrait par l’administrateur.");
+      }
+      const [bookings, reviews, quittances] = await Promise.all([
+        prisma.booking.count({ where: { establishmentId } }),
+        prisma.review.count({ where: { establishmentId } }),
+        prisma.quittance.count({ where: { establishmentId } })
+      ]);
+      if (bookings + reviews + quittances > 0) {
+        throw new AppError("ADMIN_DELETE_REQUIRED", 403, "La suppression définitive de ce logement, avec ses réservations, avis ou quittances, relève d’une décision de l’administrateur.");
+      }
+    }
     const count = await this.establishments.countEstablishments();
     if (count <= 1) throw new AppError("LAST_ESTABLISHMENT", 409);
     const replacement = await this.establishments.findReplacement(establishmentId);

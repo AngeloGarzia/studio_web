@@ -43,6 +43,27 @@ export class SettingsService {
     set("heroPointsEn", body.heroPointsEn);
     set("ownerName", body.ownerName);
     set("address", body.address);
+    if (body.city !== undefined) {
+      const { resolveL2Commune, CITY_OUT_OF_SCOPE_MESSAGE } = await import("../../shared/communes.js");
+      const { AppError } = await import("../../shared/http.js");
+      const trimmed = body.city?.trim() ?? "";
+      if (trimmed) {
+        const resolved = resolveL2Commune(trimmed);
+        if (!resolved) throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+        body = { ...body, city: resolved };
+      } else {
+        const { prisma } = await import("../../infra/db.js");
+        const { currentEstablishmentId } = await import("../../shared/establishmentContext.js");
+        const lodging = await prisma.establishment.findUnique({
+          where: { id: currentEstablishmentId() },
+          select: { publicationStatus: true }
+        });
+        if (lodging?.publicationStatus === "PUBLISHED" || lodging?.publicationStatus === "PENDING_WITHDRAWAL") {
+          throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+        }
+        body = { ...body, city: null };
+      }
+    }
     set("city", body.city);
     set("phone", body.phone);
     set("publicEmail", body.publicEmail);
@@ -53,7 +74,7 @@ export class SettingsService {
     set("minNights", body.minNights);
     set("checkInTime", body.checkInTime);
     set("checkOutTime", body.checkOutTime);
-    set("bookingAutoConfirm", body.bookingAutoConfirm);
+    set("bookingAutoConfirm", false);
     set("maintenanceMode", body.maintenanceMode);
 
     const existing = await this.settings.findFirst();

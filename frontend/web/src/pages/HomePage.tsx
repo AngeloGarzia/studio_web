@@ -211,7 +211,8 @@ function bookingRequestError(t: Translate, code: unknown): string {
   if (code === "MAINTENANCE_MODE") return t("booking.error.maintenance");
   if (code === "ARRIVAL_NOT_ALLOWED") return t("booking.error.arrival");
   if (code === "DEPARTURE_NOT_ALLOWED") return t("booking.error.departure");
-  if (typeof code === "string" && code.trim()) return code;
+  if (code === "MONTHLY_NO_SEASONAL_BOOKING") return t("booking.error.monthly");
+  if (code === "BOOKING_EXPIRED") return t("booking.error.expired");
   return t("booking.error.send");
 }
 
@@ -308,6 +309,8 @@ export function HomePage() {
   const [choosingId, setChoosingId] = React.useState<string | null>(null);
   const [lodgingMissing, setLodgingMissing] = React.useState(false);
   const [lodgingDescription, setLodgingDescription] = React.useState("");
+  const [lodgingKind, setLodgingKind] = React.useState<"FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY" | null>(null);
+  const [frenchDescriptionNotice, setFrenchDescriptionNotice] = React.useState(false);
   const lodgingReady = typeof visitId === "string";
 
   React.useEffect(() => {
@@ -327,6 +330,8 @@ export function HomePage() {
     if (!slug) {
       setLodgingMissing(false);
       setLodgingDescription("");
+      setLodgingKind(null);
+      setFrenchDescriptionNotice(false);
       setLodgingFacts(null);
       setVisitId(null);
       resetPageMeta();
@@ -353,14 +358,22 @@ export function HomePage() {
         }
         await api.choosePublicEstablishment(lodging.id);
         if (cancelled) return;
-        setLodgingDescription(lodging.description);
+        const english = locale === "en";
+        const englishDescription = lodging.descriptionEn?.trim() ?? "";
+        setLodgingKind(lodging.rentalKind);
+        setFrenchDescriptionNotice(english && !englishDescription);
+        setLodgingDescription(english && englishDescription ? englishDescription : lodging.description);
+        const cancellation =
+          english && lodging.cancellationPolicyEn?.trim()
+            ? lodging.cancellationPolicyEn
+            : lodging.cancellationPolicy;
         setLodgingFacts({
           maxGuests: lodging.maxGuests,
           pmrAccessible: lodging.pmrAccessible,
           petsAllowed: lodging.petsAllowed,
           smokingAllowed: lodging.smokingAllowed,
           partiesAllowed: lodging.partiesAllowed,
-          cancellationPolicy: lodging.cancellationPolicy,
+          cancellationPolicy: cancellation,
           checkInTime: lodging.checkInTime,
           checkOutTime: lodging.checkOutTime,
           reviews: lodging.reviews
@@ -453,12 +466,17 @@ export function HomePage() {
       const s = await api.publicSettings();
       if (cancelled) return;
       setSettings(s);
-      const c = await api.publicCalendar();
-      if (cancelled) return;
-      setCal(c);
       const p = await api.publicPortfolio();
       if (cancelled) return;
       setPortfolio(p);
+      if (lodgingKind === "UNFURNISHED_MONTHLY") {
+        setCal(null);
+        setStayPromos([]);
+        return;
+      }
+      const c = await api.publicCalendar();
+      if (cancelled) return;
+      setCal(c);
       try {
         const promos = await api.publicStayPromoRules();
         if (!cancelled) setStayPromos(Array.isArray(promos) ? promos : []);
@@ -469,7 +487,7 @@ export function HomePage() {
     return () => {
       cancelled = true;
     };
-  }, [lodgingReady, visitId]);
+  }, [lodgingReady, visitId, lodgingKind]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -872,9 +890,7 @@ export function HomePage() {
     } catch (e: unknown) {
       const parsed = readApiError(e);
       if (parsed.issues.length) {
-        const first = parsed.issues[0];
-        const where = first?.path?.length ? ` (${first.path.join(".")})` : "";
-        setError(`${first?.message ?? t("booking.invalid")}${where}`);
+        setError(t("booking.invalid"));
       } else {
         setError(bookingRequestError(t, parsed.code));
       }
@@ -1240,8 +1256,14 @@ export function HomePage() {
             {t("lodging.all")}
           </button>
         </div>
+        {frenchDescriptionNotice ? (
+          <p className="mt-4 max-w-3xl text-sm font-semibold text-slate-800">{t("lodging.frenchOnly")}</p>
+        ) : null}
         {lodgingDescription.trim() ? (
           <p className="mt-4 max-w-3xl text-sm leading-relaxed text-slate-700">{lodgingDescription.trim()}</p>
+        ) : null}
+        {lodgingKind === "UNFURNISHED_MONTHLY" ? (
+          <p className="mt-3 max-w-3xl text-sm text-slate-700">{t("lodging.monthlyNotice")}</p>
         ) : null}
         {lodgingFacts ? (
           <div className="mt-4 max-w-3xl space-y-1 text-sm text-slate-700">
@@ -1365,6 +1387,7 @@ export function HomePage() {
 
       </div>
 
+      {lodgingKind === "UNFURNISHED_MONTHLY" ? null : (
       <div className="sdg-container pb-10">
         <div className="sdg-card sdg-home-calendar p-3 md:p-5">
           <button
@@ -1638,7 +1661,13 @@ export function HomePage() {
                     <ul className="mt-2 space-y-1 text-sm text-slate-800">
                       {(pricingPreview.ancillaryFees ?? []).map((f) => (
                         <li key={f.id} className="flex justify-between gap-2">
-                          <span>{f.label}</span>
+                          <span>
+                            {locale === "en" && f.labelEn?.trim()
+                              ? f.labelEn
+                              : locale === "en"
+                                ? `${f.label} (${t("lodging.frenchOnly")})`
+                                : f.label}
+                          </span>
                           <span className="shrink-0 font-semibold tabular-nums">+{centsAsEuroIntegerStr(f.priceCents)} €</span>
                         </li>
                       ))}
@@ -1771,6 +1800,7 @@ export function HomePage() {
           </div>
         )}
       </div>
+      )}
     </>
   );
 }

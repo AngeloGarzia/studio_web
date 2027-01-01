@@ -5,7 +5,6 @@ import type { ChatRepository } from "./chat.repository.js";
 import { isManagerRole, type AppRole } from "../../shared/roles.js";
 import type { MailService } from "../mail/mail.service.js";
 import { prisma } from "../../infra/db.js";
-import { getEnv } from "../../config/env.js";
 import { parseUiLocale } from "../../shared/uiLocale.js";
 import { mailCopy } from "../mail/mailCopy.js";
 
@@ -66,14 +65,22 @@ export class ChatService {
     if (this.mail) {
       const conv = await prisma.conversation.findUnique({
         where: { id: conversationId },
-        include: { client: { select: { email: true, profileName: true, preferredLocale: true } } }
+        include: {
+          client: { select: { email: true, profileName: true, preferredLocale: true } },
+          establishment: { include: { owners: { include: { owner: true } } } }
+        }
       });
       if (role === "CLIENT") {
-        this.mail.notifyNotice({
-          to: getEnv().ADMIN_EMAIL,
-          subject: "Nouveau message d’un locataire",
-          text: "Vous avez reçu un nouveau message dans la messagerie balaruc.fr."
-        });
+        for (const link of conv?.establishment.owners ?? []) {
+          const email = link.owner.email?.trim();
+          if (!email) continue;
+          this.mail.notifyNotice({
+            to: email,
+            name: `${link.owner.firstName} ${link.owner.lastName}`.trim(),
+            subject: "Nouveau message d’un locataire",
+            text: "Vous avez reçu un nouveau message dans la messagerie balaruc.fr."
+          });
+        }
       } else if (conv?.client.email) {
         const locale = parseUiLocale(conv.client.preferredLocale);
         const copy = mailCopy(locale);

@@ -57,7 +57,7 @@ type Copy = {
   confirmedSubject: string;
   confirmedText: (url: string) => string;
   priceSubject: string;
-  priceText: (euros: string, message: string) => string;
+  priceText: (euros: string, message: string, url?: string) => string;
   confirmed: string;
   cancelled: string;
   pending: string;
@@ -123,8 +123,8 @@ const fr: Copy = {
   confirmedSubject: "Votre réservation est confirmée — créez votre compte",
   confirmedText: (url) => `Votre demande est confirmée. Pour activer votre compte client, ouvrez ce lien : ${url}`,
   priceSubject: "Proposition de prix pour votre séjour",
-  priceText: (euros, message) =>
-    `Le propriétaire propose un prix de ${euros} €. ${message} Vous pouvez accepter ou refuser cette proposition depuis votre espace.`,
+  priceText: (euros, message, url) =>
+    `Le propriétaire propose un prix de ${euros} €. ${message} Vous pouvez accepter ou refuser cette proposition${url ? ` en ouvrant ce lien : ${url}` : " depuis votre espace"}.`,
   confirmed: "confirmée",
   cancelled: "annulée",
   pending: "en attente",
@@ -190,8 +190,8 @@ const en: Copy = {
   confirmedSubject: "Your booking is confirmed — create your account",
   confirmedText: (url) => `Your request is confirmed. To activate your client account, open this link: ${url}`,
   priceSubject: "Price proposal for your stay",
-  priceText: (euros, message) =>
-    `The owner proposes a price of €${euros}. ${message} You can accept or refuse this proposal from your account.`,
+  priceText: (euros, message, url) =>
+    `The owner proposes a price of €${euros}. ${message} You can accept or refuse this proposal${url ? ` by opening this link: ${url}` : " from your account"}.`,
   confirmed: "confirmed",
   cancelled: "cancelled",
   pending: "pending",

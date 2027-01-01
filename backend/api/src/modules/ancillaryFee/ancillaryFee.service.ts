@@ -26,6 +26,7 @@ export class AncillaryFeeService {
   async create(body: CreateAncillaryFeeBody) {
     return this.fees.create({
       label: body.label.trim(),
+      labelEn: body.labelEn?.trim() ?? "",
       priceCents: body.priceCents,
       active: body.active ?? true,
       sortOrder: body.sortOrder ?? 0
@@ -37,6 +38,7 @@ export class AncillaryFeeService {
     if (!existing) throw new AppError("NOT_FOUND", 404);
     return this.fees.update(id, {
       ...(body.label != null ? { label: body.label.trim() } : {}),
+      ...(body.labelEn != null ? { labelEn: body.labelEn.trim() } : {}),
       ...(body.priceCents != null ? { priceCents: body.priceCents } : {}),
       ...(body.active != null ? { active: body.active } : {}),
       ...(body.sortOrder != null ? { sortOrder: body.sortOrder } : {})

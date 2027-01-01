@@ -48,7 +48,7 @@ export function RegisterPage() {
           setError(t("register.invalid"));
         }
       } else {
-        setError(code || t("register.error"));
+        setError(t("register.error"));
       }
     }
   };

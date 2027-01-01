@@ -71,6 +71,7 @@ export class CalendarService {
     await this.calendar.withLodgingLock(async (calendar) => {
       await calendar.deleteBlock(id);
     });
+    await touchCalendarFreshness();
     return { ok: true as const };
   }
 
@@ -80,6 +81,7 @@ export class CalendarService {
     if (isNaN(start.getTime()) || isNaN(end.getTime())) throw new AppError("INVALID_RANGE", 400);
     if (end <= start) throw new AppError("INVALID_RANGE", 400);
     const deleted = await this.calendar.withLodgingLock((calendar) => calendar.deleteBlocksOverlapping(start, end));
+    if (deleted > 0) await touchCalendarFreshness();
     return { ok: true as const, deleted };
   }
 
@@ -110,6 +112,7 @@ export class CalendarService {
           });
         }
       }
+      await touchCalendarFreshness();
       return { ok: true as const, updated: overlapping.length };
     });
   }

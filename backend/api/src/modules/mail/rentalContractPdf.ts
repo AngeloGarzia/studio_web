@@ -10,7 +10,7 @@ export type RentalContractInput = {
   startDate: string;
   endDate: string;
   guestCount: number | null;
-  rentEstimateCents: number | null;
+  agreedRentCents: number | null;
   depositCents: number | null;
   depositReturnDays: number | null;
   cancellationPolicy: string;
@@ -38,8 +38,10 @@ export function renderRentalContractPdf(input: RentalContractInput): Promise<Buf
     doc.text(`Locataire : ${input.guestName || "—"} (${input.guestEmail})`);
     doc.text(`Séjour : du ${input.startDate} au ${input.endDate}`);
     if (input.guestCount) doc.text(`Voyageurs : ${input.guestCount}`);
-    if (input.rentEstimateCents != null) {
-      doc.text(`Estimation du loyer (hors paiements hors plateforme) : ${formatEuro(input.rentEstimateCents)}`);
+    if (input.agreedRentCents != null) {
+      doc.text(`Loyer convenu (paiements directement au propriétaire) : ${formatEuro(input.agreedRentCents)}`);
+    } else {
+      doc.text("Loyer convenu : à confirmer entre les parties.");
     }
     if (input.depositCents != null) {
       doc.text(`Caution : ${formatEuro(input.depositCents)}`);

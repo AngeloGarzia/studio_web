@@ -39,6 +39,7 @@ enum SubscriptionStatus {
   DUE
   OVERDUE
   HIDDEN
+  PAID
 }
 
 enum ReviewStatus {
@@ -165,6 +166,8 @@ model Establishment {
   partiesAllowed Boolean?
   pmrAccessible Boolean @default(false)
   cancellationPolicy String @default("")
+  descriptionEn String @default("")
+  cancellationPolicyEn String @default("")
   depositCents Int?
   depositReturnDays Int?
   calendarUpdatedAt DateTime?
@@ -189,7 +192,6 @@ model Establishment {
   reviews            Review[]
   listingReports     ListingReport[]
   chargeRegularizations ChargeRegularization[]
-  rentalContracts    RentalContract[]
 }
 
 /** Personne propriétaire : 0 à n établissements. */
@@ -382,6 +384,7 @@ model Booking {
   reminderSentAt DateTime?
   proposedPriceCents Int?
   priceProposalStatus PriceProposalStatus @default(NONE)
+  priceDecisionTokenHash String?
   /** Site de location externe, si la réservation vient d’une plateforme. */
   platform    String?
   /** Capture liée à la plateforme (confirmation, reçu…). */
@@ -400,7 +403,6 @@ model Booking {
 
   /** Messages de chat créés avec la demande. Supprimés avec la réservation. */
   messages Message[]
-  contract RentalContract?
   review   Review?
 }
 
@@ -411,6 +413,7 @@ model AncillaryFee {
   updatedAt  DateTime @updatedAt
 
   label      String
+  labelEn    String @default("")
   priceCents Int
   sortOrder  Int      @default(0)
   active     Boolean  @default(true)
@@ -634,17 +637,6 @@ model ChargeRegularization {
   tenant          MonthlyTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, year])
-}
-
-model RentalContract {
-  id        String   @id @default(cuid())
-  createdAt DateTime @default(now())
-
-  bookingId String  @unique
-  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  establishmentId String
-  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
-  pdfBytes  Bytes
 }
 
 model AccessLog {

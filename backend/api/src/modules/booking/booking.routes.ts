@@ -14,6 +14,7 @@ const publicBookingLimit = rateLimit({
 export function createBookingRouter(controller: BookingController): Router {
   const r = Router();
   r.post("/public/booking-request", publicBookingLimit, controller.publicRequest);
+  r.post("/public/bookings/:id/price-decision", publicBookingLimit, controller.publicDecidePrice);
   r.post("/bookings", requireAuth, controller.create);
   r.get("/bookings/me", requireAuth, controller.listMine);
   r.get("/bookings/:id/contract", requireAuth, controller.contract);
@@ -34,7 +35,7 @@ export function createBookingRouter(controller: BookingController): Router {
   r.post("/admin/bookings/:id/send-email", requireAdmin, controller.sendEmail);
   r.post("/admin/bookings/:id/proposal", requireAdmin, controller.propose);
   r.post("/admin/bookings/:id/price-proposal", requireAdmin, controller.proposePrice);
-  r.get("/admin/bookings/:id/contract", requireAdmin, controller.contract);
+  r.get("/admin/bookings/:id/contract", requireAuth, controller.contract);
   r.post("/admin/bookings/:id/quittance", requireAdmin, quittanceUpload, controller.sendQuittance);
   r.get("/admin/bookings/:id", requireAdmin, controller.adminDetail);
   return r;

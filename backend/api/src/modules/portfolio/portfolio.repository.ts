@@ -51,7 +51,13 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
   }
 
   findPublishedById(id: string) {
-    return this.prisma.portfolioMedia.findFirst({ where: { id, isPublished: true } });
+    return this.prisma.portfolioMedia.findFirst({
+      where: {
+        id,
+        isPublished: true,
+        establishment: { isVisible: true, publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] } }
+      }
+    });
   }
 
   async ensureMediaFolder(establishmentId?: string): Promise<string> {

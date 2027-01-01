@@ -8,7 +8,10 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return res.status(400).json({ error: "VALIDATION_ERROR", issues: err.issues });
   }
   if (err instanceof AppError) {
-    return res.status(err.status).json({ error: err.code });
+    return res.status(err.status).json({
+      error: err.code,
+      ...(err.publicMessage ? { message: err.publicMessage } : {})
+    });
   }
   if (isExclusionViolation(err)) {
     return res.status(409).json({ error: "DATES_UNAVAILABLE" });

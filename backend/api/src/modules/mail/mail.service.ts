@@ -391,7 +391,7 @@ export class MailService {
   }
 
   /** Fire-and-forget : ne fait jamais échouer le flux métier. */
-  private dispatch(label: string, fn: () => Promise<void>) {
+  private dispatch(label: string, fn: () => Promise<unknown>) {
     if (!this.mail.enabled) return;
     void fn().catch((err) => {
       console.error(`[mail] ${label}`, err);
@@ -411,8 +411,8 @@ export class MailService {
     this.dispatch("notice", () => this.sendNotice(input));
   }
 
-  async sendNotice(input: { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale }): Promise<void> {
-    if (!this.mail.enabled) return;
+  async sendNotice(input: { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale }): Promise<boolean> {
+    if (!this.mail.enabled) return false;
     const locale = parseUiLocale(input.locale);
     const copy = mailCopy(locale);
     const hello = copy.hello(input.name);
@@ -422,6 +422,7 @@ export class MailService {
       text: `${hello}\n\n${input.text}\n\nbalaruc.fr`,
       html: `<p>${hello}</p><p>${input.text.replace(/\n/g, "<br/>")}</p><p>balaruc.fr</p>`
     });
+    return true;
   }
 
   /** Contre-proposition admin : dates proposées + message, sans changer la demande. */
