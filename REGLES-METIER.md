@@ -23,7 +23,7 @@ Cap général (31 décembre 2026) : la vitrine publique se concentre sur la loca
 - **R1. Demande sans compte** : un visiteur fait une demande de réservation sans créer de compte. Le compte client est créé à la confirmation de la réservation.
 - **R2. Délai de réponse** : le propriétaire a 24 heures pour répondre à une demande. Relance avant l’échéance, puis la demande expire.
 - **R3. Confirmation et contrat** : la réservation se conclut entre locataire et propriétaire. L’app rédige le contrat de location ; acompte, solde et caution sont payés directement au propriétaire, jamais via la plateforme.
-- **R4. Contrat PDF** : l’app génère le contrat de location en PDF. Il est signé hors app, directement entre locataire et propriétaire.
+- **R4. Contrat PDF** : l’app génère le contrat de location en PDF à la demande, sans jamais le stocker. Il est signé hors app, directement entre locataire et propriétaire ; une fois signé par les deux parties, chacun peut le télécharger, et l’app ne conserve pas ce document.
 - **R5. Annulation** : chaque propriétaire fixe ses propres conditions d’annulation, affichées sur sa fiche logement.
 - **R6. Durée minimale** : chaque propriétaire fixe la durée minimale de séjour de son logement.
 - **R7. Pas de double réservation** : l’app bloque toute double réservation sur les mêmes dates pour un même logement.
