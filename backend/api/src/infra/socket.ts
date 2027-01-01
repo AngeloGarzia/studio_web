@@ -35,11 +35,14 @@ type SessionSocket = {
   data: { auth?: AuthTokenPayload };
 };
 
-async function ownerEstablishmentIds(userId: string): Promise<string[]> {
+async function scopedEstablishmentIds(userId: string, role: AuthTokenPayload["role"]): Promise<string[]> {
   const rows = await prisma.establishment.findMany({
-    where: {
-      OR: [{ members: { some: { userId } } }, { owners: { some: { owner: { userId } } } }]
-    },
+    where:
+      role === "MANAGER"
+        ? { members: { some: { userId } } }
+        : {
+            OR: [{ members: { some: { userId } } }, { owners: { some: { owner: { userId } } } }]
+          },
     select: { id: true }
   });
   return rows.map((row) => row.id);
@@ -53,8 +56,8 @@ async function canJoinConversation(auth: AuthTokenPayload, conversationId: strin
   if (!conversation) return false;
   if (auth.role === "ADMIN") return true;
   if (auth.role === "CLIENT") return conversation.clientId === auth.sub;
-  if (auth.role === "OWNER") {
-    const ids = await ownerEstablishmentIds(auth.sub);
+  if (auth.role === "OWNER" || auth.role === "MANAGER") {
+    const ids = await scopedEstablishmentIds(auth.sub, auth.role);
     return ids.includes(conversation.establishmentId);
   }
   return false;

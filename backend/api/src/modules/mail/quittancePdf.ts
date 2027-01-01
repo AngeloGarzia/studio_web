@@ -1,5 +1,6 @@
 import PDFDocument from "pdfkit";
 import { eurosToLetters, formatEuro } from "../../shared/eurosFr.js";
+import type { AppRole } from "../../shared/roles.js";
 
 export type QuittancePdfInput = {
   bailleurName: string;
@@ -68,7 +69,7 @@ export function signaturesForManager(
     signaturePng?: Uint8Array | null;
   }>,
   actorId: string,
-  role: "ADMIN" | "OWNER" | "CLIENT"
+  role: AppRole
 ): QuittanceSignature[] {
   return owners.map((owner) => {
     const signature = signatureOfOwner(owner);

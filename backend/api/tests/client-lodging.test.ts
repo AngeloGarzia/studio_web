@@ -10,6 +10,7 @@ async function seedTwoLodgings() {
       slug: "logement-a",
       isDefault: true,
       isVisible: true,
+      publicationStatus: "PUBLISHED",
       settings: { create: { studioName: "Logement A", equipments: [] } },
       dayConfigs: {
         create: {
@@ -27,6 +28,7 @@ async function seedTwoLodgings() {
       slug: "logement-b",
       isDefault: false,
       isVisible: true,
+      publicationStatus: "PUBLISHED",
       settings: { create: { studioName: "Logement B", equipments: [] } },
       dayConfigs: {
         create: {

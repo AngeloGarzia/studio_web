@@ -2,10 +2,12 @@ import React from "react";
 import { useNavigate } from "react-router-dom";
 import { api, readApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { useLocale } from "../lib/locale";
 
 export function RegisterPage() {
   const nav = useNavigate();
   const { refresh } = useAuth();
+  const { t } = useLocale();
   const [profileName, setProfileName] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [email, setEmail] = React.useState("");
@@ -35,55 +37,49 @@ export function RegisterPage() {
       const parsed = readApiError(err);
       const code = parsed.code;
       if (code === "RATE_LIMITED") {
-        setError("Trop de tentatives. Attends quelques minutes puis réessaie.");
+        setError(t("login.rate"));
       } else if (code === "VALIDATION_ERROR" && parsed.issues.length) {
         const msg = String(parsed.issues[0]?.message ?? "");
         if (msg.includes("PASSWORD_TOO_SHORT") || msg.includes("Too small")) {
-          setError("Mot de passe : 10 caractères minimum.");
+          setError(t("register.short"));
         } else if (msg.includes("PASSWORD_NEED")) {
-          setError("Mot de passe : au moins une lettre et un chiffre.");
+          setError(t("register.need"));
         } else {
-          setError("Données invalides. Vérifie le formulaire.");
+          setError(t("register.invalid"));
         }
       } else {
-        setError(code || "Erreur");
+        setError(code || t("register.error"));
       }
     }
   };
 
   return (
     <div className="sdg-container py-12">
-      <h1 className="sdg-title">Inscription</h1>
-      <p className="sdg-subtitle mt-2">
-        Crée un compte pour suivre tes messages et tes réservations. Après une demande sans compte, un lien à usage
-        unique est envoyé à l’adresse e-mail indiquée.
-      </p>
+      <h1 className="sdg-title">{t("register.title")}</h1>
+      <p className="sdg-subtitle mt-2">{t("register.lead")}</p>
 
       <div className="sdg-card mx-auto mt-6 max-w-md p-5">
         {pendingMail ? (
-          <p className="text-sm font-semibold text-slate-700">
-            Si un compte invité existe pour cette adresse, un lien vient d’être envoyé. Ouvre-le pour choisir ton mot de
-            passe. Aucun accès n’est ouvert avant ce clic.
-          </p>
+          <p className="text-sm font-semibold text-slate-700">{t("register.pending")}</p>
         ) : (
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <div>
-            <label className="sdg-label">Nom (optionnel)</label>
+            <label className="sdg-label">{t("register.name")}</label>
             <input className="sdg-input" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
           </div>
 
           <div>
-            <label className="sdg-label">Téléphone (optionnel)</label>
+            <label className="sdg-label">{t("register.phone")}</label>
             <input className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
 
           <div>
-            <label className="sdg-label">Email</label>
+            <label className="sdg-label">{t("login.email")}</label>
             <input className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} type="email" required />
           </div>
 
           <div>
-            <label className="sdg-label">Mot de passe</label>
+            <label className="sdg-label">{t("login.password")}</label>
             <input
               className="sdg-input"
               value={password}
@@ -93,13 +89,13 @@ export function RegisterPage() {
               minLength={10}
               autoComplete="new-password"
             />
-            <p className="mt-1 text-xs font-semibold text-slate-500">Au moins 10 caractères, une lettre et un chiffre.</p>
+            <p className="mt-1 text-xs font-semibold text-slate-500">{t("register.passwordHint")}</p>
           </div>
 
           {error && <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div>}
 
           <button className="sdg-btn-primary w-full" type="submit">
-            Créer mon compte
+            {t("register.submit")}
           </button>
         </form>
         )}

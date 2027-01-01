@@ -4,10 +4,10 @@ import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import { quittanceOwnerCopies, type MailService, type QuittanceMailPayload } from "../mail/mail.service.js";
 import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
-import type { AppRole } from "../../shared/roles.js";
+import { isMonthlyBackofficeRole, type AppRole } from "../../shared/roles.js";
 import { hashPassword, hashRandomGuestPassword, makeSetupToken, normalizeEmail } from "../../shared/password.js";
 import { assertStayRange, parseStayDate } from "../../shared/stayDates.js";
-import type { CreateDirectoryOwnerBody, CreateDirectoryTenantBody, CreateEstablishmentBody, CreateMonthlyTenantBody, CreateOwnerBody, NewAccountBody, PublicEstablishmentQuery, SendAccountConfirmationBody, SendMonthlyQuittanceBody, UpdateDirectoryOwnerBody, UpdateDirectoryTenantBody, UpdateEstablishmentBody, UpdateMonthlyTenantBody, UpdateOwnerBody } from "./establishment.dto.js";
+import type { AssignManagerBody, CreateDirectoryOwnerBody, CreateDirectoryTenantBody, CreateEstablishmentBody, CreateManagerBody, CreateMonthlyTenantBody, CreateOwnerBody, NewAccountBody, PublicEstablishmentQuery, SendAccountConfirmationBody, SendMonthlyQuittanceBody, UpdateDirectoryOwnerBody, UpdateDirectoryTenantBody, UpdateEstablishmentBody, UpdateMonthlyTenantBody, UpdateOwnerBody } from "./establishment.dto.js";
 import type { PrismaEstablishmentRepository } from "./establishment.repository.js";
 
 function parisTodayYmd(): string {
@@ -165,14 +165,23 @@ export class EstablishmentService {
         return imageIds.map((id) => `/api/public/media/${id}?variant=thumb`);
       })(),
       isVisible: row.isVisible,
+      publicationStatus: row.publicationStatus,
+      tourismRegistrationNumber: row.tourismRegistrationNumber,
+      petsAllowed: row.petsAllowed,
+      smokingAllowed: row.smokingAllowed,
+      partiesAllowed: row.partiesAllowed,
+      pmrAccessible: row.pmrAccessible,
+      cancellationPolicy: row.cancellationPolicy,
+      depositCents: row.depositCents,
+      depositReturnDays: row.depositReturnDays,
       active: row.id === activeId
     }));
   }
 
-  async listPublicCards(query: PublicEstablishmentQuery = {}) {
+  async listPublicCards(query: PublicEstablishmentQuery = {}, kind: "seasonal" | "monthly" = "seasonal") {
     const fromDate = new Date(`${parisTodayYmd()}T00:00:00.000Z`);
     const [rows, nightMins] = await Promise.all([
-      this.establishments.listPublicCards(),
+      this.establishments.listPublicCards(kind),
       this.establishments.minUpcomingNightPrices(fromDate)
     ]);
     const minNightByEstablishment = new Map(nightMins.map((row) => [row.establishmentId, row._min.priceCents ?? undefined]));
@@ -186,7 +195,10 @@ export class EstablishmentService {
       const guests = Number(query.travelers);
       filtered = filtered.filter((row) => row.maxGuests >= guests);
     }
-    if (query.arrival || query.departure) {
+    if (query.pmr) {
+      filtered = filtered.filter((row) => row.pmrAccessible);
+    }
+    if (kind === "seasonal" && (query.arrival || query.departure)) {
       if (!query.arrival || !query.departure) throw new AppError("INVALID_RANGE", 400);
       const start = parseStayDate(query.arrival, "INVALID_START");
       const end = parseStayDate(query.departure, "INVALID_END");
@@ -205,8 +217,24 @@ export class EstablishmentService {
     const minNight = nightMins.find((item) => item.establishmentId === row.id)?._min.priceCents ?? undefined;
     return {
       ...this.toPublicCard(row, minNight),
-      description: row.description
+      description: row.description,
+      reviews: await this.publicReviews(row.id)
     };
+  }
+
+  private async publicReviews(establishmentId: string) {
+    const { prisma } = await import("../../infra/db.js");
+    const rows = await prisma.review.findMany({
+      where: { establishmentId, status: "PUBLISHED" },
+      orderBy: { createdAt: "desc" },
+      select: { rating: true, body: true, ownerReply: true, createdAt: true }
+    });
+    return rows.map((row) => ({
+      rating: row.rating,
+      body: row.body,
+      ownerReply: row.ownerReply,
+      createdAt: row.createdAt.toISOString()
+    }));
   }
 
   async publicSitemapXml() {
@@ -231,6 +259,14 @@ export class EstablishmentService {
       description: string;
       maxGuests: number;
       monthlyRentCents: number;
+      pmrAccessible?: boolean;
+      petsAllowed?: boolean | null;
+      smokingAllowed?: boolean | null;
+      partiesAllowed?: boolean | null;
+      cancellationPolicy?: string;
+      depositCents?: number | null;
+      depositReturnDays?: number | null;
+      tourismRegistrationNumber?: string | null;
       settings: {
         city: string | null;
         address: string | null;
@@ -238,6 +274,9 @@ export class EstablishmentService {
         longitude: number | null;
         surfaceM2: number | null;
         equipments: string[];
+        minNights?: number;
+        checkInTime?: string | null;
+        checkOutTime?: string | null;
       } | null;
       coverMedia: { id: string; type: string; isPublished: boolean } | null;
       portfolioMedia: Array<{ id: string }>;
@@ -262,6 +301,17 @@ export class EstablishmentService {
       longitude: row.settings?.longitude ?? null,
       surfaceM2: row.settings?.surfaceM2 ?? null,
       maxGuests: row.maxGuests,
+      pmrAccessible: Boolean(row.pmrAccessible),
+      petsAllowed: row.petsAllowed ?? null,
+      smokingAllowed: row.smokingAllowed ?? null,
+      partiesAllowed: row.partiesAllowed ?? null,
+      cancellationPolicy: row.cancellationPolicy ?? "",
+      depositCents: row.depositCents ?? null,
+      depositReturnDays: row.depositReturnDays ?? null,
+      tourismRegistrationNumber: row.tourismRegistrationNumber ?? null,
+      minNights: row.settings?.minNights ?? 1,
+      checkInTime: row.settings?.checkInTime ?? null,
+      checkOutTime: row.settings?.checkOutTime ?? null,
       equipments: publicEquipments(row.settings?.equipments),
       priceFrom: publicPriceFrom(row.rentalKind, row.monthlyRentCents, minNightCents),
       coverUrl: coverId ? `/api/public/media/${coverId}?variant=thumb` : null,
@@ -368,9 +418,10 @@ export class EstablishmentService {
   }
 
   async directory(userId: string, role: AppRole) {
-    const [[owners, tenants, users, monthlyEstablishments], signedRows] = await Promise.all([
+    const [[owners, tenants, users, monthlyEstablishments], signedRows, managerRows] = await Promise.all([
       this.establishments.listDirectory(await this.scopedEstablishmentIds(userId, role)),
-      this.establishments.ownerIdsWithSignature()
+      this.establishments.ownerIdsWithSignature(),
+      role === "ADMIN" ? this.establishments.listManagers() : Promise.resolve([])
     ]);
     const signed = new Set(signedRows.map((row) => row.id));
     return {
@@ -410,7 +461,17 @@ export class EstablishmentService {
         role: user.role,
         isGuest: user.isGuest
       })),
-      establishments: monthlyEstablishments
+      establishments: monthlyEstablishments,
+      managers: managerRows.map((manager) => ({
+        id: manager.id,
+        email: manager.email,
+        profileName: manager.profileName ?? "",
+        phone: manager.phone ?? "",
+        establishments: manager.memberships.map((link) => ({
+          id: link.establishment.id,
+          name: link.establishment.name
+        }))
+      }))
     };
   }
 
@@ -630,6 +691,48 @@ export class EstablishmentService {
     return { ...directory, mail };
   }
 
+  async createManager(actorId: string, role: AppRole, body: CreateManagerBody) {
+    this.assertAdmin(role);
+    const establishmentIds = [...new Set(body.establishmentIds)];
+    const found = await this.establishments.findEstablishmentsByIds(establishmentIds);
+    if (found.length !== establishmentIds.length) throw new AppError("NOT_FOUND", 404);
+    let created;
+    try {
+      created = await this.establishments.createManagerUser({
+        email: normalizeEmail(body.email),
+        passwordHash: await hashRandomGuestPassword(),
+        profileName: body.profileName.trim() || null,
+        phone: body.phone.trim() || null
+      });
+    } catch (error: unknown) {
+      if (isUniqueConflict(error)) throw new AppError("EMAIL_TAKEN", 409);
+      throw error;
+    }
+    await this.establishments.replaceManagerMemberships(created.id, establishmentIds);
+    await this.establishments.activate(created.id, establishmentIds[0]!);
+    const directory = await this.directory(actorId, role);
+    const mail = await this.deliverAccountAccess(
+      created.id,
+      created.email,
+      body.profileName.trim() || created.email
+    );
+    return { ...directory, mail };
+  }
+
+  async assignManager(actorId: string, role: AppRole, managerId: string, body: AssignManagerBody) {
+    this.assertAdmin(role);
+    const existing = await this.establishments.findUserRole(managerId);
+    if (!existing || existing.role !== "MANAGER") throw new AppError("NOT_FOUND", 404);
+    const establishmentIds = [...new Set(body.establishmentIds)];
+    if (establishmentIds.length) {
+      const found = await this.establishments.findEstablishmentsByIds(establishmentIds);
+      if (found.length !== establishmentIds.length) throw new AppError("NOT_FOUND", 404);
+    }
+    await this.establishments.replaceManagerMemberships(managerId, establishmentIds);
+    await this.sockets.refreshUser(managerId);
+    return this.directory(actorId, role);
+  }
+
   async createTenantAccount(actorId: string, role: AppRole, tenantId: string, account: NewAccountBody) {
     this.assertAdmin(role);
     const tenant = await this.establishments.findTenantAccount(tenantId);
@@ -722,7 +825,8 @@ export class EstablishmentService {
     return { ok: true as const };
   }
 
-  async create(userId: string, body: CreateEstablishmentBody) {
+  async create(userId: string, role: AppRole, body: CreateEstablishmentBody) {
+    if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const created = await this.establishments.createForAdmin(userId, body.name, body.rentalKind);
     await this.establishments.activate(userId, created.id);
     return { id: created.id, name: created.name, rentalKind: created.rentalKind, active: true };
@@ -740,6 +844,7 @@ export class EstablishmentService {
       const image = await this.establishments.findPublishedImage(establishmentId, coverMediaId);
       if (!image) throw new AppError("COVER_NOT_FOUND", 400);
     }
+    if (body.isVisible !== undefined && role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
     const updated = await this.establishments.updateForAdmin(establishmentId, {
       name: body.name?.trim(),
       rentalKind: body.rentalKind,
@@ -749,9 +854,25 @@ export class EstablishmentService {
       monthlyChargesCents: body.monthlyChargesCents,
       description: body.description === undefined ? undefined : body.description.trim(),
       coverMediaId,
-      isVisible: body.isVisible,
-      maxGuests: body.maxGuests
+      isVisible: role === "ADMIN" ? body.isVisible : undefined,
+      maxGuests: body.maxGuests,
+      tourismRegistrationNumber: body.tourismRegistrationNumber,
+      petsAllowed: body.petsAllowed,
+      smokingAllowed: body.smokingAllowed,
+      partiesAllowed: body.partiesAllowed,
+      pmrAccessible: body.pmrAccessible,
+      cancellationPolicy: body.cancellationPolicy,
+      depositCents: body.depositCents,
+      depositReturnDays: body.depositReturnDays
     });
+    if (role !== "ADMIN") {
+      const envMail = this.mail;
+      envMail.notifyNotice({
+        to: (await import("../../config/env.js")).getEnv().ADMIN_EMAIL,
+        subject: `Fiche modifiée : ${updated.name}`,
+        text: `Le propriétaire a modifié la fiche « ${updated.name} ». La publication reste inchangée.`
+      });
+    }
     if (body.name !== undefined || body.address !== undefined || body.city !== undefined) {
       await this.establishments.savePublicIdentity(establishmentId, {
         ...(body.name !== undefined ? { studioName: body.name.trim() } : {}),
@@ -767,13 +888,65 @@ export class EstablishmentService {
       monthlyRentCents: updated.monthlyRentCents,
       monthlyChargesCents: updated.monthlyChargesCents,
       isVisible: updated.isVisible,
+      publicationStatus: updated.publicationStatus,
       maxGuests: updated.maxGuests,
       slug: updated.slug
     };
   }
 
-  /** Établissement mensuel accessible au manager (admin = tous, propriétaire = liés). */
+  async requestPublication(userId: string, role: AppRole, establishmentId: string) {
+    const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
+    if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (existing.publicationStatus === "PUBLISHED") throw new AppError("ALREADY_PUBLISHED", 409);
+    await this.establishments.updateForAdmin(establishmentId, { publicationStatus: "PENDING_REVIEW", isVisible: false });
+    return { ok: true as const, publicationStatus: "PENDING_REVIEW" as const };
+  }
+
+  async publish(userId: string, role: AppRole, establishmentId: string) {
+    this.assertAdmin(role);
+    const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
+    if (!existing) throw new AppError("NOT_FOUND", 404);
+    const photos = await this.establishments.countPublishedPhotos(establishmentId);
+    const priced =
+      existing.rentalKind === "UNFURNISHED_MONTHLY"
+        ? existing.monthlyRentCents > 0
+        : Boolean(await this.establishments.hasPricedNight(establishmentId));
+    if (photos < 1 || !priced || !existing.description.trim()) throw new AppError("LISTING_INCOMPLETE", 409);
+    if (!(await this.establishments.ownersIdentityReady(establishmentId))) throw new AppError("IDENTITY_NOT_VERIFIED", 409);
+    const updated = await this.establishments.updateForAdmin(establishmentId, {
+      publicationStatus: "PUBLISHED",
+      isVisible: true
+    });
+    return { ok: true as const, publicationStatus: updated.publicationStatus, isVisible: updated.isVisible };
+  }
+
+  async requestWithdrawal(userId: string, role: AppRole, establishmentId: string) {
+    const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
+    if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (existing.publicationStatus !== "PUBLISHED") throw new AppError("NOT_PUBLISHED", 409);
+    await this.establishments.updateForAdmin(establishmentId, { publicationStatus: "PENDING_WITHDRAWAL" });
+    return { ok: true as const, publicationStatus: "PENDING_WITHDRAWAL" as const };
+  }
+
+  async approveWithdrawal(userId: string, role: AppRole, establishmentId: string) {
+    this.assertAdmin(role);
+    const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
+    if (!existing) throw new AppError("NOT_FOUND", 404);
+    await this.establishments.updateForAdmin(establishmentId, { publicationStatus: "HIDDEN", isVisible: false });
+    return { ok: true as const, publicationStatus: "HIDDEN" as const };
+  }
+
+  async verifyOwnerIdentity(role: AppRole, ownerId: string) {
+    this.assertAdmin(role);
+    const owner = await this.establishments.findOwner(ownerId);
+    if (!owner) throw new AppError("NOT_FOUND", 404);
+    await this.establishments.markOwnerIdentity(ownerId);
+    return { ok: true as const };
+  }
+
+  /** Établissement mensuel accessible au propriétaire ou à l’admin (M1). */
   private async requireMonthly(userId: string, role: AppRole, establishmentId: string) {
+    if (!isMonthlyBackofficeRole(role)) throw new AppError("FORBIDDEN", 403);
     const establishment = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!establishment) throw new AppError("FORBIDDEN", 403);
     if (establishment.rentalKind !== "UNFURNISHED_MONTHLY") throw new AppError("NOT_MONTHLY_RENTAL", 409);
@@ -914,6 +1087,7 @@ export class EstablishmentService {
     extraAttachments: Array<{ filename: string; content: Buffer; contentType: string }> = []
   ) {
     const active = await this.establishments.activeId(userId);
+    if (!isMonthlyBackofficeRole(role)) throw new AppError("FORBIDDEN", 403);
     const establishmentId = body.establishmentId || active?.activeEstablishmentId;
     if (!establishmentId) throw new AppError("NO_ESTABLISHMENT", 503);
     const establishment = await this.establishments.findForAdmin(establishmentId, userId, role);

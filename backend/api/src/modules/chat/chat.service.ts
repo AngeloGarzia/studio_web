@@ -3,11 +3,17 @@ import { AppError } from "../../shared/http.js";
 import type { SendMessageBody } from "./chat.dto.js";
 import type { ChatRepository } from "./chat.repository.js";
 import { isManagerRole, type AppRole } from "../../shared/roles.js";
+import type { MailService } from "../mail/mail.service.js";
+import { prisma } from "../../infra/db.js";
+import { getEnv } from "../../config/env.js";
+import { parseUiLocale } from "../../shared/uiLocale.js";
+import { mailCopy } from "../mail/mailCopy.js";
 
 export class ChatService {
   constructor(
     private readonly chat: ChatRepository,
-    private readonly emitter: ChatEmitter
+    private readonly emitter: ChatEmitter,
+    private readonly mail?: MailService
   ) {}
 
   async getConversation(userId: string, role: AppRole) {
@@ -57,6 +63,29 @@ export class ChatService {
     });
     await this.chat.touchConversation(conversationId);
     this.emitter.emitNewMessage(conversationId, msg);
+    if (this.mail) {
+      const conv = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        include: { client: { select: { email: true, profileName: true, preferredLocale: true } } }
+      });
+      if (role === "CLIENT") {
+        this.mail.notifyNotice({
+          to: getEnv().ADMIN_EMAIL,
+          subject: "Nouveau message d’un locataire",
+          text: "Vous avez reçu un nouveau message dans la messagerie balaruc.fr."
+        });
+      } else if (conv?.client.email) {
+        const locale = parseUiLocale(conv.client.preferredLocale);
+        const copy = mailCopy(locale);
+        this.mail.notifyNotice({
+          to: conv.client.email,
+          name: conv.client.profileName,
+          subject: copy.chatSubject,
+          text: copy.chatText,
+          locale
+        });
+      }
+    }
     return msg;
   }
 }

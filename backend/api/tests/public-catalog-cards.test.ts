@@ -5,6 +5,7 @@ import { prisma } from "../src/infra/db.js";
 import { httpClient } from "./http.js";
 
 const homeSource = readFileSync(resolve(process.cwd(), "../../frontend/web/src/pages/HomePage.tsx"), "utf8");
+const i18nSource = readFileSync(resolve(process.cwd(), "../../frontend/web/src/lib/i18n.ts"), "utf8");
 const cssSource = readFileSync(resolve(process.cwd(), "../../frontend/web/src/index.css"), "utf8");
 
 describe("catalogue public des cartes", () => {
@@ -16,6 +17,7 @@ describe("catalogue public des cartes", () => {
         rentalKind: "FURNISHED_TOURISM",
         isDefault: true,
         isVisible: true,
+        publicationStatus: "PUBLISHED",
         monthlyRentCents: 120000,
         tenantName: "Locataire secret",
         tenantEmail: "secret@test.local",
@@ -43,6 +45,7 @@ describe("catalogue public des cartes", () => {
         slug: "appartement-au-mois",
         rentalKind: "UNFURNISHED_MONTHLY",
         isVisible: true,
+        publicationStatus: "PUBLISHED",
         monthlyRentCents: 65000,
         monthlyChargesCents: 4000,
         settings: {
@@ -61,6 +64,7 @@ describe("catalogue public des cartes", () => {
         slug: "sans-tarif",
         rentalKind: "FURNISHED_TOURISM",
         isVisible: true,
+        publicationStatus: "PUBLISHED",
         settings: { create: { studioName: "Sans tarif", equipments: [] } }
       }
     });
@@ -71,6 +75,7 @@ describe("catalogue public des cartes", () => {
         slug: "masque",
         rentalKind: "FURNISHED_TOURISM",
         isVisible: false,
+        publicationStatus: "HIDDEN",
         settings: { create: { studioName: "Masqué", surfaceM2: 99, equipments: ["Secret"] } },
         dayConfigs: { create: { date: new Date("2027-08-01T00:00:00.000Z"), priceCents: 1000 } }
       }
@@ -78,7 +83,7 @@ describe("catalogue public des cartes", () => {
 
     const res = await httpClient().get("/api/public/establishments");
     expect(res.status).toBe(200);
-    expect(res.body).toHaveLength(3);
+    expect(res.body).toHaveLength(2);
 
     const tourismCard = res.body.find((row: { id: string }) => row.id === tourism.id);
     expect(tourismCard).toMatchObject({
@@ -92,7 +97,10 @@ describe("catalogue public des cartes", () => {
     expect(tourismCard).not.toHaveProperty("monthlyRentCents");
     expect(tourismCard).not.toHaveProperty("monthlyChargesCents");
 
-    const monthlyCard = res.body.find((row: { id: string }) => row.id === monthly.id);
+    expect(res.body.some((row: { id: string }) => row.id === monthly.id)).toBe(false);
+    const monthlyRes = await httpClient().get("/api/public/monthly-establishments");
+    expect(monthlyRes.status).toBe(200);
+    const monthlyCard = monthlyRes.body.find((row: { id: string }) => row.id === monthly.id);
     expect(monthlyCard).toMatchObject({
       name: "Appartement au mois",
       surfaceM2: 42,
@@ -110,9 +118,11 @@ describe("catalogue public des cartes", () => {
   });
 
   it("affiche le tarif d’appel sur les cartes d’accueil", () => {
-    expect(homeSource).toContain("€ / semaine");
-    expect(homeSource).toContain("€ / mois");
-    expect(homeSource).toContain("dès ");
+    expect(homeSource).toContain('t("price.fromWeek"');
+    expect(homeSource).toContain('t("price.month"');
+    expect(i18nSource).toContain("€ / semaine");
+    expect(i18nSource).toContain("€ / mois");
+    expect(i18nSource).toContain("dès ");
     expect(homeSource).toContain("priceFrom");
     expect(cssSource).toContain(".sdg-listing-card__price");
     expect(cssSource).toContain(".sdg-listing-card__facts");

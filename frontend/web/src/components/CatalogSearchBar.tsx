@@ -5,6 +5,7 @@ import {
   type CatalogStayKind,
   type CatalogTravelers
 } from "../lib/catalogSearch";
+import { useLocale } from "../lib/locale";
 
 function todayYmd(): string {
   const now = new Date();
@@ -32,6 +33,7 @@ export function CatalogSearchBar({
   initial: CatalogSearchCriteria;
   onSearch: (criteria: CatalogSearchCriteria) => void;
 }) {
+  const { locale, t } = useLocale();
   const [draft, setDraft] = React.useState<CatalogSearchCriteria>(initial);
   const [error, setError] = React.useState<string | null>(null);
   const today = todayYmd();
@@ -53,7 +55,7 @@ export function CatalogSearchBar({
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    const nextError = catalogSearchError(draft, today);
+    const nextError = catalogSearchError(draft, today, locale);
     if (nextError) {
       setError(nextError);
       return;
@@ -65,13 +67,13 @@ export function CatalogSearchBar({
   return (
     <form className="sdg-catalog-search" onSubmit={submit}>
       <label className="sdg-catalog-search__field">
-        <span>Lieu</span>
+        <span>{t("search.place")}</span>
         <select
           className="sdg-input"
           value={draft.place}
           onChange={(event) => setDraft({ ...draft, place: event.target.value })}
         >
-          <option value="">Tous les lieux</option>
+          <option value="">{t("search.allPlaces")}</option>
           {places.map((place) => (
             <option key={place} value={place}>
               {place}
@@ -80,7 +82,7 @@ export function CatalogSearchBar({
         </select>
       </label>
       <label className="sdg-catalog-search__field">
-        <span>Arrivée</span>
+        <span>{t("search.arrival")}</span>
         <input
           className="sdg-input"
           type="date"
@@ -90,7 +92,7 @@ export function CatalogSearchBar({
         />
       </label>
       <label className="sdg-catalog-search__field">
-        <span>Départ</span>
+        <span>{t("search.departure")}</span>
         <input
           className="sdg-input"
           type="date"
@@ -100,33 +102,44 @@ export function CatalogSearchBar({
         />
       </label>
       <label className="sdg-catalog-search__field">
-        <span>Type de séjour</span>
+        <span>{t("search.stayKind")}</span>
         <select
           className="sdg-input"
           value={draft.stayKind}
           onChange={(event) => setDraft({ ...draft, stayKind: event.target.value as CatalogStayKind })}
         >
-          <option value="">Tous</option>
-          <option value="CURE">Cure (3 semaines)</option>
-          <option value="VACATION">Vacances</option>
+          <option value="">{t("search.all")}</option>
+          <option value="CURE">{t("search.cure")}</option>
+          <option value="VACATION">{t("search.vacation")}</option>
         </select>
       </label>
       <label className="sdg-catalog-search__field">
-        <span>Voyageurs</span>
+        <span>{t("search.travelers")}</span>
         <select
           className="sdg-input"
           value={draft.travelers}
           onChange={(event) => setDraft({ ...draft, travelers: event.target.value as CatalogTravelers })}
         >
-          <option value="">Tous</option>
-          <option value="1">1 voyageur</option>
-          <option value="2">2 voyageurs</option>
-          <option value="3">3 voyageurs</option>
-          <option value="4">4 voyageurs</option>
+          <option value="">{t("search.all")}</option>
+          <option value="1">{t("search.travelerOne")}</option>
+          <option value="2">{t("search.travelersN", { count: 2 })}</option>
+          <option value="3">{t("search.travelersN", { count: 3 })}</option>
+          <option value="4">{t("search.travelersN", { count: 4 })}</option>
+        </select>
+      </label>
+      <label className="sdg-catalog-search__field">
+        <span>{t("search.access")}</span>
+        <select
+          className="sdg-input"
+          value={draft.pmr ? "1" : ""}
+          onChange={(event) => setDraft({ ...draft, pmr: event.target.value === "1" })}
+        >
+          <option value="">{t("search.allLodgings")}</option>
+          <option value="1">{t("search.pmr")}</option>
         </select>
       </label>
       <button type="submit" className="sdg-btn-primary sdg-catalog-search__btn">
-        Rechercher
+        {t("search.submit")}
       </button>
       {error ? <p className="sdg-catalog-search__error">{error}</p> : null}
     </form>

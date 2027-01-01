@@ -2,6 +2,7 @@ import React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api, readApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { useLocale } from "../lib/locale";
 
 const REMEMBER_KEY = "sdg_remember_login";
 
@@ -37,6 +38,7 @@ export function LoginPage() {
   const nav = useNavigate();
   const location = useLocation();
   const { refresh } = useAuth();
+  const { t } = useLocale();
   const rememberedEmail = React.useMemo(() => readRememberedEmail(), []);
   const [email, setEmail] = React.useState(rememberedEmail);
   const [password, setPassword] = React.useState("");
@@ -66,13 +68,13 @@ export function LoginPage() {
       setPassword("");
       const code = readApiError(err).code;
       if (code === "ACCOUNT_LOCKED") {
-        setError("Compte temporairement verrouillé après trop d’essais. Réessaie dans 15 minutes.");
+        setError(t("login.locked"));
       } else if (code === "RATE_LIMITED") {
-        setError("Trop de tentatives. Attends quelques minutes puis réessaie.");
+        setError(t("login.rate"));
       } else if (code === "INVALID_CREDENTIALS") {
-        setError("Email ou mot de passe incorrect.");
+        setError(t("login.invalid"));
       } else {
-        setError(code || "Erreur de connexion");
+        setError(code || t("login.error"));
       }
     }
   };
@@ -85,16 +87,13 @@ export function LoginPage() {
     setForgotMsg(null);
     try {
       await api.forgotPassword(target);
-      setForgotMsg(
-        `Si un compte existe pour « ${target} », un lien vient d’être envoyé à cette adresse. Vérifie la boîte de réception et les spams.`
-      );
+      setForgotMsg(t("login.forgotSent", { email: target }));
     } catch (err: unknown) {
       const code = err && typeof err === "object" && "error" in err ? String((err as { error: unknown }).error) : "";
-      if (code === "MAIL_DISABLED") setForgotError("L’envoi d’e-mails n’est pas configuré pour le moment.");
-      else if (code === "MAIL_SEND_FAILED")
-        setForgotError("L’e-mail n’a pas pu être envoyé (SMTP). Vérifie les variables MAIL_* sur le serveur et le dossier spam.");
-      else if (code === "RATE_LIMITED") setForgotError("Trop de tentatives. Attends quelques minutes puis réessaie.");
-      else setForgotError("La demande n’a pas pu être envoyée. Réessaie plus tard.");
+      if (code === "MAIL_DISABLED") setForgotError(t("login.mailOff"));
+      else if (code === "MAIL_SEND_FAILED") setForgotError(t("login.mailFail"));
+      else if (code === "RATE_LIMITED") setForgotError(t("login.rate"));
+      else setForgotError(t("login.forgotFail"));
     } finally {
       setForgotBusy(false);
     }
@@ -102,13 +101,13 @@ export function LoginPage() {
 
   return (
     <div className="sdg-container py-12">
-      <h1 className="sdg-title">Connexion</h1>
-      <p className="sdg-subtitle mt-2">Accède à ton espace (client) ou à l’administration.</p>
+      <h1 className="sdg-title">{t("login.title")}</h1>
+      <p className="sdg-subtitle mt-2">{t("login.lead")}</p>
 
       <div className="sdg-card mx-auto mt-6 max-w-md p-5">
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <div>
-            <label className="sdg-label">Email</label>
+            <label className="sdg-label">{t("login.email")}</label>
             <input
               className="sdg-input"
               value={email}
@@ -121,7 +120,7 @@ export function LoginPage() {
 
           <div>
             <div className="flex items-center justify-between gap-3">
-              <label className="sdg-label mb-0">Mot de passe</label>
+              <label className="sdg-label mb-0">{t("login.password")}</label>
               <button
                 type="button"
                 className="text-sm font-semibold text-water-800 underline-offset-2 hover:underline"
@@ -132,7 +131,7 @@ export function LoginPage() {
                   setForgotError(null);
                 }}
               >
-                Mot de passe oublié
+                {t("login.forgot")}
               </button>
             </div>
             <input
@@ -156,13 +155,13 @@ export function LoginPage() {
                 if (!on) clearRemembered();
               }}
             />
-            <span className="text-sm font-semibold text-slate-800">Se souvenir de moi</span>
+            <span className="text-sm font-semibold text-slate-800">{t("login.remember")}</span>
           </label>
 
           {error && <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div>}
 
           <button className="sdg-btn-primary w-full" type="submit">
-            Se connecter
+            {t("login.submit")}
           </button>
         </form>
       </div>
@@ -181,15 +180,12 @@ export function LoginPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <h2 id="forgot-title" className="text-lg font-extrabold text-slate-900">
-              Mot de passe oublié
+              {t("login.forgot")}
             </h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Le lien part uniquement vers l’adresse saisie ci‑dessous, et seulement si un compte existe déjà pour
-              celle‑ci (valable 2 heures).
-            </p>
+            <p className="mt-1 text-sm text-slate-600">{t("login.forgotHelp")}</p>
             <form onSubmit={(e) => void submitForgot(e)} className="mt-4 space-y-4">
               <div>
-                <label className="sdg-label">Email</label>
+                <label className="sdg-label">{t("login.email")}</label>
                 <input
                   className="sdg-input"
                   type="email"
@@ -207,10 +203,10 @@ export function LoginPage() {
               ) : null}
               <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
                 <button type="button" className="sdg-btn-soft" onClick={() => setForgotOpen(false)}>
-                  Fermer
+                  {t("login.close")}
                 </button>
                 <button type="submit" className="sdg-btn-primary" disabled={forgotBusy}>
-                  {forgotBusy ? "Envoi…" : "Envoyer le lien"}
+                  {forgotBusy ? t("login.sending") : t("login.sendLink")}
                 </button>
               </div>
             </form>

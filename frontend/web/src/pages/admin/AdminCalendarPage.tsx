@@ -225,10 +225,10 @@ function addBookingError(code: string): string {
   if (code === "DEPARTURE_NOT_ALLOWED") return "Le départ n’est pas autorisé ce jour.";
   if (code === "CLIENT_NOT_FOUND") return "Ce client n’est plus en base.";
   if (code === "EMAIL_TAKEN") return "Cet email appartient déjà à un compte qui n’est pas un client.";
-  if (code === "VALIDATION_ERROR") return "Vérifie les dates et les informations du client.";
+  if (code === "VALIDATION_ERROR") return "Vérifiez les dates et les informations du client.";
   if (code === "IMAGE_TYPE") return "L’image doit être un JPEG, un PNG ou un WebP.";
   if (code === "IMAGE_TOO_LARGE") return "L’image dépasse 8 Mo.";
-  if (code === "PLATFORM_REQUIRED") return "Choisis d’abord une plateforme.";
+  if (code === "PLATFORM_REQUIRED") return "Choisissez d’abord une plateforme.";
   return "Impossible d’enregistrer la réservation.";
 }
 
@@ -691,7 +691,7 @@ export function AdminCalendarPage() {
   const toggleDayBlock = async () => {
     if (!dayModalKey) return;
     if (!dayBlocked && bookingCoveringDay(bookings, dayModalKey)) {
-      setError("Ce jour a une réservation demandée ou confirmée. Passe par les réservations pour le libérer.");
+      setError("Ce jour a une réservation demandée ou confirmée. Passez par les réservations pour le libérer.");
       return;
     }
     setError(null);
@@ -725,7 +725,7 @@ export function AdminCalendarPage() {
         return sortNightYmd(s);
       });
     } catch {
-      setError("Sélection calendrier invalide. Réessaie après avoir rafraîchi la page.");
+      setError("Sélection calendrier invalide. Réessayez après avoir rafraîchi la page.");
     } finally {
       try {
         api?.unselect();
@@ -879,7 +879,7 @@ export function AdminCalendarPage() {
       return;
     }
     if (addForm.mode === "existing" && !addForm.clientId) {
-      setAddError("Choisis un client.");
+      setAddError("Choisissez un client.");
       return;
     }
     if (addForm.mode === "new" && (!addForm.firstName.trim() || !addForm.lastName.trim() || !addForm.email.trim() || addForm.phone.trim().length < 6)) {
@@ -1200,7 +1200,7 @@ export function AdminCalendarPage() {
   return (
     <div className="sdg-container py-10">
       <h1 className="sdg-title">Admin — Calendrier</h1>
-      <p className="sdg-subtitle mt-2">Bloque des périodes, confirme/annule les demandes.</p>
+      <p className="sdg-subtitle mt-2">Bloquez des périodes, confirmez ou annulez les demandes.</p>
 
       <div className="sdg-card mt-6 p-4 md:p-5">
         <div className="text-sm font-extrabold tracking-tight text-slate-900">Promotions séjour</div>
@@ -1800,6 +1800,27 @@ export function AdminCalendarPage() {
                         }}
                       >
                         Proposer
+                      </button>
+                      <button
+                        type="button"
+                        className="sdg-btn-soft disabled:cursor-not-allowed disabled:opacity-40"
+                        disabled={b.status !== "PENDING"}
+                        title={b.status !== "PENDING" ? "Disponible pour une demande en attente" : "Proposer un autre prix"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const raw = window.prompt("Prix proposé en euros");
+                          const euros = Number(String(raw ?? "").replace(",", "."));
+                          if (!Number.isFinite(euros) || euros <= 0) return;
+                          void api
+                            .adminProposeBookingPrice(b.id, {
+                              proposedPriceCents: Math.round(euros * 100),
+                              message: "Le propriétaire propose un ajustement du prix."
+                            })
+                            .then(() => reload())
+                            .catch((err: unknown) => setError(calendarError(err)));
+                        }}
+                      >
+                        Ajuster le prix
                       </button>
                       <button
                         type="button"

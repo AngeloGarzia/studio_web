@@ -1,4 +1,5 @@
 import React from "react";
+import { useLocale } from "../lib/locale";
 import "./RingCarousel.css";
 
 export type RingCarouselItem = {
@@ -46,6 +47,7 @@ function activateItem(
 }
 
 export function RingCarousel({ items, choosingId, onSelect, onPromoSelect }: Props) {
+  const { t } = useLocale();
   const slides = React.useMemo(() => {
     // Ordre d’entrée = ordre de création (fourni par l’API / le catalogue).
     const real = items.filter((it) => it.kind !== "promo" && (it.src || it.establishmentId));
@@ -55,13 +57,13 @@ export function RingCarousel({ items, choosingId, onSelect, onPromoSelect }: Pro
     while (slidesOut.length < RING_MIN_SLOTS) {
       slidesOut.push({
         id: `promo-auto-${i}`,
-        name: "Votre Studio ici",
+        name: t("carousel.promo"),
         kind: "promo"
       });
       i += 1;
     }
     return slidesOut;
-  }, [items]);
+  }, [items, t]);
 
   const n = slides.length;
   const [rotation, setRotation] = React.useState(0);
@@ -173,7 +175,7 @@ export function RingCarousel({ items, choosingId, onSelect, onPromoSelect }: Pro
         className="sdg-ring__stage"
         role="region"
         aria-roledescription="carrousel"
-        aria-label="Logements en aperçu 3D"
+        aria-label={t("carousel.region")}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
@@ -191,7 +193,7 @@ export function RingCarousel({ items, choosingId, onSelect, onPromoSelect }: Pro
                 className={`sdg-ring__card${isPromo ? " sdg-ring__card--promo" : ""}${isFront ? " sdg-ring__card--front" : ""}`}
                 style={{ transform: `rotateY(${i * step}deg) translateZ(var(--sdg-ring-radius))` }}
                 disabled={!isPromo && choosingId === item.establishmentId}
-                aria-label={isPromo ? "Créer un logement : Votre Studio ici" : `Ouvrir ${item.name}`}
+                aria-label={isPromo ? t("carousel.create") : t("carousel.open", { name: item.name })}
                 aria-current={isFront ? "true" : undefined}
                 onClick={(e) => {
                   // Le stage gère déjà le clic (face avant) ; évite le double déclenchement.
@@ -212,14 +214,14 @@ export function RingCarousel({ items, choosingId, onSelect, onPromoSelect }: Pro
               >
                 {isPromo ? (
                   <span className="sdg-ring__promo">
-                    <span className="sdg-ring__promo-kicker">Emplacement libre</span>
-                    <span className="sdg-ring__promo-title">Votre Studio ici</span>
-                    <span className="sdg-ring__promo-sub">Proposez votre logement</span>
+                    <span className="sdg-ring__promo-kicker">{t("carousel.slot")}</span>
+                    <span className="sdg-ring__promo-title">{t("carousel.promo")}</span>
+                    <span className="sdg-ring__promo-sub">{t("carousel.propose")}</span>
                   </span>
                 ) : (
                   <>
                     {item.src ? (
-                      <img src={item.src} alt={`Couverture de ${item.name}`} className="sdg-ring__img" draggable={false} />
+                      <img src={item.src} alt={t("carousel.cover", { name: item.name })} className="sdg-ring__img" draggable={false} />
                     ) : (
                       <span className="sdg-ring__fallback" aria-hidden />
                     )}
@@ -231,7 +233,7 @@ export function RingCarousel({ items, choosingId, onSelect, onPromoSelect }: Pro
           })}
         </div>
       </div>
-      <p className="sdg-ring__hint">Glisse pour tourner · clique pour ouvrir la face devant</p>
+      <p className="sdg-ring__hint">{t("carousel.hint")}</p>
     </div>
   );
 }

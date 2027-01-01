@@ -1,0 +1,260 @@
+import { prisma } from "../../infra/db.js";
+import { AppError } from "../../shared/http.js";
+import type { AppRole } from "../../shared/roles.js";
+import type { MailService } from "../mail/mail.service.js";
+import { getEnv } from "../../config/env.js";
+
+export class ComplianceService {
+  constructor(private readonly mail: MailService) {}
+
+  async createReview(userId: string, bookingId: string, rating: number, body: string) {
+    const booking = await prisma.booking.findFirst({
+      where: { id: bookingId, userId, status: "CONFIRMED" }
+    });
+    if (!booking) throw new AppError("NOT_FOUND", 404);
+    if (booking.endDate.getTime() > Date.now()) throw new AppError("STAY_NOT_FINISHED", 409);
+    if (rating < 1 || rating > 5) throw new AppError("INVALID_RATING", 400);
+    const review = await prisma.review.upsert({
+      where: { bookingId },
+      create: {
+        bookingId,
+        establishmentId: booking.establishmentId,
+        authorId: userId,
+        rating,
+        body: body.trim(),
+        status: "PENDING"
+      },
+      update: { rating, body: body.trim(), status: "PENDING" }
+    });
+    return { id: review.id, status: review.status };
+  }
+
+  async moderateReview(role: AppRole, reviewId: string, status: "PUBLISHED" | "REJECTED") {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    const review = await prisma.review.update({ where: { id: reviewId }, data: { status } });
+    return { id: review.id, status: review.status };
+  }
+
+  async replyReview(userId: string, role: AppRole, reviewId: string, reply: string) {
+    const review = await prisma.review.findUnique({
+      where: { id: reviewId },
+      include: { establishment: { include: { owners: { include: { owner: true } }, members: true } } }
+    });
+    if (!review) throw new AppError("NOT_FOUND", 404);
+    const allowed =
+      role === "ADMIN" ||
+      review.establishment.members.some((member) => member.userId === userId) ||
+      review.establishment.owners.some((link) => link.owner.userId === userId);
+    if (!allowed) throw new AppError("FORBIDDEN", 403);
+    const updated = await prisma.review.update({
+      where: { id: reviewId },
+      data: { ownerReply: reply.trim(), ownerRepliedAt: new Date() }
+    });
+    return { id: updated.id, ownerReply: updated.ownerReply };
+  }
+
+  listPendingReviews(role: AppRole) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    return prisma.review.findMany({
+      where: { status: "PENDING" },
+      orderBy: { createdAt: "desc" },
+      include: { establishment: { select: { name: true } }, author: { select: { email: true } } }
+    });
+  }
+
+  listPublishedReviews(userId: string, role: AppRole) {
+    return prisma.review.findMany({
+      where: {
+        status: "PUBLISHED",
+        ...(role === "ADMIN"
+          ? {}
+          : role === "MANAGER"
+            ? { establishment: { members: { some: { userId } } } }
+            : {
+                establishment: {
+                  OR: [{ members: { some: { userId } } }, { owners: { some: { owner: { userId } } } }]
+                }
+              })
+      },
+      orderBy: { createdAt: "desc" },
+      include: { establishment: { select: { name: true } } }
+    });
+  }
+
+  listUserReports(role: AppRole) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    return prisma.userReport.findMany({
+      orderBy: { createdAt: "desc" },
+      include: {
+        reporter: { select: { email: true, profileName: true } },
+        reported: { select: { id: true, email: true, profileName: true, blockedAt: true } }
+      }
+    });
+  }
+
+  listDeletionRequests(role: AppRole) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    return prisma.user.findMany({
+      where: { deletionRequestedAt: { not: null }, email: { not: { startsWith: "deleted-" } } },
+      orderBy: { deletionRequestedAt: "desc" },
+      select: { id: true, email: true, profileName: true, deletionRequestedAt: true, role: true }
+    });
+  }
+
+  async reportUser(reporterId: string, reportedId: string, reason: string) {
+    if (reporterId === reportedId) throw new AppError("INVALID_REPORT", 400);
+    const reported = await prisma.user.findUnique({ where: { id: reportedId } });
+    if (!reported) throw new AppError("NOT_FOUND", 404);
+    const row = await prisma.userReport.create({
+      data: { reporterId, reportedId, reason: reason.trim() }
+    });
+    this.mail.notifyNotice({
+      to: getEnv().ADMIN_EMAIL,
+      subject: "Signalement d’un locataire",
+      text: `Un compte a été signalé. Motif : ${reason.trim()}`
+    });
+    return { id: row.id };
+  }
+
+  async blockUser(role: AppRole, userId: string) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    await prisma.user.update({
+      where: { id: userId },
+      data: { blockedAt: new Date(), sessionVersion: { increment: 1 } }
+    });
+    return { ok: true as const };
+  }
+
+  async requestDeletion(userId: string) {
+    await prisma.user.update({ where: { id: userId }, data: { deletionRequestedAt: new Date() } });
+    this.mail.notifyNotice({
+      to: getEnv().ADMIN_EMAIL,
+      subject: "Demande de suppression de compte",
+      text: "Un utilisateur a demandé la suppression de son compte et de ses données."
+    });
+    return { ok: true as const };
+  }
+
+  async completeDeletion(role: AppRole, userId: string) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new AppError("NOT_FOUND", 404);
+    await prisma.$transaction(async (tx) => {
+      await tx.message.updateMany({
+        where: { senderId: userId },
+        data: { body: "[message supprimé]" }
+      });
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          email: `deleted-${userId}@deleted.local`,
+          profileName: null,
+          firstName: null,
+          lastName: null,
+          phone: null,
+          residenceAddress: null,
+          passwordHash: "deleted",
+          isGuest: true,
+          deletionRequestedAt: user.deletionRequestedAt ?? new Date(),
+          sessionVersion: { increment: 1 }
+        }
+      });
+    });
+    return { ok: true as const };
+  }
+
+  async reportListing(establishmentId: string, reason: string) {
+    const lodging = await prisma.establishment.findUnique({ where: { id: establishmentId } });
+    if (!lodging) throw new AppError("NOT_FOUND", 404);
+    const row = await prisma.listingReport.create({
+      data: { establishmentId, reason: reason.trim() }
+    });
+    this.mail.notifyNotice({
+      to: getEnv().ADMIN_EMAIL,
+      subject: "Signalement d’une annonce",
+      text: `L’annonce « ${lodging.name} » a été signalée. Contactez d’abord le propriétaire avant toute mesure.`
+    });
+    return { id: row.id };
+  }
+
+  async markListingOwnerContacted(role: AppRole, reportId: string) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    const row = await prisma.listingReport.update({
+      where: { id: reportId },
+      data: { ownerContactedAt: new Date() }
+    });
+    return { id: row.id, ownerContactedAt: row.ownerContactedAt };
+  }
+
+  async hideListingAfterContact(role: AppRole, reportId: string) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    const report = await prisma.listingReport.findUnique({ where: { id: reportId } });
+    if (!report) throw new AppError("NOT_FOUND", 404);
+    if (!report.ownerContactedAt) throw new AppError("OWNER_NOT_CONTACTED", 409);
+    await prisma.establishment.update({
+      where: { id: report.establishmentId },
+      data: { publicationStatus: "HIDDEN", isVisible: false }
+    });
+    return { ok: true as const };
+  }
+
+  listListingReports(role: AppRole) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    return prisma.listingReport.findMany({
+      orderBy: { createdAt: "desc" },
+      include: { establishment: { select: { name: true } } }
+    });
+  }
+
+  async upsertChargeRegularization(
+    userId: string,
+    role: AppRole,
+    establishmentId: string,
+    tenantId: string,
+    input: { year: number; chargesDueCents: number; chargesPaidCents: number; notes?: string }
+  ) {
+    if (role !== "ADMIN" && role !== "OWNER") throw new AppError("FORBIDDEN", 403);
+    const lodging = await prisma.establishment.findFirst({
+      where:
+        role === "ADMIN"
+          ? { id: establishmentId }
+          : {
+              id: establishmentId,
+              OR: [{ members: { some: { userId } } }, { owners: { some: { owner: { userId } } } }]
+            }
+    });
+    if (!lodging) throw new AppError("NOT_FOUND", 404);
+    if (lodging.rentalKind !== "UNFURNISHED_MONTHLY") throw new AppError("NOT_MONTHLY_RENTAL", 409);
+    const tenant = await prisma.monthlyTenant.findFirst({ where: { id: tenantId, establishmentId } });
+    if (!tenant) throw new AppError("NOT_FOUND", 404);
+    return prisma.chargeRegularization.upsert({
+      where: { tenantId_year: { tenantId, year: input.year } },
+      create: {
+        tenantId,
+        establishmentId,
+        year: input.year,
+        chargesDueCents: input.chargesDueCents,
+        chargesPaidCents: input.chargesPaidCents,
+        notes: input.notes?.trim() ?? ""
+      },
+      update: {
+        chargesDueCents: input.chargesDueCents,
+        chargesPaidCents: input.chargesPaidCents,
+        notes: input.notes?.trim() ?? ""
+      }
+    });
+  }
+
+  async ownerSubscription(userId: string, role: AppRole) {
+    const year = new Date().getFullYear();
+    const owner = await prisma.owner.findUnique({ where: { userId } });
+    if (!owner && role !== "ADMIN") throw new AppError("NOT_FOUND", 404);
+    if (!owner) return { year, status: year === 2027 ? "FREE" : "DUE", freeIn2027: true };
+    const row = await prisma.ownerSubscription.upsert({
+      where: { ownerId_year: { ownerId: owner.id, year } },
+      create: { ownerId: owner.id, year, status: year === 2027 ? "FREE" : "DUE" },
+      update: {}
+    });
+    return { year: row.year, status: row.status, freeIn2027: true, paymentEnabled: false };
+  }
+}

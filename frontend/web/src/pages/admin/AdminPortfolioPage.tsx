@@ -22,7 +22,7 @@ export function AdminPortfolioPage() {
   const upload = async () => {
     setError(null);
     if (!file) {
-      setError("Choisis un fichier.");
+      setError("Choisissez un fichier.");
       return;
     }
     try {
@@ -51,7 +51,7 @@ export function AdminPortfolioPage() {
         });
       } catch {
         await api.adminDeleteMedia(media.id).catch(() => {});
-        throw new Error("Le stockage des médias est injoignable. Réessaie dans un instant.");
+        throw new Error("Le stockage des médias est injoignable. Réessayez dans un instant.");
       }
       if (!put.ok) {
         await api.adminDeleteMedia(media.id).catch(() => {});

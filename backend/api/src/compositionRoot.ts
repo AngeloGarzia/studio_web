@@ -62,6 +62,8 @@ import { EstablishmentController } from "./modules/establishment/establishment.c
 import { createEstablishmentRouter } from "./modules/establishment/establishment.routes.js";
 
 import { PrismaAccessLogRepository } from "./modules/accessLog/accessLog.repository.js";
+import { ComplianceService } from "./modules/compliance/compliance.service.js";
+import { createComplianceRouter } from "./modules/compliance/compliance.routes.js";
 import { AccessLogService } from "./modules/accessLog/accessLog.service.js";
 import { AccessLogController } from "./modules/accessLog/accessLog.controller.js";
 import { createAccessLogRouter } from "./modules/accessLog/accessLog.routes.js";
@@ -79,6 +81,7 @@ export type AppRouters = {
   chat: Router;
   accessLog: Router;
   establishment: Router;
+  compliance: Router;
 };
 
 export function createCompositionRoot(io: SocketServer): {
@@ -116,8 +119,9 @@ export function createCompositionRoot(io: SocketServer): {
   );
   const calendarService = new CalendarService(calendarRepo);
   const portfolioService = new PortfolioService(portfolioRepo, storage);
-  const chatService = new ChatService(chatRepo, chatEmitter);
+  const chatService = new ChatService(chatRepo, chatEmitter, mailService);
   const accessLogService = new AccessLogService(accessLogRepo);
+  const complianceService = new ComplianceService(mailService);
 
   const routers: AppRouters = {
     health: createHealthRouter(new HealthController()),
@@ -133,7 +137,8 @@ export function createCompositionRoot(io: SocketServer): {
     accessLog: createAccessLogRouter(new AccessLogController(accessLogService)),
     establishment: createEstablishmentRouter(
       new EstablishmentController(new EstablishmentService(new PrismaEstablishmentRepository(db), mailService, socketAccess))
-    )
+    ),
+    compliance: createComplianceRouter(complianceService)
   };
 
   return { routers, prisma: db };

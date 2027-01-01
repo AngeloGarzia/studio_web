@@ -4,6 +4,8 @@ import type { MailSender } from "../../infra/mail.js";
 import { eurosToLetters, formatEuro, formatYmdLong } from "../../shared/eurosFr.js";
 import { renderQuittancePdf, type QuittanceSignature } from "./quittancePdf.js";
 import type { SettingsRepository } from "../settings/settings.repository.js";
+import { parseUiLocale, type UiLocale } from "../../shared/uiLocale.js";
+import { formatStayPeriod, mailCopy, statusLabel } from "./mailCopy.js";
 
 export type BookingMailPayload = {
   bookingId: string;
@@ -18,6 +20,7 @@ export type BookingMailPayload = {
   ancillaryTotalCents?: number;
   /** Copies distinctes aux propriétaires de l’établissement (envoi manuel admin). */
   copies?: Array<{ email: string; name: string }>;
+  locale?: UiLocale;
 };
 
 export type QuittanceMailPayload = {
@@ -172,26 +175,26 @@ type EmailBlock =
   | { type: "cta"; href: string; label: string }
   | { type: "ownerNotice"; owner: OwnerContact };
 
-const DIRECT_CONTACT_NOTICE =
-  "Important : ce site / cette application ne loue pas directement le logement. Pour organiser ou finaliser votre séjour, vous devez contacter directement le propriétaire.";
-
-const NO_REPLY_NOTICE = "Ne pas répondre via ce mail — utilisez les coordonnées du propriétaire ci-dessus.";
-
-function ownerContactLines(owner: OwnerContact): string[] {
-  const lines = [DIRECT_CONTACT_NOTICE, "", "Coordonnées du propriétaire :"];
-  if (owner.ownerName) lines.push(`Nom : ${owner.ownerName}`);
-  if (owner.phone) lines.push(`Téléphone : ${owner.phone}`);
-  if (owner.publicEmail) lines.push(`E-mail : ${owner.publicEmail}`);
-  if (owner.address) lines.push(`Adresse du logement : ${owner.address}`);
+function ownerContactLines(owner: OwnerContact, locale: UiLocale = "fr"): string[] {
+  const copy = mailCopy(locale);
+  const lines = [copy.directContact, "", `${copy.ownerCoords} :`];
+  if (owner.ownerName) lines.push(`${copy.name} : ${owner.ownerName}`);
+  if (owner.phone) lines.push(`${copy.phone} : ${owner.phone}`);
+  if (owner.publicEmail) lines.push(`${copy.email} : ${owner.publicEmail}`);
+  if (owner.address) lines.push(`${copy.address} : ${owner.address}`);
   if (!owner.ownerName && !owner.phone && !owner.publicEmail && !owner.address) {
-    lines.push("(Coordonnées non renseignées dans les paramètres du site.)");
+    lines.push(copy.ownerMissing);
   }
-  lines.push("", NO_REPLY_NOTICE);
+  lines.push("", copy.noReply);
   return lines;
 }
 
 function ownerNoticeBlocks(owner: OwnerContact): EmailBlock[] {
   return [{ type: "ownerNotice", owner }];
+}
+
+function tenantLocale(payload: { locale?: UiLocale }): UiLocale {
+  return parseUiLocale(payload.locale);
 }
 
 /** HTML e-mail aux couleurs / typo de l’appli (inline, compatible clients mail). */
@@ -201,7 +204,10 @@ function renderBrandedEmail(opts: {
   brandName?: string;
   blocks: EmailBlock[];
   footerNote?: string;
+  locale?: UiLocale;
 }): string {
+  const locale = opts.locale ?? "fr";
+  const copy = mailCopy(locale);
   const brandName = opts.brandName?.trim() || "balaruc.fr";
   const preheader = opts.preheader
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${escapeHtml(opts.preheader)}</div>`
@@ -221,7 +227,7 @@ function renderBrandedEmail(opts: {
       }
       if (b.type === "period") {
         return `<div style="margin:0 0 18px;padding:14px 16px;border-radius:16px;border:1px solid ${BRAND.water200};background:linear-gradient(135deg,${BRAND.water50} 0%,${BRAND.sun50} 100%);">
-          <div style="font-family:${FONT_SANS};font-size:11px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:${BRAND.water700};margin:0 0 6px">Séjour</div>
+          <div style="font-family:${FONT_SANS};font-size:11px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:${BRAND.water700};margin:0 0 6px">${escapeHtml(copy.stay)}</div>
           <div style="font-family:${FONT_SERIF};font-size:17px;line-height:1.4;font-weight:700;color:${BRAND.slate800}">${escapeHtml(
             b.text
           )}</div>
@@ -230,7 +236,7 @@ function renderBrandedEmail(opts: {
       if (b.type === "status") {
         const c = statusBadgeColors(b.status);
         return `<p style="margin:0 0 18px;font-family:${FONT_SANS};font-size:14px;font-weight:600;color:${BRAND.slate700}">
-          Statut&nbsp;:
+          ${escapeHtml(copy.status)}&nbsp;:
           <span style="display:inline-block;margin-left:6px;padding:4px 12px;border-radius:999px;background:${c.bg};color:${c.fg};font-size:12px;font-weight:800;letter-spacing:0.02em">${escapeHtml(
             b.label
           )}</span>
@@ -256,7 +262,7 @@ function renderBrandedEmail(opts: {
         const rows: string[] = [];
         if (o.ownerName) {
           rows.push(
-            `<tr><td style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${BRAND.slate600};width:34%">Nom</td><td style="padding:6px 0;font-family:${FONT_SANS};font-size:14px;font-weight:700;color:${BRAND.slate900}">${escapeHtml(
+            `<tr><td style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${BRAND.slate600};width:34%">${escapeHtml(copy.name)}</td><td style="padding:6px 0;font-family:${FONT_SANS};font-size:14px;font-weight:700;color:${BRAND.slate900}">${escapeHtml(
               o.ownerName
             )}</td></tr>`
           );
@@ -264,41 +270,41 @@ function renderBrandedEmail(opts: {
         if (o.phone) {
           const tel = o.phone.replace(/\s/g, "");
           rows.push(
-            `<tr><td style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${BRAND.slate600}">Téléphone</td><td style="padding:6px 0;font-family:${FONT_SANS};font-size:14px;font-weight:700"><a href="tel:${escapeHtml(
+            `<tr><td style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${BRAND.slate600}">${escapeHtml(copy.phone)}</td><td style="padding:6px 0;font-family:${FONT_SANS};font-size:14px;font-weight:700"><a href="tel:${escapeHtml(
               tel
             )}" style="color:${BRAND.water700};text-decoration:underline">${escapeHtml(o.phone)}</a></td></tr>`
           );
         }
         if (o.publicEmail) {
           rows.push(
-            `<tr><td style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${BRAND.slate600}">E-mail</td><td style="padding:6px 0;font-family:${FONT_SANS};font-size:14px;font-weight:700"><a href="mailto:${escapeHtml(
+            `<tr><td style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${BRAND.slate600}">${escapeHtml(copy.email)}</td><td style="padding:6px 0;font-family:${FONT_SANS};font-size:14px;font-weight:700"><a href="mailto:${escapeHtml(
               o.publicEmail
             )}" style="color:${BRAND.water700};text-decoration:underline">${escapeHtml(o.publicEmail)}</a></td></tr>`
           );
         }
         if (o.address) {
           rows.push(
-            `<tr><td style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${BRAND.slate600};vertical-align:top">Adresse</td><td style="padding:6px 0;font-family:${FONT_SANS};font-size:14px;font-weight:600;color:${BRAND.slate900};white-space:pre-wrap">${escapeHtml(
+            `<tr><td style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${BRAND.slate600};vertical-align:top">${escapeHtml(copy.address)}</td><td style="padding:6px 0;font-family:${FONT_SANS};font-size:14px;font-weight:600;color:${BRAND.slate900};white-space:pre-wrap">${escapeHtml(
               o.address
             )}</td></tr>`
           );
         }
         if (rows.length === 0) {
           rows.push(
-            `<tr><td colspan="2" style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:600;color:${BRAND.slate600}">Coordonnées non renseignées — répondez à cet e-mail pour joindre le propriétaire.</td></tr>`
+            `<tr><td colspan="2" style="padding:6px 0;font-family:${FONT_SANS};font-size:13px;font-weight:600;color:${BRAND.slate600}">${escapeHtml(copy.ownerMissing)}</td></tr>`
           );
         }
         return `<div style="margin:0 0 18px;padding:16px 16px 14px;border-radius:16px;border:1px solid ${BRAND.sun300};background:${BRAND.sun50};">
-          <div style="font-family:${FONT_SANS};font-size:11px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:${BRAND.water700};margin:0 0 8px">Location &amp; contact</div>
+          <div style="font-family:${FONT_SANS};font-size:11px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:${BRAND.water700};margin:0 0 8px">${escapeHtml(copy.locationContact)}</div>
           <p style="margin:0 0 12px;font-family:${FONT_SANS};font-size:14px;line-height:1.55;font-weight:600;color:${BRAND.slate800}">${escapeHtml(
-            DIRECT_CONTACT_NOTICE
+            copy.directContact
           )}</p>
-          <div style="font-family:${FONT_SANS};font-size:13px;font-weight:800;color:${BRAND.slate700};margin:0 0 6px">Coordonnées du propriétaire</div>
+          <div style="font-family:${FONT_SANS};font-size:13px;font-weight:800;color:${BRAND.slate700};margin:0 0 6px">${escapeHtml(copy.ownerCoords)}</div>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${rows.join(
             ""
           )}</table>
           <p style="margin:12px 0 0;font-family:${FONT_SANS};font-size:13px;line-height:1.45;font-weight:700;color:${BRAND.rose600}">${escapeHtml(
-            NO_REPLY_NOTICE
+            copy.noReply
           )}</p>
         </div>`;
       }
@@ -318,7 +324,7 @@ function renderBrandedEmail(opts: {
     : "";
 
   return `<!DOCTYPE html>
-<html lang="fr">
+<html lang="${locale}">
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
 <body style="margin:0;padding:0;background:${BRAND.water50};">
   ${preheader}
@@ -331,7 +337,7 @@ function renderBrandedEmail(opts: {
               <div style="font-family:${FONT_SERIF};font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:${BRAND.slate800}">${escapeHtml(
                 brandName
               )}</div>
-              <div style="margin-top:6px;font-family:${FONT_SANS};font-size:13px;font-weight:600;color:${BRAND.water700}">Balaruc · soleil &amp; eau</div>
+              <div style="margin-top:6px;font-family:${FONT_SANS};font-size:13px;font-weight:600;color:${BRAND.water700}">${escapeHtml(copy.tagline)}</div>
             </td>
           </tr>
           <tr>
@@ -346,8 +352,8 @@ function renderBrandedEmail(opts: {
           </tr>
           <tr>
             <td style="padding:18px 8px 0;text-align:center;font-family:${FONT_SANS};font-size:11px;font-weight:600;color:${BRAND.slate600};line-height:1.45">
-              ${escapeHtml(brandName)} · Cet e-mail est envoyé automatiquement.<br/>
-              <span style="color:${BRAND.rose600};font-weight:700">Ne pas répondre via ce mail.</span>
+              ${escapeHtml(brandName)} · ${escapeHtml(copy.autoMail)}<br/>
+              <span style="color:${BRAND.rose600};font-weight:700">${escapeHtml(copy.noReply)}</span>
             </td>
           </tr>
         </table>
@@ -401,6 +407,23 @@ export class MailService {
     this.dispatch("booking-status-guest", () => this.sendGuestStatusUpdate(payload));
   }
 
+  notifyNotice(input: { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale }) {
+    this.dispatch("notice", () => this.sendNotice(input));
+  }
+
+  async sendNotice(input: { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale }): Promise<void> {
+    if (!this.mail.enabled) return;
+    const locale = parseUiLocale(input.locale);
+    const copy = mailCopy(locale);
+    const hello = copy.hello(input.name);
+    await this.mail.send({
+      to: [{ email: input.to, name: input.name ?? undefined }],
+      subject: input.subject,
+      text: `${hello}\n\n${input.text}\n\nbalaruc.fr`,
+      html: `<p>${hello}</p><p>${input.text.replace(/\n/g, "<br/>")}</p><p>balaruc.fr</p>`
+    });
+  }
+
   /** Contre-proposition admin : dates proposées + message, sans changer la demande. */
   async sendCounterProposal(
     payload: BookingMailPayload & { proposedStart: Date; proposedEnd: Date; message: string }
@@ -411,44 +434,48 @@ export class MailService {
       throw err;
     }
     const owner = await this.loadOwnerContact();
-    const requested = formatStayPeriodFr(payload.startDate, payload.endDate);
-    const proposed = formatStayPeriodFr(payload.proposedStart, payload.proposedEnd);
-    const subject = `Contre-proposition pour votre demande (${proposed})`;
+    const locale = tenantLocale(payload);
+    const copy = mailCopy(locale);
+    const requested = formatStayPeriod(locale, payload.startDate, payload.endDate);
+    const proposed = formatStayPeriod(locale, payload.proposedStart, payload.proposedEnd);
+    const subject = copy.counterSubject(proposed);
+    const hello = copy.hello(payload.guestName);
     const text = [
-      `Bonjour${payload.guestName ? ` ${payload.guestName}` : ""},`,
+      hello,
       "",
-      "Le propriétaire vous adresse une contre-proposition pour votre demande de réservation.",
-      `Votre demande : ${requested}.`,
-      `Proposition : ${proposed}.`,
+      copy.counterText,
+      `${copy.yourRequest} : ${requested}.`,
+      `${copy.proposal} : ${proposed}.`,
       "",
       payload.message.trim(),
       "",
-      "Votre demande d’origine reste en attente tant qu’elle n’est pas confirmée.",
+      copy.counterPending,
       "",
-      ...ownerContactLines(owner),
+      ...ownerContactLines(owner, locale),
       "",
       owner.studioName
     ].join("\n");
     const html = renderBrandedEmail({
-      preheader: `Contre-proposition — ${proposed}`,
-      title: "Contre-proposition",
+      preheader: `${copy.counterTitle} — ${proposed}`,
+      title: copy.counterTitle,
       brandName: owner.studioName,
+      locale,
       blocks: [
         {
           type: "lead",
-          text: `Bonjour${payload.guestName ? ` ${payload.guestName}` : ""}, le propriétaire vous propose une autre période pour votre demande.`
+          text: copy.counterLead(hello)
         },
         {
           type: "kv",
           rows: [
-            { label: "Votre demande", value: requested },
-            { label: "Proposition", value: proposed },
-            { label: "Message", value: payload.message.trim() }
+            { label: copy.yourRequest, value: requested },
+            { label: copy.proposal, value: proposed },
+            { label: copy.message, value: payload.message.trim() }
           ]
         },
         {
           type: "p",
-          text: "Votre demande d’origine reste en attente tant qu’elle n’est pas confirmée.",
+          text: copy.counterPending,
           muted: true
         },
         ...ownerNoticeBlocks(owner)
@@ -516,82 +543,88 @@ export class MailService {
   }
 
   /** Lien à usage unique pour activer un compte invité. */
-  async sendGuestAccountClaim(payload: { to: string; name: string; setupUrl: string }): Promise<void> {
+  async sendGuestAccountClaim(payload: { to: string; name: string; setupUrl: string; locale?: UiLocale }): Promise<void> {
     if (!this.mail.enabled) {
       const err = new Error("MAIL_DISABLED");
       err.name = "MAIL_DISABLED";
       throw err;
     }
     const owner = await this.loadOwnerContact();
-    const greeting = payload.name.trim() ? `Bonjour ${payload.name.trim()},` : "Bonjour,";
+    const locale = parseUiLocale(payload.locale);
+    const copy = mailCopy(locale);
+    const greeting = copy.hello(payload.name);
     const text = [
       greeting,
       "",
-      "Une demande de création de compte a été faite avec cette adresse.",
-      "Pour activer l’accès à vos réservations, choisissez votre mot de passe :",
+      copy.claimBody,
+      copy.claimChoose,
       payload.setupUrl,
       "",
-      "Ce lien expire dans 2 heures et ne peut servir qu’une fois.",
-      "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail.",
+      copy.claimExpire,
+      copy.claimIgnore,
       "",
       owner.studioName
     ].join("\n");
     const html = renderBrandedEmail({
-      preheader: "Activez votre compte",
-      title: "Activez votre compte",
+      preheader: copy.claimTitle,
+      title: copy.claimTitle,
       brandName: owner.studioName,
+      locale,
       blocks: [
-        { type: "lead", text: `${greeting} une demande de création de compte a été faite avec cette adresse.` },
-        { type: "cta", href: payload.setupUrl, label: "Choisir mon mot de passe" },
-        { type: "p", text: "Ce lien expire dans 2 heures et ne peut servir qu’une fois.", muted: true },
-        { type: "p", text: "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail.", muted: true }
+        { type: "lead", text: copy.claimLead(greeting) },
+        { type: "cta", href: payload.setupUrl, label: copy.claimCta },
+        { type: "p", text: copy.claimExpire, muted: true },
+        { type: "p", text: copy.claimIgnore, muted: true }
       ],
       footerNote: owner.studioName
     });
     await this.mail.send({
       to: [{ email: payload.to, name: payload.name.trim() || undefined }],
-      subject: "Activez votre compte",
+      subject: copy.claimSubject,
       text,
       html
     });
   }
 
   /** Lien pour choisir un nouveau mot de passe (oubli / reset). */
-  async sendPasswordReset(payload: { to: string; name: string; resetUrl: string }): Promise<void> {
+  async sendPasswordReset(payload: { to: string; name: string; resetUrl: string; locale?: UiLocale }): Promise<void> {
     if (!this.mail.enabled) {
       const err = new Error("MAIL_DISABLED");
       err.name = "MAIL_DISABLED";
       throw err;
     }
     const owner = await this.loadOwnerContact();
-    const greeting = payload.name.trim() ? `Bonjour ${payload.name.trim()},` : "Bonjour,";
+    const locale = parseUiLocale(payload.locale);
+    const copy = mailCopy(locale);
+    const greeting = copy.hello(payload.name);
     const text = [
       greeting,
       "",
-      "Une demande de réinitialisation de mot de passe a été faite pour votre compte.",
-      "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail.",
+      copy.resetLead(greeting),
+      copy.resetIgnore,
       "",
-      `Choisir un nouveau mot de passe : ${payload.resetUrl}`,
+      `${copy.resetCta} : ${payload.resetUrl}`,
       "",
-      "Ce lien expire dans 2 heures.",
+      copy.resetExpire,
       "",
       owner.studioName
     ].join("\n");
     const html = renderBrandedEmail({
-      preheader: "Réinitialisation de mot de passe",
-      title: "Réinitialiser votre mot de passe",
+      preheader: copy.resetSubject,
+      title: copy.resetTitle,
       brandName: owner.studioName,
+      locale,
       blocks: [
-        { type: "lead", text: `${greeting} une demande de réinitialisation a été reçue.` },
-        { type: "p", text: "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail." },
-        { type: "cta", href: payload.resetUrl, label: "Choisir un nouveau mot de passe" },
-        { type: "p", text: "Ce lien expire dans 2 heures.", muted: true }
+        { type: "lead", text: copy.resetLead(greeting) },
+        { type: "p", text: copy.resetIgnore },
+        { type: "cta", href: payload.resetUrl, label: copy.resetCta },
+        { type: "p", text: copy.resetExpire, muted: true }
       ],
       footerNote: owner.studioName
     });
     await this.mail.send({
       to: [{ email: payload.to, name: payload.name.trim() || undefined }],
-      subject: "Réinitialisation de mot de passe",
+      subject: copy.resetSubject,
       text,
       html
     });
@@ -796,30 +829,34 @@ export class MailService {
 
   private async sendGuestBookingAck(p: BookingMailPayload) {
     const owner = await this.loadOwnerContact();
-    const period = formatStayPeriodFr(p.startDate, p.endDate);
-    const subject = `Demande de réservation reçue (${period})`;
+    const locale = tenantLocale(p);
+    const copy = mailCopy(locale);
+    const period = formatStayPeriod(locale, p.startDate, p.endDate);
+    const subject = copy.ackSubject(period);
+    const hello = copy.hello(p.guestName);
     const text = [
-      `Bonjour${p.guestName ? ` ${p.guestName}` : ""},`,
+      hello,
       "",
-      "Nous avons bien reçu votre demande de réservation.",
-      `Séjour ${period}.`,
-      `Statut : ${statusLabelFr(p.status)}`,
+      copy.ackText,
+      `${copy.stay} ${period}.`,
+      `${copy.status} : ${statusLabel(locale, p.status)}`,
       "",
-      ...ownerContactLines(owner),
+      ...ownerContactLines(owner, locale),
       "",
       owner.studioName
     ].join("\n");
     const html = renderBrandedEmail({
-      preheader: `Demande reçue — ${period}`,
-      title: "Demande bien reçue",
+      preheader: copy.ackPreheader(period),
+      title: copy.ackTitle,
       brandName: owner.studioName,
+      locale,
       blocks: [
         {
           type: "lead",
-          text: `Bonjour${p.guestName ? ` ${p.guestName}` : ""}, nous avons bien reçu votre demande de réservation.`
+          text: copy.ackLead(hello)
         },
         { type: "period", text: period },
-        { type: "status", status: p.status, label: statusLabelFr(p.status) },
+        { type: "status", status: p.status, label: statusLabel(locale, p.status) },
         ...ownerNoticeBlocks(owner)
       ],
       footerNote: owner.studioName
@@ -834,26 +871,30 @@ export class MailService {
 
   private async sendGuestStatusUpdate(p: BookingMailPayload) {
     const owner = await this.loadOwnerContact();
-    const period = formatStayPeriodFr(p.startDate, p.endDate);
-    const label = statusLabelFr(p.status);
-    const subject = `Réservation ${label} (${period})`;
+    const locale = tenantLocale(p);
+    const copy = mailCopy(locale);
+    const period = formatStayPeriod(locale, p.startDate, p.endDate);
+    const label = statusLabel(locale, p.status);
+    const subject = copy.statusSubject(label, period);
+    const hello = copy.hello(p.guestName);
     const text = [
-      `Bonjour${p.guestName ? ` ${p.guestName}` : ""},`,
+      hello,
       "",
-      `Votre réservation ${period} est désormais ${label}.`,
+      copy.statusText(period, label),
       "",
-      ...ownerContactLines(owner),
+      ...ownerContactLines(owner, locale),
       "",
       owner.studioName
     ].join("\n");
     const html = renderBrandedEmail({
-      preheader: `Réservation ${label}`,
-      title: `Réservation ${label}`,
+      preheader: copy.statusSubject(label, period),
+      title: copy.statusSubject(label, period),
       brandName: owner.studioName,
+      locale,
       blocks: [
         {
           type: "lead",
-          text: `Bonjour${p.guestName ? ` ${p.guestName}` : ""}, votre réservation est désormais ${label}.`
+          text: copy.statusLead(hello, label)
         },
         { type: "period", text: period },
         { type: "status", status: p.status, label },
@@ -872,24 +913,22 @@ export class MailService {
   /** Mail récapitulatif (déclenché manuellement depuis l’admin). */
   private async sendGuestBookingNotice(p: BookingMailPayload) {
     const owner = await this.loadOwnerContact();
-    const period = formatStayPeriodFr(p.startDate, p.endDate);
-    const label = statusLabelFr(p.status);
-    const subject = `Votre réservation — ${label} (${period})`;
+    const locale = tenantLocale(p);
+    const copy = mailCopy(locale);
     const guestLabel = p.guestName?.trim() || p.guestEmail;
-    const kvRows: Array<{ label: string; value: string }> = [];
-    if (p.notes?.trim()) kvRows.push({ label: "Message", value: p.notes.trim() });
-    if (p.equipment?.trim()) kvRows.push({ label: "Équipement", value: p.equipment.trim() });
 
     const recipients = [
       {
         email: p.guestEmail,
         name: p.guestName?.trim() || "",
-        hello: `Bonjour${p.guestName ? ` ${p.guestName}` : ""}, voici les informations concernant votre séjour.`
+        hello: copy.noticeHello(p.guestName),
+        locale
       },
-      ...(p.copies ?? []).map((copy) => ({
-        email: copy.email,
-        name: copy.name,
-        hello: `Bonjour${copy.name ? ` ${copy.name}` : ""}, voici la copie du récapitulatif de réservation adressé à ${guestLabel}.`
+      ...(p.copies ?? []).map((item) => ({
+        email: item.email,
+        name: item.name,
+        hello: `Bonjour${item.name ? ` ${item.name}` : ""}, voici la copie du récapitulatif de réservation adressé à ${guestLabel}.`,
+        locale: "fr" as UiLocale
       }))
     ].filter((recipient, index, all) => {
       const key = recipient.email.trim().toLowerCase();
@@ -897,36 +936,48 @@ export class MailService {
     });
 
     for (const recipient of recipients) {
+      const recipientCopy = mailCopy(recipient.locale);
       const text = [
         recipient.hello,
         "",
-        `Séjour ${period}.`,
-        `Statut : ${label}`,
-        p.notes?.trim() ? `Message : ${p.notes.trim()}` : null,
-        p.equipment?.trim() ? `Équipement : ${p.equipment.trim()}` : null,
+        `${recipientCopy.stay} ${formatStayPeriod(recipient.locale, p.startDate, p.endDate)}.`,
+        `${recipientCopy.status} : ${statusLabel(recipient.locale, p.status)}`,
+        p.notes?.trim() ? `${recipientCopy.message} : ${p.notes.trim()}` : null,
+        p.equipment?.trim() ? `${recipientCopy.equipment} : ${p.equipment.trim()}` : null,
         "",
-        ...ownerContactLines(owner),
+        ...ownerContactLines(owner, recipient.locale),
         "",
         owner.studioName
       ]
         .filter((line) => line !== null)
         .join("\n");
       const html = renderBrandedEmail({
-        preheader: `Votre réservation — ${period}`,
-        title: "Votre réservation",
+        preheader: `${recipientCopy.noticeTitle} — ${formatStayPeriod(recipient.locale, p.startDate, p.endDate)}`,
+        title: recipientCopy.noticeTitle,
         brandName: owner.studioName,
+        locale: recipient.locale,
         blocks: [
           { type: "lead", text: recipient.hello },
-          { type: "period", text: period },
-          { type: "status", status: p.status, label },
-          ...(kvRows.length ? [{ type: "kv" as const, rows: kvRows }] : []),
+          { type: "period", text: formatStayPeriod(recipient.locale, p.startDate, p.endDate) },
+          { type: "status", status: p.status, label: statusLabel(recipient.locale, p.status) },
+          ...(p.notes?.trim() || p.equipment?.trim()
+            ? [
+                {
+                  type: "kv" as const,
+                  rows: [
+                    ...(p.notes?.trim() ? [{ label: recipientCopy.message, value: p.notes.trim() }] : []),
+                    ...(p.equipment?.trim() ? [{ label: recipientCopy.equipment, value: p.equipment.trim() }] : [])
+                  ]
+                }
+              ]
+            : []),
           ...ownerNoticeBlocks(owner)
         ],
         footerNote: owner.studioName
       });
       await this.mail.send({
         to: [{ email: recipient.email, name: recipient.name || undefined }],
-        subject,
+        subject: recipientCopy.noticeSubject(statusLabel(recipient.locale, p.status), formatStayPeriod(recipient.locale, p.startDate, p.endDate)),
         text,
         html
       });

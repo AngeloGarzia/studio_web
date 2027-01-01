@@ -12,6 +12,7 @@ export class SettingsService {
     return {
       studioName: row.studioName,
       heroPoints: row.heroPoints,
+      heroPointsEn: row.heroPointsEn,
       ownerName: row.ownerName,
       address: row.address,
       city: row.city,
@@ -39,6 +40,7 @@ export class SettingsService {
     };
     set("studioName", body.studioName);
     set("heroPoints", body.heroPoints);
+    set("heroPointsEn", body.heroPointsEn);
     set("ownerName", body.ownerName);
     set("address", body.address);
     set("city", body.city);

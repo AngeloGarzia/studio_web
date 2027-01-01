@@ -19,7 +19,7 @@ describe("chargement différé des pages admin", () => {
   it("importe les pages /admin/* avec React.lazy et garde l’écran Chargement…", () => {
     expect(appSource).toContain("React.lazy");
     expect(appSource).toContain("React.Suspense");
-    expect(appSource).toContain('className="sdg-hero">Chargement…');
+    expect(appSource).toContain('className="sdg-hero">{t("loading")}');
     expect(appSource).toMatch(/import \{ HomePage \} from "\.\/pages\/HomePage"/);
 
     for (const page of adminPages) {

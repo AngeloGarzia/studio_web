@@ -1,6 +1,6 @@
 import type { ChatEmitter } from "../../infra/socket.js";
 import { AppError } from "../../shared/http.js";
-import { hashRandomGuestPassword, normalizeEmail } from "../../shared/password.js";
+import { hashRandomGuestPassword, makeSetupToken, normalizeEmail } from "../../shared/password.js";
 import { ancillarySnapshotFromFees, type AncillaryFeeService } from "../ancillaryFee/ancillaryFee.service.js";
 import { signaturesForManager } from "../mail/quittancePdf.js";
 import { quittanceOwnerCopies, type MailService } from "../mail/mail.service.js";
@@ -9,6 +9,14 @@ import type { AdminCreateBookingBody, AdminUpdateBookingBody, CreateBookingBody,
 import type { BookingRepository } from "./booking.repository.js";
 import type { AppRole } from "../../shared/roles.js";
 import { nightCount, parisTodayYmd, utcYmd } from "../../shared/parisDate.js";
+import { BOOKING_RESPONSE_MS } from "../../shared/publicCatalog.js";
+import { prisma } from "../../infra/db.js";
+import { currentEstablishmentId } from "../../shared/establishmentContext.js";
+import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
+import { renderRentalContractPdf } from "../mail/rentalContractPdf.js";
+import type { PriceProposalBody, PriceProposalDecision } from "./booking.dto.js";
+import { parseUiLocale } from "../../shared/uiLocale.js";
+import { mailCopy } from "../mail/mailCopy.js";
 
 export class BookingService {
   constructor(
@@ -125,7 +133,87 @@ export class BookingService {
     if (nightCount(start, end) < minNights) throw new AppError("MIN_NIGHTS", 409);
   }
 
+  private async assertCapacity(guestCount: number | undefined, overflow: boolean | undefined) {
+    const lodging = await this.bookings.findLodgingCapacity();
+    const maxGuests = lodging?.maxGuests ?? 2;
+    const count = guestCount ?? maxGuests;
+    if (count > maxGuests && !overflow) throw new AppError("CAPACITY_EXCEEDED", 409);
+    return { guestCount: count, capacityOverflowRequested: Boolean(overflow && count > maxGuests) };
+  }
+
+  private async assertNotBlocked(userId: string) {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { blockedAt: true } });
+    if (user?.blockedAt) throw new AppError("ACCOUNT_BLOCKED", 403);
+  }
+
+  private async afterConfirmed(bookingId: string) {
+    const detail = await this.bookings.findByIdWithUser(bookingId);
+    if (!detail) return;
+    const establishmentId = currentEstablishmentId();
+    const lodging = await prisma.establishment.findUnique({
+      where: { id: establishmentId },
+      include: { settings: true, owners: { include: { owner: true } } }
+    });
+    if (!lodging) return;
+    let rentEstimateCents: number | null;
+    try {
+      const pricing = await this.pricing.computeStayPricingSummary(detail.startDate, detail.endDate);
+      rentEstimateCents = pricing.totalCents;
+    } catch {
+      rentEstimateCents = null;
+    }
+    const ownerName = lodging.owners
+      .map((link) => `${link.owner.firstName} ${link.owner.lastName}`.trim())
+      .filter(Boolean)
+      .join(", ");
+    const pdf = await renderRentalContractPdf({
+      lodgingName: lodging.name,
+      lodgingAddress: lodging.settings?.address ?? "",
+      ownerName,
+      guestName: detail.user?.profileName ?? "",
+      guestEmail: detail.user?.email ?? "",
+      startDate: detail.startDate.toISOString().slice(0, 10),
+      endDate: detail.endDate.toISOString().slice(0, 10),
+      guestCount: detail.guestCount,
+      rentEstimateCents,
+      depositCents: lodging.depositCents,
+      depositReturnDays: lodging.depositReturnDays,
+      cancellationPolicy: lodging.cancellationPolicy,
+      checkInTime: lodging.settings?.checkInTime ?? null,
+      checkOutTime: lodging.settings?.checkOutTime ?? null
+    });
+    await prisma.rentalContract.upsert({
+      where: { bookingId },
+      create: { bookingId, establishmentId, pdfBytes: Uint8Array.from(pdf) },
+      update: { pdfBytes: Uint8Array.from(pdf) }
+    });
+    if (detail.user?.id) {
+      const user = await prisma.user.findUnique({ where: { id: detail.user.id } });
+      if (user?.isGuest) {
+        const setup = makeSetupToken();
+        await prisma.user.update({
+          where: { id: user.id },
+          data: {
+            passwordSetupTokenHash: setup.hash,
+            passwordSetupExpires: new Date(Date.now() + 72 * 60 * 60 * 1000)
+          }
+        });
+        const locale = parseUiLocale(user.preferredLocale);
+        const copy = mailCopy(locale);
+        const url = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${setup.token}`;
+        this.mail.notifyNotice({
+          to: user.email,
+          name: user.profileName,
+          subject: copy.confirmedSubject,
+          text: copy.confirmedText(url),
+          locale
+        });
+      }
+    }
+  }
+
   async createPublicRequest(body: PublicBookingRequestBody) {
+    const locale = parseUiLocale(body.locale);
     const emailClean = normalizeEmail(body.email);
     const phoneClean = body.phone.trim();
     const start = new Date(body.startDate);
@@ -149,14 +237,20 @@ export class BookingService {
         passwordHash,
         profileName: body.name.trim(),
         phone: phoneClean,
-        isGuest: true
+        isGuest: true,
+        preferredLocale: locale
       });
+    } else {
+      await this.bookings.updateUser(client.id, { preferredLocale: locale });
     }
+    await this.assertNotBlocked(client.id);
+    const capacity = await this.assertCapacity(body.guestCount, body.capacityOverflowRequested);
 
     const settings = await this.bookings.findSettings();
     const autoConfirm = settings?.bookingAutoConfirm ?? false;
     const feeRows = await this.ancillaryFees.loadActiveOrdered();
     const { ancillaryTotalCents, ancillarySnapshot } = ancillarySnapshotFromFees(feeRows);
+    const pending = !autoConfirm;
 
     const booking = await this.bookings.withLodgingLock(async (bookings) => {
       await this.assertRangeAndAvailability(bookings, start, end);
@@ -168,9 +262,14 @@ export class BookingService {
         equipment: body.equipment,
         status: autoConfirm ? "CONFIRMED" : "PENDING",
         ancillaryTotalCents,
-        ancillarySnapshot
+        ancillarySnapshot,
+        guestCount: capacity.guestCount,
+        capacityOverflowRequested: capacity.capacityOverflowRequested,
+        respondBy: pending ? new Date(Date.now() + BOOKING_RESPONSE_MS) : null,
+        guestLocale: locale
       });
     });
+    if (booking.status === "CONFIRMED") await this.afterConfirmed(booking.id);
 
     const conv = await this.bookings.findOrCreateConversation(client.id);
     const bodyText = await this.buildBookingReservationChatBody({
@@ -208,7 +307,8 @@ export class BookingService {
       guestPhone: phoneClean,
       notes: body.notes,
       equipment: body.equipment,
-      ancillaryTotalCents
+      ancillaryTotalCents,
+      locale
     });
 
     return { ok: true as const, bookingId: booking.id, conversationId: conv.id };
@@ -219,10 +319,16 @@ export class BookingService {
     role: AppRole,
     body: CreateBookingBody
   ) {
+    const locale = parseUiLocale(body.locale);
     const start = new Date(body.startDate);
     const end = new Date(body.endDate);
-    if (role === "CLIENT") await this.assertGuestStayRules(start, end);
+    if (role === "CLIENT") {
+      await this.assertGuestStayRules(start, end);
+      await this.assertNotBlocked(userId);
+      await this.bookings.updateUser(userId, { preferredLocale: locale });
+    }
     await this.assertRangeAndAvailability(this.bookings, start, end);
+    const capacity = await this.assertCapacity(body.guestCount, body.capacityOverflowRequested);
 
     const settings = await this.bookings.findSettings();
     const autoConfirm = settings?.bookingAutoConfirm ?? false;
@@ -239,9 +345,14 @@ export class BookingService {
         equipment: body.equipment,
         status: autoConfirm ? "CONFIRMED" : "PENDING",
         ancillaryTotalCents,
-        ancillarySnapshot
+        ancillarySnapshot,
+        guestCount: capacity.guestCount,
+        capacityOverflowRequested: capacity.capacityOverflowRequested,
+        respondBy: autoConfirm ? null : new Date(Date.now() + BOOKING_RESPONSE_MS),
+        guestLocale: locale
       });
     });
+    if (booking.status === "CONFIRMED") await this.afterConfirmed(booking.id);
 
     if (role === "CLIENT") {
       const user = await this.bookings.findUserById(userId);
@@ -285,7 +396,8 @@ export class BookingService {
           guestPhone: user.phone,
           notes: body.notes,
           equipment: body.equipment,
-          ancillaryTotalCents
+          ancillaryTotalCents,
+          locale
         });
       }
     }
@@ -361,6 +473,7 @@ export class BookingService {
     await this.bookings.touchConversation(conv.id);
     this.chatEmitter.emitNewMessage(conv.id, chatMessage);
 
+    await this.afterConfirmed(booking.id);
     return { booking, clientCreated: resolved.created };
   }
 
@@ -493,8 +606,18 @@ export class BookingService {
       if (body.status === "PENDING" || body.status === "CONFIRMED") {
         await this.assertRangeAndAvailability(bookings, existing.startDate, existing.endDate, id);
       }
+      if (body.status === "CONFIRMED") {
+        if (
+          existing.guestCount &&
+          existing.guestCount > ((await bookings.findLodgingCapacity())?.maxGuests ?? 2) &&
+          !existing.capacityOverflowRequested
+        ) {
+          throw new AppError("CAPACITY_EXCEEDED", 409);
+        }
+      }
       return bookings.updateStatus(id, body.status);
     });
+    if (body.status === "CONFIRMED") await this.afterConfirmed(id);
     const detail = await this.bookings.findByIdWithUser(id);
     if (detail?.user?.email) {
       this.mail.notifyBookingStatusChanged({
@@ -507,7 +630,8 @@ export class BookingService {
         guestPhone: detail.user.phone,
         notes: detail.notes,
         equipment: detail.equipment,
-        ancillaryTotalCents: detail.ancillaryTotalCents
+        ancillaryTotalCents: detail.ancillaryTotalCents,
+        locale: parseUiLocale(detail.guestLocale)
       });
     }
     return updated;
@@ -536,7 +660,8 @@ export class BookingService {
         notes: detail.notes,
         equipment: detail.equipment,
         ancillaryTotalCents: detail.ancillaryTotalCents,
-        copies
+        copies,
+        locale: parseUiLocale(detail.guestLocale)
       });
     } catch (e: unknown) {
       const name = e && typeof e === "object" && "name" in e ? String((e as { name: unknown }).name) : "";
@@ -574,6 +699,7 @@ export class BookingService {
         notes: detail.notes,
         equipment: detail.equipment,
         ancillaryTotalCents: detail.ancillaryTotalCents,
+        locale: parseUiLocale(detail.guestLocale),
         proposedStart,
         proposedEnd,
         message: body.message.trim()
@@ -584,6 +710,50 @@ export class BookingService {
       throw new AppError("MAIL_SEND_FAILED", 502);
     }
     return { ok: true as const, to: email };
+  }
+
+  async proposePrice(id: string, body: PriceProposalBody) {
+    const detail = await this.bookings.findByIdWithUser(id);
+    if (!detail) throw new AppError("NOT_FOUND", 404);
+    if (detail.status !== "PENDING") throw new AppError("NOT_A_REQUEST", 409);
+    await prisma.booking.update({
+      where: { id },
+      data: { proposedPriceCents: body.proposedPriceCents, priceProposalStatus: "PENDING" }
+    });
+    const email = detail.user?.email?.trim();
+    if (email) {
+      const locale = parseUiLocale(detail.guestLocale);
+      const copy = mailCopy(locale);
+      this.mail.notifyNotice({
+        to: email,
+        name: detail.user?.profileName,
+        subject: copy.priceSubject,
+        text: copy.priceText((body.proposedPriceCents / 100).toFixed(2), body.message.trim()),
+        locale
+      });
+    }
+    return { ok: true as const };
+  }
+
+  async decidePrice(userId: string, id: string, body: PriceProposalDecision) {
+    const detail = await prisma.booking.findFirst({ where: { id, userId } });
+    if (!detail) throw new AppError("NOT_FOUND", 404);
+    if (detail.priceProposalStatus !== "PENDING") throw new AppError("NO_PRICE_PROPOSAL", 409);
+    await prisma.booking.update({
+      where: { id },
+      data: { priceProposalStatus: body.accept ? "ACCEPTED" : "REFUSED" }
+    });
+    return { ok: true as const, priceProposalStatus: body.accept ? "ACCEPTED" : "REFUSED" };
+  }
+
+  async readContract(userId: string, role: AppRole, bookingId: string) {
+    const contract = await prisma.rentalContract.findUnique({ where: { bookingId } });
+    if (!contract) throw new AppError("NOT_FOUND", 404);
+    if (role === "CLIENT") {
+      const booking = await prisma.booking.findFirst({ where: { id: bookingId, userId } });
+      if (!booking) throw new AppError("NOT_FOUND", 404);
+    }
+    return Buffer.from(contract.pdfBytes);
   }
 
   async sendQuittance(

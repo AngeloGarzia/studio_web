@@ -8,6 +8,15 @@ import type {
   UpsertDayConfigBody
 } from "./calendar.dto.js";
 import type { CalendarRepository } from "./calendar.repository.js";
+import { prisma } from "../../infra/db.js";
+import { currentEstablishmentId } from "../../shared/establishmentContext.js";
+
+async function touchCalendarFreshness() {
+  await prisma.establishment.update({
+    where: { id: currentEstablishmentId() },
+    data: { calendarUpdatedAt: new Date(), calendarReminderCount: 0, calendarReminderAt: null }
+  });
+}
 
 export class CalendarService {
   constructor(private readonly calendar: CalendarRepository) {}
@@ -52,7 +61,9 @@ export class CalendarService {
     return this.calendar.withLodgingLock(async (calendar) => {
       const booking = await calendar.findOverlappingBooking(start, end);
       if (booking) throw new AppError("DATES_UNAVAILABLE", 409);
-      return calendar.createBlock({ startDate: start, endDate: end, reason: body.reason });
+      const created = await calendar.createBlock({ startDate: start, endDate: end, reason: body.reason });
+      await touchCalendarFreshness();
+      return created;
     });
   }
 
@@ -124,6 +135,7 @@ export class CalendarService {
       promoPercent: body.promoPercent ?? null,
       promoLabel: body.promoLabel ?? null
     });
+    await touchCalendarFreshness();
     return { ok: true as const, count: results.length };
   }
 }

@@ -7,7 +7,10 @@ export const PublicBookingRequestBodySchema = z.object({
   email: z.string().email(),
   phone: z.string().min(6),
   notes: z.string().optional(),
-  equipment: z.string().optional()
+  equipment: z.string().optional(),
+  guestCount: z.number().int().min(1).max(30).optional(),
+  capacityOverflowRequested: z.boolean().optional(),
+  locale: z.enum(["fr", "en"]).optional()
 });
 export type PublicBookingRequestBody = z.infer<typeof PublicBookingRequestBodySchema>;
 
@@ -15,7 +18,10 @@ export const CreateBookingBodySchema = z.object({
   startDate: z.string(),
   endDate: z.string(),
   notes: z.string().optional(),
-  equipment: z.string().optional()
+  equipment: z.string().optional(),
+  guestCount: z.number().int().min(1).max(30).optional(),
+  capacityOverflowRequested: z.boolean().optional(),
+  locale: z.enum(["fr", "en"]).optional()
 });
 export type CreateBookingBody = z.infer<typeof CreateBookingBodySchema>;
 
@@ -112,9 +118,20 @@ export const AdminUpdateBookingBodySchema = z
 export type AdminUpdateBookingBody = z.infer<typeof AdminUpdateBookingBodySchema>;
 
 export const SetBookingStatusBodySchema = z.object({
-  status: z.enum(["PENDING", "CONFIRMED", "CANCELLED"])
+  status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED"])
 });
 export type SetBookingStatusBody = z.infer<typeof SetBookingStatusBodySchema>;
+
+export const PriceProposalBodySchema = z.object({
+  proposedPriceCents: z.number().int().positive().max(100_000_000),
+  message: z.string().trim().min(1).max(2000)
+});
+export type PriceProposalBody = z.infer<typeof PriceProposalBodySchema>;
+
+export const PriceProposalDecisionSchema = z.object({
+  accept: z.boolean()
+});
+export type PriceProposalDecision = z.infer<typeof PriceProposalDecisionSchema>;
 
 export const ProposeBookingBodySchema = z
   .object({

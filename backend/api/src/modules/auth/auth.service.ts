@@ -7,6 +7,7 @@ import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import type { MailService } from "../mail/mail.service.js";
 import type { AuthRepository } from "./auth.repository.js";
 import type { ForgotPasswordBody, LoginBody, RegisterBody, SetupPasswordBody } from "./auth.dto.js";
+import { parseUiLocale, type UiLocale } from "../../shared/uiLocale.js";
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
@@ -60,7 +61,7 @@ export class AuthService {
     // Toujours comparer (hash fictif si inconnu) pour limiter le timing oracle.
     const ok = await verifyPassword(body.password, user?.passwordHash);
 
-    if (!user || !ok || user.isGuest || user.mustSetPassword) {
+    if (!user || !ok || user.isGuest || user.mustSetPassword || user.blockedAt) {
       if (user && !user.isGuest && !user.mustSetPassword) {
         const attempts = user.failedLoginAttempts + 1;
         const lockedUntil =
@@ -84,13 +85,13 @@ export class AuthService {
     return { user: toView(user), token };
   }
 
-  async register(body: RegisterBody): Promise<RegisterResult> {
+  async register(body: RegisterBody, locale: UiLocale = "fr"): Promise<RegisterResult> {
     const email = normalizeEmail(body.email);
     const existing = await this.users.findByEmailNormalized(email);
 
     if (existing) {
       if (existing.isGuest && existing.role === "CLIENT") {
-        await this.sendGuestClaimLink(existing);
+        await this.sendGuestClaimLink(existing, locale);
       }
       // Même réponse qu’un e-mail déjà pris : pas d’énumération, pas de session.
       return { ok: true };
@@ -102,7 +103,8 @@ export class AuthService {
       passwordHash,
       profileName: body.profileName,
       phone: body.phone,
-      isGuest: false
+      isGuest: false,
+      preferredLocale: locale
     });
     const token = signAuthToken({
       sub: user.id,
@@ -134,10 +136,11 @@ export class AuthService {
    * Envoie un lien de réinitialisation si le compte existe.
    * Réponse toujours ok (pas d’énumération d’emails).
    */
-  async forgotPassword(body: ForgotPasswordBody): Promise<{ ok: true }> {
+  async forgotPassword(body: ForgotPasswordBody, locale: UiLocale = "fr"): Promise<{ ok: true }> {
     const email = normalizeEmail(body.email);
     const user = await this.users.findByEmailNormalized(email);
     if (user) {
+      const mailLocale = parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : user.preferredLocale);
       const setup = makeSetupToken();
       const expires = new Date(Date.now() + 2 * 60 * 60 * 1000);
       await this.users.setPasswordSetup(user.id, setup.hash, expires);
@@ -147,13 +150,15 @@ export class AuthService {
           await this.mail.sendGuestAccountClaim({
             to: user.email,
             name: user.profileName?.trim() || "",
-            setupUrl: resetUrl
+            setupUrl: resetUrl,
+            locale: mailLocale
           });
         } else {
           await this.mail.sendPasswordReset({
             to: user.email,
             name: user.profileName?.trim() || "",
-            resetUrl
+            resetUrl,
+            locale: mailLocale
           });
         }
       } catch (e) {
@@ -165,7 +170,10 @@ export class AuthService {
     return { ok: true };
   }
 
-  private async sendGuestClaimLink(user: { id: string; email: string; profileName: string | null }): Promise<void> {
+  private async sendGuestClaimLink(
+    user: { id: string; email: string; profileName: string | null; preferredLocale?: "fr" | "en" },
+    locale: UiLocale = "fr"
+  ): Promise<void> {
     const setup = makeSetupToken();
     const expires = new Date(Date.now() + 2 * 60 * 60 * 1000);
     await this.users.setPasswordSetup(user.id, setup.hash, expires);
@@ -174,7 +182,8 @@ export class AuthService {
       await this.mail.sendGuestAccountClaim({
         to: user.email,
         name: user.profileName?.trim() || "",
-        setupUrl
+        setupUrl,
+        locale: parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : locale)
       });
     } catch (e) {
       // Réponse identique à un e-mail déjà pris, même si l’envoi échoue.
@@ -189,5 +198,11 @@ export class AuthService {
       throw new AppError("ACCOUNT_LOCKED", 423);
     }
     return toView(user);
+  }
+
+  async savePreferredLocale(userId: string, locale: UiLocale): Promise<void> {
+    const user = await this.users.findById(userId);
+    if (!user || user.isGuest || user.mustSetPassword) throw new AppError("UNAUTHENTICATED", 401);
+    await this.users.setPreferredLocale(userId, locale);
   }
 }

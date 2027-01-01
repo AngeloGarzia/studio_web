@@ -1,6 +1,7 @@
 import React from "react";
 import { EditEstablishmentModal, type EditableEstablishment } from "../../components/EditEstablishmentModal";
 import { api, apiUrl, type DirectoryAccount, type DirectoryOwner, type DirectoryPayload, type DirectoryTenant } from "../../lib/api";
+import { AdminCompliancePanel } from "./AdminCompliancePanel";
 import { useAuth } from "../../lib/auth";
 import { DateField } from "../../lib/dateField";
 import { isAdminRole, type AppRole } from "../../lib/roles";
@@ -10,6 +11,7 @@ type DirectoryAccountDraft = { email: string; profileName: string; phone: string
 function roleMark(role: AppRole) {
   if (role === "ADMIN") return " — admin";
   if (role === "OWNER") return " — propriétaire";
+  if (role === "MANAGER") return " — gestionnaire";
   return "";
 }
 
@@ -18,6 +20,7 @@ function RoleOptions() {
     <>
       <option value="CLIENT">Client</option>
       <option value="OWNER">Propriétaire</option>
+      <option value="MANAGER">Gestionnaire</option>
       <option value="ADMIN">Administrateur</option>
     </>
   );
@@ -39,13 +42,13 @@ function messageOf(error: unknown) {
   if (code === "USER_ALREADY_LINKED") return "Ce compte est déjà lié à une autre fiche du même type.";
   if (code === "LAST_ADMIN") return "Il doit rester au moins un administrateur.";
   if (code === "ACCOUNT_EXISTS") return "Cette fiche a déjà un compte.";
-  if (code === "NO_ACCOUNT") return "Crée d’abord un compte pour envoyer la confirmation.";
+  if (code === "NO_ACCOUNT") return "Créez d’abord un compte pour envoyer la confirmation.";
   if (code === "MAIL_DISABLED") return "L’envoi d’e-mails n’est pas configuré.";
   if (code === "MAIL_SEND_FAILED") return "L’e-mail n’a pas pu être envoyé.";
   if (code === "NOT_MONTHLY_RENTAL") return "Un locataire se rattache à un logement loué au mois.";
-  if (code === "COMPANY_NAME_REQUIRED") return "Indique le nom de la SCI ou de la société.";
+  if (code === "COMPANY_NAME_REQUIRED") return "Indiquez le nom de la SCI ou de la société.";
   if (code === "QUITTANCE_LINKED") return "Cette personne figure sur une quittance déjà envoyée.";
-  if (code === "INVALID_SIGNATURE") return "La signature n’a pas pu être enregistrée. Dessine-la de nouveau.";
+  if (code === "INVALID_SIGNATURE") return "La signature n’a pas pu être enregistrée. Dessinez-la de nouveau.";
   if (code === "VALIDATION_ERROR") return "Certaines informations ne sont pas valides.";
   return code;
 }
@@ -177,7 +180,7 @@ function AccountTools({
 
   const createAccount = async () => {
     if (!email.trim()) {
-      setError("Indique l’e-mail du compte.");
+      setError("Indiquez l’e-mail du compte.");
       return;
     }
     setBusy(true);
@@ -356,7 +359,7 @@ function SignatureEditor({
       if (pixels[index] > 12) ink += 1;
     }
     if (ink < 6) {
-      setError("Dessine la signature avant de l’enregistrer.");
+      setError("Dessinez la signature avant de l’enregistrer.");
       return;
     }
     setBusy(true);
@@ -410,7 +413,7 @@ function SignatureEditor({
             <h3 id="signature-title" className="text-lg font-bold text-slate-900">
               {isCompany ? "Signature du mandataire" : "Signature du propriétaire"}
             </h3>
-            <p className="mt-1 text-sm text-slate-600">Dessine avec la souris ou le doigt. Cette signature est apposée sur les quittances.</p>
+            <p className="mt-1 text-sm text-slate-600">Dessinez avec la souris ou le doigt. Cette signature est apposée sur les quittances.</p>
             <canvas
               ref={canvasRef}
               className="mt-3 h-[200px] w-full touch-none rounded-xl border border-water-200 bg-white"
@@ -472,11 +475,11 @@ function OwnerTile({
 
   const save = async () => {
     if (!form.lastName.trim()) {
-      setError("Indique le nom.");
+      setError("Indiquez le nom.");
       return;
     }
     if (form.isCompany && !form.companyName.trim()) {
-      setError("Indique le nom de la SCI ou de la société.");
+      setError("Indiquez le nom de la SCI ou de la société.");
       return;
     }
     setBusy(true);
@@ -642,6 +645,16 @@ function OwnerTile({
         canRead={canManageAccounts || owner.user?.id === meId}
       />
       {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
+      {canManageAccounts ? (
+        <button
+          type="button"
+          className="sdg-btn-soft mt-4"
+          disabled={busy}
+          onClick={() => void api.adminVerifyOwnerIdentity(owner.id).then(() => setError(null)).catch((e: unknown) => setError(messageOf(e)))}
+        >
+          Marquer l’identité comme vérifiée
+        </button>
+      ) : null}
       <button type="button" className="sdg-btn-primary mt-4" disabled={busy} onClick={() => void save()}>
         Enregistrer
       </button>
@@ -846,15 +859,15 @@ function CreatePerson({
 
   const submit = async () => {
     if (!kind || !lastName.trim()) {
-      setError(kind === "owner" && isCompany ? "Indique le nom du mandataire." : "Indique le nom.");
+      setError(kind === "owner" && isCompany ? "Indiquez le nom du mandataire." : "Indiquez le nom.");
       return;
     }
     if (kind === "owner" && isCompany && !companyName.trim()) {
-      setError("Indique le nom de la SCI ou de la société.");
+      setError("Indiquez le nom de la SCI ou de la société.");
       return;
     }
     if (kind === "tenant" && (!establishmentId || !leaseStart)) {
-      setError("Choisis le logement et la date d’entrée.");
+      setError("Choisissez le logement et la date d’entrée.");
       return;
     }
     const account = canManageAccounts && withAccount
@@ -1017,6 +1030,151 @@ function CreatePerson({
   );
 }
 
+function ManagerPanel({
+  managers,
+  onChanged
+}: {
+  managers: NonNullable<DirectoryPayload["managers"]>;
+  onChanged: (next: DirectoryPayload) => void;
+}) {
+  const [email, setEmail] = React.useState("");
+  const [profileName, setProfileName] = React.useState("");
+  const [phone, setPhone] = React.useState("");
+  const [lodgings, setLodgings] = React.useState<Array<{ id: string; name: string }>>([]);
+  const [picked, setPicked] = React.useState<string[]>([]);
+  const [assignId, setAssignId] = React.useState("");
+  const [assignPicked, setAssignPicked] = React.useState<string[]>([]);
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    void api.adminEstablishments().then((rows) => setLodgings(rows.map((row) => ({ id: row.id, name: row.name }))));
+  }, []);
+
+  const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
+
+  const create = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.adminCreateManager({
+        email: email.trim(),
+        profileName: profileName.trim(),
+        phone: phone.trim(),
+        establishmentIds: picked
+      });
+      setEmail("");
+      setProfileName("");
+      setPhone("");
+      setPicked([]);
+      onChanged(next);
+    } catch (e: unknown) {
+      setError(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveAssign = async () => {
+    if (!assignId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onChanged(await api.adminAssignManager(assignId, assignPicked));
+    } catch (e: unknown) {
+      setError(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="sdg-card mt-4 p-4">
+      <h2 className="text-lg font-extrabold text-slate-900">Gestionnaires</h2>
+      <p className="mt-1 text-sm text-slate-600">
+        Un gestionnaire ne voit et ne gère que les biens qu’on lui confie. Il ne peut pas valider une publication ni un
+        retrait.
+      </p>
+      <form className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2" onSubmit={(e) => void create(e)}>
+        <label className="text-sm font-semibold text-slate-700">
+          E-mail
+          <input className="sdg-input mt-1" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        </label>
+        <label className="text-sm font-semibold text-slate-700">
+          Nom
+          <input className="sdg-input mt-1" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
+        </label>
+        <label className="text-sm font-semibold text-slate-700 md:col-span-2">
+          Téléphone
+          <input className="sdg-input mt-1" value={phone} onChange={(e) => setPhone(e.target.value)} />
+        </label>
+        <fieldset className="md:col-span-2">
+          <legend className="text-sm font-semibold text-slate-700">Biens confiés</legend>
+          <div className="mt-2 flex flex-col gap-1">
+            {lodgings.map((lodging) => (
+              <label key={lodging.id} className="flex items-center gap-2 text-sm text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={picked.includes(lodging.id)}
+                  onChange={() => setPicked(toggle(picked, lodging.id))}
+                />
+                {lodging.name}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <button type="submit" className="sdg-btn-primary" disabled={busy || picked.length === 0}>
+          Créer le gestionnaire
+        </button>
+      </form>
+      {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
+      <div className="mt-6 grid grid-cols-1 gap-3">
+        {managers.map((manager) => (
+          <article key={manager.id} className="rounded-2xl border border-slate-200 p-3">
+            <p className="font-extrabold text-slate-900">
+              {manager.profileName || manager.email}
+              <span className="font-semibold text-slate-600"> — gestionnaire</span>
+            </p>
+            <p className="text-sm text-slate-600">{manager.email}</p>
+            <p className="mt-1 text-sm text-slate-700">
+              {manager.establishments.map((item) => item.name).join(", ") || "Aucun bien confié"}
+            </p>
+            <button
+              type="button"
+              className="sdg-btn-soft mt-2"
+              onClick={() => {
+                setAssignId(manager.id);
+                setAssignPicked(manager.establishments.map((item) => item.id));
+              }}
+            >
+              Modifier les biens confiés
+            </button>
+            {assignId === manager.id ? (
+              <div className="mt-3">
+                {lodgings.map((lodging) => (
+                  <label key={lodging.id} className="flex items-center gap-2 text-sm text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={assignPicked.includes(lodging.id)}
+                      onChange={() => setAssignPicked(toggle(assignPicked, lodging.id))}
+                    />
+                    {lodging.name}
+                  </label>
+                ))}
+                <button type="button" className="sdg-btn-primary mt-2" disabled={busy} onClick={() => void saveAssign()}>
+                  Enregistrer
+                </button>
+              </div>
+            ) : null}
+          </article>
+        ))}
+        {managers.length === 0 ? <p className="text-sm text-slate-600">Aucun gestionnaire pour le moment.</p> : null}
+      </div>
+    </div>
+  );
+}
+
 export function AdminUsersPage() {
   const { state } = useAuth();
   const canManageAccounts = state.status === "authed" && isAdminRole(state.me.role);
@@ -1087,6 +1245,8 @@ export function AdminUsersPage() {
       />
       {notice ? <p className="mt-3 text-sm font-semibold text-emerald-800">{notice}</p> : null}
       {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
+      {canManageAccounts ? <AdminCompliancePanel /> : null}
+      {canManageAccounts ? <ManagerPanel managers={data?.managers ?? []} onChanged={setData} /> : null}
       <div className="mt-4 grid grid-cols-1 gap-3">
         {owners.map((owner) => (
           <OwnerTile

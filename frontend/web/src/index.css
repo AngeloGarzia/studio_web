@@ -636,6 +636,12 @@
     display: none;
   }
 
+  .sdg-lang {
+    display: inline-flex;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
 
   .sdg-site-actions {
     flex-shrink: 0;
@@ -1011,6 +1017,10 @@
     .sdg-site-actions,
     .sdg-site-header .sdg-site-admin-burger {
       display: inline-flex;
+    }
+
+    .sdg-lang {
+      margin-left: 0;
     }
 
     .sdg-site-propose-mobile,

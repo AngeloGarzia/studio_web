@@ -13,6 +13,7 @@ const publicDatedSearchLimit = rateLimit({
 
 export function createEstablishmentRouter(controller: EstablishmentController): Router {
   const r = Router();
+  r.get("/public/monthly-establishments", controller.publicMonthlyList);
   r.get("/public/establishments", (req, res, next) => {
     if (req.query.arrival || req.query.departure) {
       publicDatedSearchLimit(req, res, next);
@@ -27,6 +28,8 @@ export function createEstablishmentRouter(controller: EstablishmentController): 
   r.post("/public/establishments/:id/choose", controller.choosePublic);
   r.delete("/public/establishments/choice", controller.clearPublic);
   r.get("/admin/directory", requireAdmin, controller.directory);
+  r.post("/admin/managers", requireSuperAdmin, controller.createManager);
+  r.put("/admin/managers/:managerId/establishments", requireSuperAdmin, controller.assignManager);
   r.post("/admin/directory/owners", requireAdmin, controller.createDirectoryOwner);
   r.post("/admin/directory/tenants", requireAdmin, controller.createDirectoryTenant);
   r.post("/admin/directory/owners/:ownerId/account", requireSuperAdmin, controller.createOwnerAccount);
@@ -55,6 +58,11 @@ export function createEstablishmentRouter(controller: EstablishmentController): 
   r.patch("/admin/establishments/:id/tenants/:tenantId", requireAdmin, controller.updateTenant);
   r.post("/admin/establishments/:id/tenants/:tenantId/receipts/:receiptId/send", requireAdmin, controller.resendReceipt);
   r.delete("/admin/establishments/:id/tenants/:tenantId", requireAdmin, controller.deleteTenant);
+  r.post("/admin/establishments/:id/publication-request", requireAdmin, controller.requestPublication);
+  r.post("/admin/establishments/:id/publish", requireSuperAdmin, controller.publish);
+  r.post("/admin/establishments/:id/withdraw-request", requireAdmin, controller.requestWithdrawal);
+  r.post("/admin/establishments/:id/withdraw", requireSuperAdmin, controller.approveWithdrawal);
+  r.post("/admin/directory/owners/:ownerId/verify-identity", requireSuperAdmin, controller.verifyOwnerIdentity);
   r.patch("/admin/establishments/:id", requireAdmin, controller.update);
   r.delete("/admin/establishments/:id", requireAdmin, controller.remove);
   return r;

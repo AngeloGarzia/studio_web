@@ -12,7 +12,7 @@ export type TestUser = {
   id: string;
   email: string;
   password: string;
-  role: "ADMIN" | "OWNER" | "CLIENT";
+  role: "ADMIN" | "MANAGER" | "OWNER" | "CLIENT";
 };
 
 export type TestEstablishment = {
@@ -32,7 +32,7 @@ async function hash(password: string): Promise<string> {
 
 async function createUser(input: {
   email: string;
-  role: "ADMIN" | "OWNER" | "CLIENT";
+  role: "ADMIN" | "MANAGER" | "OWNER" | "CLIENT";
   isGuest?: boolean;
   profileName: string;
 }): Promise<TestUser> {
@@ -78,6 +78,8 @@ export async function createOwnerWithLodging(input: {
       slug: testSlug(input.lodgingName),
       isDefault: input.isDefault ?? false,
       isVisible: input.isVisible ?? true,
+      publicationStatus: (input.isVisible ?? true) ? "PUBLISHED" : "HIDDEN",
+      calendarUpdatedAt: new Date(),
       settings: { create: { studioName: input.lodgingName, equipments: [] } }
     }
   });
@@ -106,6 +108,29 @@ export async function createOwnerWithLodging(input: {
   };
 }
 
+export async function createManagerWithLodgings(input: {
+  email: string;
+  lodgingIds: string[];
+}): Promise<TestUser> {
+  const manager = await createUser({
+    email: input.email,
+    role: "MANAGER",
+    profileName: "Gestionnaire Test"
+  });
+  for (const establishmentId of input.lodgingIds) {
+    await prisma.establishmentMember.create({
+      data: { userId: manager.id, establishmentId }
+    });
+  }
+  if (input.lodgingIds[0]) {
+    await prisma.user.update({
+      where: { id: manager.id },
+      data: { activeEstablishmentId: input.lodgingIds[0] }
+    });
+  }
+  return manager;
+}
+
 export async function createOwnerA() {
   return createOwnerWithLodging({
     email: "owner-a@test.local",
@@ -129,6 +154,8 @@ export async function seedVisibleEstablishment(name = "Logement public") {
       slug: testSlug(name),
       isDefault: true,
       isVisible: true,
+      publicationStatus: "PUBLISHED",
+      calendarUpdatedAt: new Date(),
       settings: { create: { studioName: name, equipments: [] } }
     }
   });
