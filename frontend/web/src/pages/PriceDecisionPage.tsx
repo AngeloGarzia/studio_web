@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { useLocale } from "../lib/locale";
 
-export function PriceDecisionPage() {
+export function PriceDecisionPage({ extension = false }: { extension?: boolean }) {
   const { t } = useLocale();
   const [params] = useSearchParams();
   const bookingId = params.get("booking") ?? "";
@@ -20,7 +20,7 @@ export function PriceDecisionPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.decidePublicBookingPrice(bookingId, token, accept);
+      await (extension ? api.decidePublicBookingExtension(bookingId, token, accept) : api.decidePublicBookingPrice(bookingId, token, accept));
       setNotice(accept ? t("client.accepted") : t("client.refused"));
     } catch {
       setError(t("priceDecision.fail"));
@@ -31,8 +31,8 @@ export function PriceDecisionPage() {
 
   return (
     <div className="sdg-container py-10">
-      <h1 className="sdg-title">{t("priceDecision.title")}</h1>
-      <p className="sdg-subtitle mt-2">{t("priceDecision.lead")}</p>
+      <h1 className="sdg-title">{t(extension ? "extensionDecision.title" : "priceDecision.title")}</h1>
+      <p className="sdg-subtitle mt-2">{t(extension ? "extensionDecision.lead" : "priceDecision.lead")}</p>
       {notice ? <p className="mt-4 text-sm font-semibold text-emerald-800">{notice}</p> : null}
       {error ? <p className="mt-4 text-sm font-semibold text-rose-700">{error}</p> : null}
       {!notice ? (

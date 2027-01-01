@@ -51,21 +51,14 @@ export class BookingService {
     };
     includePricingEstimate: boolean;
   }): Promise<string> {
-    const { headline, booking, feeRows, guest, includePricingEstimate } = opts;
+    const { headline, booking, feeRows, includePricingEstimate } = opts;
     const lines: string[] = [
       headline,
       `Statut: ${booking.status}`,
       `Période (arrivée → départ): ${booking.startDate.toISOString().slice(0, 10)} → ${booking.endDate.toISOString().slice(0, 10)}`
     ];
-    if (guest?.firstName?.trim() || guest?.lastName?.trim()) {
-      if (guest.firstName?.trim()) lines.push(`Prénom: ${guest.firstName.trim()}`);
-      if (guest.lastName?.trim()) lines.push(`Nom: ${guest.lastName.trim()}`);
-    } else if (guest?.name?.trim()) {
-      lines.push(`Nom: ${guest.name.trim()}`);
-    }
-    if (guest?.email?.trim()) lines.push(`Email: ${guest.email.trim()}`);
-    if (guest?.phone?.trim()) lines.push(`Téléphone: ${guest.phone.trim()}`);
-    if (guest?.residenceAddress?.trim()) lines.push(`Résidence principale: ${guest.residenceAddress.trim()}`);
+    // Aucune donnée personnelle dans le message automatique : le gestionnaire
+    // lit la messagerie (D2), les coordonnées restent dans la fiche réservation.
     if (booking.platform?.trim()) lines.push(`Plateforme: ${booking.platform.trim()}`);
     if (booking.notes?.trim()) lines.push(`Message / notes: ${booking.notes.trim()}`);
     if (booking.equipment?.trim()) lines.push(`Équipement / besoins: ${booking.equipment.trim()}`);
@@ -585,6 +578,10 @@ export class BookingService {
     await this.bookings.touchConversation(conv.id);
     this.chatEmitter.emitNewMessage(conv.id, chatMessage);
 
+    await prisma.booking.update({
+      where: { id: booking.id },
+      data: { everConfirmedAt: new Date() }
+    });
     await this.afterConfirmed(booking.id);
     return { booking, clientCreated: resolved.created };
   }
@@ -615,8 +612,46 @@ export class BookingService {
         "Le prix des nuits ajoutées doit être convenu entre les parties."
       );
     }
+    const extending =
+      existing.status === "CONFIRMED" &&
+      datesChangedBeforeWrite &&
+      nightCount(start, end) > nightCount(existing.startDate, existing.endDate);
     if (existing.status === "CONFIRMED") {
       await this.freezeContractTerms(id);
+    }
+    // R9/T5 : une prolongation est une proposition. Dates et prix ne bougent
+    // qu'après acceptation explicite du locataire (jeton de décision).
+    if (extending) {
+      await this.assertRangeAndAvailability(this.bookings, start, end, id);
+      const token = makeSetupToken();
+      await prisma.booking.update({
+        where: { id },
+        data: {
+          extensionStartDate: start,
+          extensionEndDate: end,
+          extensionPriceCents: body.extensionPriceCents,
+          extensionStatus: "PENDING",
+          extensionTokenHash: token.hash,
+          extensionExpiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000),
+          notes: body.notes?.trim() || existing.notes
+        }
+      });
+      const email = existing.user?.email?.trim();
+      if (email) {
+        const url = `${getPrimaryAppOrigin()}/decision-prolongation?booking=${encodeURIComponent(id)}&token=${encodeURIComponent(token.token)}`;
+        this.mail.notifyNotice({
+          to: email,
+          name: existing.user?.profileName,
+          subject: "Proposition de prolongation de votre séjour",
+          text:
+            `Le propriétaire vous propose de prolonger votre séjour jusqu’au ${body.endDate} ` +
+            `pour ${((body.extensionPriceCents ?? 0) / 100).toFixed(2)} €. ` +
+            `Vous pouvez accepter ou refuser ici : ${url} ` +
+            `Sans votre acceptation, vos dates et le prix convenu restent inchangés.`,
+          locale: parseUiLocale(existing.guestLocale)
+        });
+      }
+      return { ok: true as const, extensionProposalStatus: "PENDING" as const };
     }
     await this.assertRangeAndAvailability(this.bookings, start, end, id);
     if (existing.user) {
@@ -640,20 +675,6 @@ export class BookingService {
         clearPlatformImage: !platform
       });
     });
-    const datesChanged =
-      existing.startDate.getTime() !== start.getTime() || existing.endDate.getTime() !== end.getTime();
-    if (existing.status === "CONFIRMED" && datesChanged) {
-      const previousNights = nightCount(existing.startDate, existing.endDate);
-      const nextNights = nightCount(start, end);
-      if (nextNights > previousNights) {
-        const current = await prisma.booking.findUniqueOrThrow({ where: { id } });
-        const nextTotal =
-          current.agreedPriceCents == null || body.extensionPriceCents === undefined
-            ? current.agreedPriceCents
-            : current.agreedPriceCents + body.extensionPriceCents;
-        await prisma.booking.update({ where: { id }, data: { agreedPriceCents: nextTotal } });
-      }
-    }
     return { ok: true as const };
   }
 
@@ -751,11 +772,11 @@ export class BookingService {
         "Une demande en attente ne se supprime pas. Elle a été refusée et le locataire est prévenu."
       );
     }
-    if (existing.status === "CONFIRMED") {
+    if (existing.status === "CONFIRMED" || existing.everConfirmedAt || existing.agreedTermsFrozenAt) {
       throw new AppError(
         "BOOKING_CONFIRMED_DELETE",
         409,
-        "Une réservation confirmée ne s’efface pas. Annulez-la pour en garder la trace."
+        "Une réservation confirmée, même annulée ensuite, ne s’efface pas : la trace est conservée."
       );
     }
     await this.bookings.deleteBooking(id);
@@ -801,7 +822,13 @@ export class BookingService {
       }
       return bookings.updateStatus(id, body.status);
     });
-    if (body.status === "CONFIRMED") await this.afterConfirmed(id);
+    if (body.status === "CONFIRMED") {
+      await prisma.booking.updateMany({
+        where: { id, everConfirmedAt: null },
+        data: { everConfirmedAt: new Date() }
+      });
+      await this.afterConfirmed(id);
+    }
     const detail = await this.bookings.findByIdWithUser(id);
     if (detail?.user?.email) {
       this.mail.notifyBookingStatusChanged({
@@ -861,10 +888,11 @@ export class BookingService {
       }
       throw new AppError("MAIL_SEND_FAILED", 502);
     }
+    if (role === "MANAGER") return { ok: true as const };
     return { ok: true as const, to: email, owners: copies.map((copy) => copy.email) };
   }
 
-  async propose(id: string, body: ProposeBookingBody) {
+  async propose(id: string, body: ProposeBookingBody, role?: AppRole) {
     const detail = await this.bookings.findByIdWithUser(id);
     if (!detail) throw new AppError("NOT_FOUND", 404);
     if (await this.expireIfDeadlinePassed(id, detail)) throw new AppError("BOOKING_EXPIRED", 409);
@@ -903,6 +931,7 @@ export class BookingService {
       if (name === "MAIL_DISABLED") throw new AppError("MAIL_DISABLED", 503);
       throw new AppError("MAIL_SEND_FAILED", 502);
     }
+    if (role === "MANAGER") return { ok: true as const };
     return { ok: true as const, to: email };
   }
 
@@ -963,6 +992,75 @@ export class BookingService {
     if (!detail?.priceDecisionTokenHash) throw new AppError("NOT_FOUND", 404);
     if (detail.priceDecisionTokenHash !== hashSetupToken(token)) throw new AppError("FORBIDDEN", 403);
     return this.applyPriceDecision(id, accept);
+  }
+
+  private async applyExtensionDecision(id: string, accept: boolean) {
+    const detail = await prisma.booking.findUnique({ where: { id } });
+    if (!detail) throw new AppError("NOT_FOUND", 404);
+    if (detail.status !== "CONFIRMED" || detail.extensionStatus !== "PENDING") {
+      throw new AppError("NO_EXTENSION_PROPOSAL", 409);
+    }
+    if (detail.extensionExpiresAt && detail.extensionExpiresAt.getTime() <= Date.now()) {
+      await prisma.booking.update({
+        where: { id },
+        data: { extensionStatus: "REFUSED", extensionTokenHash: null }
+      });
+      throw new AppError("EXTENSION_EXPIRED", 409);
+    }
+    if (!accept) {
+      await prisma.booking.update({
+        where: { id },
+        data: {
+          extensionStatus: "REFUSED",
+          extensionTokenHash: null,
+          extensionStartDate: null,
+          extensionEndDate: null,
+          extensionPriceCents: null,
+          extensionExpiresAt: null
+        }
+      });
+      return { ok: true as const, extensionProposalStatus: "REFUSED" as const };
+    }
+    const start = detail.extensionStartDate ?? detail.startDate;
+    const end = detail.extensionEndDate ?? detail.endDate;
+    await runWithEstablishment(detail.establishmentId, async () => {
+      await this.bookings.withLodgingLock(async (bookings) => {
+        await this.assertRangeAndAvailability(bookings, start, end, id);
+        const current = await prisma.booking.findUniqueOrThrow({ where: { id } });
+        if (current.extensionStatus !== "PENDING") throw new AppError("NO_EXTENSION_PROPOSAL", 409);
+        await prisma.booking.update({
+          where: { id },
+          data: {
+            startDate: start,
+            endDate: end,
+            agreedPriceCents:
+              current.agreedPriceCents == null || current.extensionPriceCents == null
+                ? current.agreedPriceCents
+                : current.agreedPriceCents + current.extensionPriceCents,
+            extensionStatus: "ACCEPTED",
+            extensionTokenHash: null,
+            extensionStartDate: null,
+            extensionEndDate: null,
+            extensionPriceCents: null,
+            extensionExpiresAt: null
+          }
+        });
+      });
+    });
+    return { ok: true as const, extensionProposalStatus: "ACCEPTED" as const };
+  }
+
+  async decideExtension(userId: string, id: string, body: PriceProposalDecision) {
+    const detail = await prisma.booking.findFirst({ where: { id, userId } });
+    if (!detail) throw new AppError("NOT_FOUND", 404);
+    return this.applyExtensionDecision(id, body.accept);
+  }
+
+  async decideExtensionWithToken(id: string, token: string, accept: boolean) {
+    const detail = await prisma.booking.findUnique({ where: { id } });
+    if (!detail?.extensionTokenHash) throw new AppError("NOT_FOUND", 404);
+    if (detail.extensionTokenHash !== hashSetupToken(token)) throw new AppError("FORBIDDEN", 403);
+    return this.applyExtensionDecision(id, accept);
   }
 
   async readContract(userId: string, bookingId: string) {
@@ -1053,6 +1151,7 @@ export class BookingService {
       if (name === "MAIL_DISABLED") throw new AppError("MAIL_DISABLED", 503);
       throw new AppError("MAIL_SEND_FAILED", 502);
     }
+    if (actor?.role === "MANAGER") return { ok: true as const };
     return { ok: true as const, to: email, owners: copies.map((copy) => copy.email) };
   }
 

@@ -773,6 +773,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ token, accept })
     }),
+  decidePublicBookingExtension: (id: string, token: string, accept: boolean) =>
+    request<{ ok: true; extensionProposalStatus: "ACCEPTED" | "REFUSED" }>(`/public/bookings/${id}/extension-decision`, {
+      method: "POST",
+      body: JSON.stringify({ token, accept })
+    }),
   reportListing: (establishmentId: string, reason: string) =>
     request<{ id: string }>(`/public/establishments/${establishmentId}/report`, {
       method: "POST",

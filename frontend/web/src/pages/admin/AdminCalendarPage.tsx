@@ -232,7 +232,7 @@ function addBookingError(code: string): string {
   if (code === "EXTENSION_PRICE_REQUIRED") return "Indiquez le prix convenu des nuits ajoutées.";
   if (code === "PRICE_ACCEPTED_LOCKED") return "Un prix accepté ne peut plus être modifié avant confirmation.";
   if (code === "BOOKING_PENDING_DELETE") return "Refusez d’abord la demande pour prévenir le locataire.";
-  if (code === "BOOKING_CONFIRMED_DELETE") return "Annulez la réservation confirmée pour en garder la trace.";
+  if (code === "BOOKING_CONFIRMED_DELETE") return "Une réservation confirmée, même annulée ensuite, ne s’efface pas : la trace est conservée.";
   return "Impossible d’enregistrer la réservation.";
 }
 

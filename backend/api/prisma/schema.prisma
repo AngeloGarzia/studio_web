@@ -396,6 +396,15 @@ model Booking {
   agreedCheckOutTime String?
   /** Horodatage du gel des conditions contractuelles. Un prix nul reste figé comme les autres. */
   agreedTermsFrozenAt DateTime?
+  /** Première confirmation : une réservation confirmée puis annulée ne s’efface pas (R2). */
+  everConfirmedAt DateTime?
+  /** Prolongation proposée, en attente d’acceptation explicite du locataire (R9/T5). */
+  extensionStartDate DateTime?
+  extensionEndDate DateTime?
+  extensionPriceCents Int?
+  extensionStatus PriceProposalStatus @default(NONE)
+  extensionTokenHash String?
+  extensionExpiresAt DateTime?
   /** Site de location externe, si la réservation vient d’une plateforme. */
   platform    String?
   /** Capture liée à la plateforme (confirmation, reçu…). */

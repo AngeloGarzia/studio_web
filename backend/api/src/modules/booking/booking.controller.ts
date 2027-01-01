@@ -87,9 +87,9 @@ export class BookingController {
     return res.json(await this.bookings.sendEmail(routeParam(req, "id"), req.auth!.role));
   });
 
-  propose = asyncHandler(async (req, res) => {
+  propose = asyncHandler(async (req: AuthedRequest, res) => {
     const body = ProposeBookingBodySchema.parse(req.body);
-    return res.json(await this.bookings.propose(routeParam(req, "id"), body));
+    return res.json(await this.bookings.propose(routeParam(req, "id"), body, req.auth!.role));
   });
 
   proposePrice = asyncHandler(async (req, res) => {
@@ -105,6 +105,16 @@ export class BookingController {
   publicDecidePrice = asyncHandler(async (req, res) => {
     const body = PublicPriceDecisionSchema.parse(req.body);
     return res.json(await this.bookings.decidePriceWithToken(routeParam(req, "id"), body.token, body.accept));
+  });
+
+  decideExtension = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const body = PriceProposalDecisionSchema.parse(req.body);
+    return res.json(await this.bookings.decideExtension(req.auth!.sub, routeParam(req, "id"), body));
+  });
+
+  publicDecideExtension = asyncHandler(async (req, res) => {
+    const body = PublicPriceDecisionSchema.parse(req.body);
+    return res.json(await this.bookings.decideExtensionWithToken(routeParam(req, "id"), body.token, body.accept));
   });
 
   contract = asyncHandler(async (req: AuthedRequest, res: Response) => {

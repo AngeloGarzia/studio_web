@@ -92,6 +92,11 @@ export function createComplianceRouter(service: ComplianceService): Router {
     asyncHandler(async (req: AuthedRequest, res) => res.json(await service.completeDeletion(req.auth!.role, routeParam(req, "id"))))
   );
   r.post(
+    "/admin/compliance/purge-orphans",
+    requireSuperAdmin,
+    asyncHandler(async (req: AuthedRequest, res) => res.json(await service.purgeOrphanPersonalData(req.auth!.role)))
+  );
+  r.post(
     "/public/establishments/:id/report",
     asyncHandler(async (req, res) => {
       const body = ReasonBody.parse(req.body);

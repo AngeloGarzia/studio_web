@@ -16,6 +16,7 @@ import {
   seedVisibleEstablishment
 } from "./factories.js";
 import { cookieClient, httpClient, loginCookieClient } from "./http.js";
+import { getTestMailOutbox } from "./testMail.js";
 
 function mail() {
   return new MailService(createMailSender(), new PrismaSettingsRepository(prisma));
@@ -80,6 +81,15 @@ async function publishReadyLodging(establishmentId: string, ownerProfileId: stri
     where: { establishmentId },
     data: { city: "Balaruc-les-Bains" }
   });
+}
+
+async function acceptExtensionFromMail(bookingId: string) {
+  const notice = [...getTestMailOutbox()].reverse().find((mail) => mail.text.includes("decision-prolongation"));
+  const token = decodeURIComponent(/token=([A-Za-z0-9._-]+)/.exec(notice!.text)![1]!);
+  const res = await httpClient()
+    .post(`/api/public/bookings/${bookingId}/extension-decision`)
+    .send({ token, accept: true });
+  expect(res.status).toBe(200);
 }
 
 describe("règles métier", () => {
@@ -310,6 +320,7 @@ describe("règles métier", () => {
       extensionPriceCents: 16000
     });
     expect(extended.status).toBe(200);
+    await acceptExtensionFromMail(asked.body.bookingId);
     const regenerated = await (await loginCookieClient(owner.owner)).get(`/api/bookings/${asked.body.bookingId}/contract`);
     expect(regenerated.status).toBe(200);
     expect(Buffer.from(regenerated.body).subarray(0, 4).toString()).toBe("%PDF");
@@ -778,6 +789,7 @@ describe("règles métier", () => {
       extensionPriceCents: 16000
     });
     expect(updated.status).toBe(200);
+    await acceptExtensionFromMail(booking.id);
     const row = await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } });
     expect(row.endDate.toISOString().slice(0, 10)).toBe("2027-09-06");
   });
@@ -1480,6 +1492,7 @@ describe("règles métier", () => {
       extensionPriceCents: 10000
     });
     expect(extended.status).toBe(200);
+    await acceptExtensionFromMail(asked.body.bookingId);
     const afterExtend = await prisma.booking.findUniqueOrThrow({ where: { id: asked.body.bookingId } });
     expect(afterExtend.agreedPriceCents).toBe(34000);
     const extendedPdf = await ownerAgent.get(`/api/bookings/${asked.body.bookingId}/contract`);

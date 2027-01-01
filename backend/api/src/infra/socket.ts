@@ -1,6 +1,7 @@
 import type { Server, Socket } from "socket.io";
 import { authenticateToken, readAuthCookieHeader, type AuthTokenPayload } from "../middleware/auth.js";
 import { prisma } from "./db.js";
+import { redactMessageForManager, redactPersonalText } from "../shared/redactPersonal.js";
 
 /** Abstraction temps réel — les services n’importent pas Socket.io. */
 export interface ChatEmitter {
@@ -22,6 +23,47 @@ export function createSocketChatEmitter(io: Server): ChatEmitter {
   return {
     emitNewMessage(conversationId, message) {
       io.to(`conv:${conversationId}`).emit("chat:new_message", { conversationId, message });
+      // D2 : le gestionnaire reçoit une variante masquée, jamais le message brut.
+      void (async () => {
+        const conv = await prisma.conversation.findUnique({
+          where: { id: conversationId },
+          include: {
+            client: {
+              select: { email: true, profileName: true, firstName: true, lastName: true, phone: true, residenceAddress: true }
+            },
+            establishment: { include: { owners: { include: { owner: true } } } }
+          }
+        }).catch(() => null);
+        const secrets = [
+          conv?.client.email,
+          conv?.client.profileName,
+          conv?.client.firstName && conv?.client.lastName ? `${conv.client.firstName} ${conv.client.lastName}` : null,
+          conv?.client.phone,
+          conv?.client.residenceAddress,
+          ...(conv?.establishment.owners.flatMap((link) => [
+            link.owner.email,
+            `${link.owner.firstName} ${link.owner.lastName}`.trim(),
+            link.owner.phone,
+            link.owner.address
+          ]) ?? [])
+        ].filter((value): value is string => Boolean(value && value.trim().length > 2));
+        const base = redactMessageForManager(
+          (message && typeof message === "object" ? message : { body: String(message ?? "") }) as {
+            body?: unknown;
+            sender?: unknown;
+          }
+        );
+        let body: unknown = base.body;
+        if (typeof body === "string") {
+          let text = redactPersonalText(body);
+          for (const secret of secrets) text = text.split(secret).join("[masqué]");
+          body = text;
+        }
+        io.to(`conv-mgr:${conversationId}`).emit("chat:new_message", {
+          conversationId,
+          message: { ...base, body }
+        });
+      })();
     }
   };
 }
@@ -65,7 +107,7 @@ async function canJoinConversation(auth: AuthTokenPayload, conversationId: strin
 
 function conversationIdFromRoom(room: unknown): string | null {
   if (typeof room !== "string") return null;
-  const match = /^conv:([^:\s]+)$/.exec(room);
+  const match = /^conv(?:-mgr)?:([^:\s]+)$/.exec(room);
   return match?.[1] ?? null;
 }
 
@@ -109,7 +151,7 @@ export function wireSocketJoin(io: Server): SocketAccess {
         }
         (socket as AuthedSocket).data.auth = session;
         if (await canJoinConversation(session, conversationId)) {
-          await socket.join(`conv:${conversationId}`);
+          await socket.join(session.role === "MANAGER" ? `conv-mgr:${conversationId}` : `conv:${conversationId}`);
         }
       })();
     });

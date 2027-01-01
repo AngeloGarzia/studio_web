@@ -180,26 +180,33 @@ export class ComplianceService {
           select: { establishmentId: true }
         });
         for (const link of owned) {
-          await tx.establishment.update({
-            where: { id: link.establishmentId },
-            data: {
-              tenantName: null,
-              tenantEmail: null,
-              publicationStatus: "HIDDEN",
-              isVisible: false
-            }
+          const otherOwners = await tx.establishmentOwner.findMany({
+            where: { establishmentId: link.establishmentId, ownerId: { not: owner.id } },
+            include: { owner: { select: { userId: true } } }
           });
-          await tx.siteSettings.updateMany({
-            where: { establishmentId: link.establishmentId },
-            data: {
-              ownerName: null,
-              address: null,
-              phone: null,
-              publicEmail: null,
-              latitude: null,
-              longitude: null
-            }
-          });
+          const hasActiveCoOwner = otherOwners.some((other) => other.owner.userId);
+          if (!hasActiveCoOwner) {
+            await tx.establishment.update({
+              where: { id: link.establishmentId },
+              data: {
+                tenantName: null,
+                tenantEmail: null,
+                publicationStatus: "HIDDEN",
+                isVisible: false
+              }
+            });
+            await tx.siteSettings.updateMany({
+              where: { establishmentId: link.establishmentId },
+              data: {
+                ownerName: null,
+                address: null,
+                phone: null,
+                publicEmail: null,
+                latitude: null,
+                longitude: null
+              }
+            });
+          }
         }
         await tx.quittance.updateMany({
           where: { owners: { some: { ownerId: owner.id } } },
@@ -298,6 +305,125 @@ export class ComplianceService {
     });
     await this.sockets.refreshUser(userId);
     return { ok: true as const };
+  }
+
+  /**
+   * C4 rattrapage idempotent : purge les données personnelles des fiches
+   * propriétaire/locataire détachées de tout compte (anciennes suppressions
+   * et fiches créées sans compte). Un bien en copropriété active reste publié.
+   */
+  async purgeOrphanPersonalData(role: AppRole) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    let ownersPurged = 0;
+    let tenantsPurged = 0;
+    await prisma.$transaction(async (tx) => {
+      const orphanOwners = await tx.owner.findMany({
+        where: {
+          userId: null,
+          OR: [
+            { email: { not: null } },
+            { phone: { not: null } },
+            { address: { not: null } },
+            { signaturePng: { not: null } },
+            { companyName: { not: null } },
+            { lastName: { notIn: ["—", ""] } },
+            { firstName: { not: "" } }
+          ]
+        },
+        select: { id: true }
+      });
+      for (const owner of orphanOwners) {
+        await tx.owner.update({
+          where: { id: owner.id },
+          data: {
+            email: null,
+            phone: null,
+            address: null,
+            firstName: "",
+            lastName: "—",
+            signaturePng: null,
+            companyName: null,
+            identityVerifiedAt: null,
+            isCompany: false
+          }
+        });
+        ownersPurged += 1;
+        const owned = await tx.establishmentOwner.findMany({
+          where: { ownerId: owner.id },
+          select: { establishmentId: true }
+        });
+        for (const link of owned) {
+          const otherOwners = await tx.establishmentOwner.findMany({
+            where: { establishmentId: link.establishmentId, ownerId: { not: owner.id } },
+            include: { owner: { select: { userId: true } } }
+          });
+          if (otherOwners.some((other) => other.owner.userId)) continue;
+          await tx.establishment.update({
+            where: { id: link.establishmentId },
+            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false }
+          });
+          await tx.siteSettings.updateMany({
+            where: { establishmentId: link.establishmentId },
+            data: { ownerName: null, address: null, phone: null, publicEmail: null, latitude: null, longitude: null }
+          });
+        }
+        await tx.quittance.updateMany({
+          where: { owners: { some: { ownerId: owner.id } } },
+          data: { bailleurName: "", bailleurAddress: "", bailleurPhone: "", bailleurEmail: "", tenantName: "", sentTo: "", place: "", logement: "" }
+        });
+        await tx.rentReceipt.updateMany({
+          where: { establishment: { owners: { some: { ownerId: owner.id } } } },
+          data: { bailleurName: "", bailleurAddress: "", bailleurPhone: "", bailleurEmail: "", sentTo: "", place: "", logement: "" }
+        });
+      }
+      const orphanTenants = await tx.monthlyTenant.findMany({
+        where: {
+          userId: null,
+          OR: [
+            { email: { not: null } },
+            { phone: { not: null } },
+            { birthDate: { not: null } },
+            { nationality: { not: null } },
+            { visaNumber: { not: null } },
+            { formerAddress: { not: null } },
+            { name: { notIn: ["—", ""] } },
+            { lastName: { notIn: ["—", ""] } }
+          ]
+        },
+        select: { id: true, establishmentId: true }
+      });
+      for (const tenant of orphanTenants) {
+        await tx.monthlyTenant.update({
+          where: { id: tenant.id },
+          data: {
+            email: null,
+            phone: null,
+            birthDate: null,
+            nationality: null,
+            visaNumber: null,
+            formerAddress: null,
+            name: "—",
+            firstName: "",
+            lastName: "—"
+          }
+        });
+        tenantsPurged += 1;
+        await tx.establishment.updateMany({
+          where: { id: tenant.establishmentId },
+          data: { tenantName: null, tenantEmail: null }
+        });
+        await tx.rentReceipt.updateMany({
+          where: { tenantId: tenant.id },
+          data: { sentTo: "", bailleurName: "", bailleurAddress: "", bailleurPhone: "", bailleurEmail: "", place: "", logement: "" }
+        });
+        await tx.quittance.updateMany({
+          where: { tenants: { some: { tenantId: tenant.id } } },
+          data: { tenantName: "", sentTo: "", bailleurName: "", bailleurAddress: "", bailleurPhone: "", bailleurEmail: "", place: "", logement: "" }
+        });
+        await tx.chargeRegularization.updateMany({ where: { tenantId: tenant.id }, data: { notes: "" } });
+      }
+    });
+    return { ok: true as const, ownersPurged, tenantsPurged };
   }
 
   async reportListing(establishmentId: string, reason: string) {

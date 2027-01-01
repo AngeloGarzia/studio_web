@@ -15,10 +15,12 @@ export function createBookingRouter(controller: BookingController): Router {
   const r = Router();
   r.post("/public/booking-request", publicBookingLimit, controller.publicRequest);
   r.post("/public/bookings/:id/price-decision", publicBookingLimit, controller.publicDecidePrice);
+  r.post("/public/bookings/:id/extension-decision", publicBookingLimit, controller.publicDecideExtension);
   r.post("/bookings", requireAuth, controller.create);
   r.get("/bookings/me", requireAuth, controller.listMine);
   r.get("/bookings/:id/contract", requireAuth, controller.contract);
   r.post("/bookings/:id/price-decision", requireAuth, controller.decidePrice);
+  r.post("/bookings/:id/extension-decision", requireAuth, controller.decideExtension);
   r.get("/admin/bookings", requireAdmin, controller.adminList);
   r.get("/admin/clients", requireAdmin, controller.adminClients);
   r.post("/admin/bookings", requireAdmin, controller.adminCreate);

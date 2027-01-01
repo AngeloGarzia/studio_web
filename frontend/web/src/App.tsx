@@ -837,6 +837,7 @@ export function App() {
           <Route path="/connexion" element={<LoginPage />} />
           <Route path="/choisir-mot-de-passe" element={<ChoosePasswordPage />} />
           <Route path="/decision-prix" element={<PriceDecisionPage />} />
+          <Route path="/decision-prolongation" element={<PriceDecisionPage extension />} />
           <Route path="/inscription" element={<RegisterPage />} />
 
           <Route

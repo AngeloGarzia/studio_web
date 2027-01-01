@@ -7,6 +7,7 @@ import type { MailService } from "../mail/mail.service.js";
 import { prisma } from "../../infra/db.js";
 import { parseUiLocale } from "../../shared/uiLocale.js";
 import { mailCopy } from "../mail/mailCopy.js";
+import { redactMessageForManager, redactPersonalText } from "../../shared/redactPersonal.js";
 
 export class ChatService {
   constructor(
@@ -24,13 +25,8 @@ export class ChatService {
     const unreadByConv = new Map(unread.map((r) => [r.conversationId, r.count]));
     const mapped = convs.map((c) => ({ ...c, unreadForAdmin: unreadByConv.get(c.id) ?? 0 }));
     if (role !== "MANAGER") return mapped;
-    const hidden = await this.monthlyTenantKeys();
-    return mapped.map((conv) => {
-      const email = conv.client.email.trim().toLowerCase();
-      const name = (conv.client.profileName ?? "").trim().toLowerCase();
-      if (!hidden.emails.has(email) && !hidden.names.has(name) && !hidden.ids.has(conv.clientId)) return conv;
-      return { ...conv, client: { email: "", profileName: "" } };
-    });
+    // D2 : aucune coordonnée personnelle ne parvient au gestionnaire.
+    return mapped.map((conv) => ({ ...conv, client: { email: "", profileName: "" } }));
   }
 
   private async monthlyTenantKeys() {
@@ -69,12 +65,31 @@ export class ChatService {
     }
     const messages = await this.chat.listMessages(conversationId);
     if (role !== "MANAGER") return messages;
-    const hidden = await this.monthlyTenantKeys();
+    const conv = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: {
+        client: { select: { email: true, profileName: true, firstName: true, lastName: true, phone: true, residenceAddress: true } },
+        establishment: { include: { owners: { include: { owner: true } } } }
+      }
+    });
+    const secrets = [
+      conv?.client.email,
+      conv?.client.profileName,
+      conv?.client.firstName && conv?.client.lastName ? `${conv.client.firstName} ${conv.client.lastName}` : null,
+      conv?.client.phone,
+      conv?.client.residenceAddress,
+      ...(conv?.establishment.owners.flatMap((link) => [
+        link.owner.email,
+        `${link.owner.firstName} ${link.owner.lastName}`.trim(),
+        link.owner.phone,
+        link.owner.address
+      ]) ?? [])
+    ].filter((value): value is string => Boolean(value && value.trim().length > 2));
     return messages.map((message) => {
-      const email = message.sender.email.trim().toLowerCase();
-      const name = (message.sender.profileName ?? "").trim().toLowerCase();
-      if (!hidden.emails.has(email) && !hidden.names.has(name)) return message;
-      return { ...message, sender: { ...message.sender, email: "", profileName: "" } };
+      const redacted = redactMessageForManager(message);
+      let body = redactPersonalText(redacted.body);
+      for (const secret of secrets) body = body.split(secret).join("[masqué]");
+      return { ...redacted, body };
     });
   }
 
