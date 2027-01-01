@@ -12,7 +12,7 @@ import { nightCount, parisTodayYmd, utcYmd } from "../../shared/parisDate.js";
 import { BOOKING_RESPONSE_MS } from "../../shared/publicCatalog.js";
 import { requirePublicSeasonalLodging } from "../../shared/publicLodging.js";
 import { prisma } from "../../infra/db.js";
-import { currentEstablishmentId } from "../../shared/establishmentContext.js";
+import { currentEstablishmentId, runWithEstablishment } from "../../shared/establishmentContext.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { renderRentalContractPdf } from "../mail/rentalContractPdf.js";
 import type { PriceProposalBody, PriceProposalDecision } from "./booking.dto.js";
@@ -164,21 +164,44 @@ export class BookingService {
     }
   }
 
-  private async agreedRentCents(booking: {
-    startDate: Date;
-    endDate: Date;
-    priceProposalStatus: string;
-    proposedPriceCents: number | null;
-  }): Promise<number | null> {
-    if (booking.priceProposalStatus === "ACCEPTED" && booking.proposedPriceCents != null) {
-      return booking.proposedPriceCents;
+  private requestDeadlinePassed(booking: { status: string; respondBy: Date | null }): boolean {
+    return booking.status === "PENDING" && Boolean(booking.respondBy && booking.respondBy.getTime() <= Date.now());
+  }
+
+  private async expireIfDeadlinePassed(id: string, booking: { status: string; respondBy: Date | null }) {
+    if (!this.requestDeadlinePassed(booking)) return false;
+    await prisma.booking.update({ where: { id }, data: { status: "EXPIRED" } });
+    return true;
+  }
+
+  private assertOpenRequest(booking: { status: string; respondBy: Date | null }) {
+    if (booking.status === "EXPIRED" || this.requestDeadlinePassed(booking)) {
+      throw new AppError("BOOKING_EXPIRED", 409);
     }
+    if (booking.status !== "PENDING") throw new AppError("NOT_A_REQUEST", 409);
+  }
+
+  private async stayPriceOnLodging(establishmentId: string, startDate: Date, endDate: Date): Promise<number | null> {
     try {
-      const pricing = await this.pricing.computeStayPricingSummary(booking.startDate, booking.endDate);
+      const pricing = await runWithEstablishment(establishmentId, () =>
+        this.pricing.computeStayPricingSummary(startDate, endDate)
+      );
       return pricing.totalCents;
     } catch {
       return null;
     }
+  }
+
+  private async freezeAgreedPrice(bookingId: string, recomputeStay: boolean) {
+    const detail = await prisma.booking.findUnique({ where: { id: bookingId } });
+    if (!detail || detail.status !== "CONFIRMED") return;
+    let cents: number | null;
+    if (!recomputeStay && detail.priceProposalStatus === "ACCEPTED" && detail.proposedPriceCents != null) {
+      cents = detail.proposedPriceCents;
+    } else {
+      cents = await this.stayPriceOnLodging(detail.establishmentId, detail.startDate, detail.endDate);
+    }
+    await prisma.booking.update({ where: { id: bookingId }, data: { agreedPriceCents: cents } });
   }
 
   private async generateContractPdf(bookingId: string) {
@@ -201,7 +224,7 @@ export class BookingService {
       startDate: detail.startDate.toISOString().slice(0, 10),
       endDate: detail.endDate.toISOString().slice(0, 10),
       guestCount: detail.guestCount,
-      agreedRentCents: await this.agreedRentCents(detail),
+      agreedRentCents: detail.agreedPriceCents,
       depositCents: lodging.depositCents,
       depositReturnDays: lodging.depositReturnDays,
       cancellationPolicy: lodging.cancellationPolicy,
@@ -211,6 +234,7 @@ export class BookingService {
   }
 
   private async afterConfirmed(bookingId: string) {
+    await this.freezeAgreedPrice(bookingId, false);
     const detail = await this.bookings.findByIdWithUser(bookingId);
     if (!detail) return;
     if (detail.user?.id) {
@@ -510,6 +534,10 @@ export class BookingService {
   async updateForAdmin(id: string, body: AdminUpdateBookingBody) {
     const existing = await this.bookings.findByIdWithUser(id);
     if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (existing.status === "EXPIRED" || existing.status === "CANCELLED") {
+      throw new AppError("BOOKING_TRANSITION", 409);
+    }
+    if (await this.expireIfDeadlinePassed(id, existing)) throw new AppError("BOOKING_EXPIRED", 409);
     const start = new Date(`${body.startDate}T00:00:00.000Z`);
     const end = new Date(`${body.endDate}T00:00:00.000Z`);
     await this.assertRangeAndAvailability(this.bookings, start, end, id);
@@ -534,6 +562,11 @@ export class BookingService {
         clearPlatformImage: !platform
       });
     });
+    const datesChanged =
+      existing.startDate.getTime() !== start.getTime() || existing.endDate.getTime() !== end.getTime();
+    if (existing.status === "CONFIRMED" && datesChanged) {
+      await this.freezeAgreedPrice(id, true);
+    }
     return { ok: true as const };
   }
 
@@ -633,16 +666,17 @@ export class BookingService {
     const updated = await this.bookings.withLodgingLock(async (bookings) => {
       const existing = await bookings.findByIdWithUser(id);
       if (!existing) throw new AppError("NOT_FOUND", 404);
-      if (body.status === "PENDING" || body.status === "CONFIRMED") {
-        await this.assertRangeAndAvailability(bookings, existing.startDate, existing.endDate, id);
+      if (existing.status === "EXPIRED") throw new AppError("BOOKING_EXPIRED", 409);
+      if (this.requestDeadlinePassed(existing)) {
+        await bookings.updateStatus(id, "EXPIRED");
+        throw new AppError("BOOKING_EXPIRED", 409);
       }
+      const allowed =
+        (existing.status === "PENDING" && (body.status === "CONFIRMED" || body.status === "CANCELLED")) ||
+        (existing.status === "CONFIRMED" && body.status === "CANCELLED");
+      if (!allowed) throw new AppError("BOOKING_TRANSITION", 409);
       if (body.status === "CONFIRMED") {
-        if (existing.status === "EXPIRED" || (existing.status === "PENDING" && existing.respondBy && existing.respondBy.getTime() <= Date.now())) {
-          if (existing.status === "PENDING") {
-            await bookings.updateStatus(id, "EXPIRED");
-          }
-          throw new AppError("BOOKING_EXPIRED", 409);
-        }
+        await this.assertRangeAndAvailability(bookings, existing.startDate, existing.endDate, id);
         if (
           existing.guestCount &&
           existing.guestCount > ((await bookings.findLodgingCapacity())?.maxGuests ?? 2) &&
@@ -713,7 +747,8 @@ export class BookingService {
   async propose(id: string, body: ProposeBookingBody) {
     const detail = await this.bookings.findByIdWithUser(id);
     if (!detail) throw new AppError("NOT_FOUND", 404);
-    if (detail.status !== "PENDING") throw new AppError("NOT_A_REQUEST", 409);
+    if (await this.expireIfDeadlinePassed(id, detail)) throw new AppError("BOOKING_EXPIRED", 409);
+    this.assertOpenRequest(detail);
     const email = detail.user?.email?.trim();
     if (!email) throw new AppError("NO_GUEST_EMAIL", 400);
 
@@ -751,8 +786,8 @@ export class BookingService {
   async proposePrice(id: string, body: PriceProposalBody) {
     const detail = await this.bookings.findByIdWithUser(id);
     if (!detail) throw new AppError("NOT_FOUND", 404);
-    if (detail.status !== "PENDING") throw new AppError("NOT_A_REQUEST", 409);
-    if (detail.respondBy && detail.respondBy.getTime() <= Date.now()) throw new AppError("BOOKING_EXPIRED", 409);
+    if (await this.expireIfDeadlinePassed(id, detail)) throw new AppError("BOOKING_EXPIRED", 409);
+    this.assertOpenRequest(detail);
     const token = makeSetupToken();
     await prisma.booking.update({
       where: { id },
@@ -781,8 +816,8 @@ export class BookingService {
   private async applyPriceDecision(id: string, accept: boolean) {
     const detail = await prisma.booking.findUnique({ where: { id } });
     if (!detail) throw new AppError("NOT_FOUND", 404);
-    if (detail.status !== "PENDING") throw new AppError("NOT_A_REQUEST", 409);
-    if (detail.respondBy && detail.respondBy.getTime() <= Date.now()) throw new AppError("BOOKING_EXPIRED", 409);
+    if (await this.expireIfDeadlinePassed(id, detail)) throw new AppError("BOOKING_EXPIRED", 409);
+    this.assertOpenRequest(detail);
     if (detail.priceProposalStatus !== "PENDING") throw new AppError("NO_PRICE_PROPOSAL", 409);
     await prisma.booking.update({
       where: { id },
@@ -813,6 +848,7 @@ export class BookingService {
     const isTenant = booking.userId === userId;
     const isOwner = booking.establishment.owners.some((link) => link.owner.userId === userId);
     if (!isTenant && !isOwner) throw new AppError("FORBIDDEN", 403);
+    if (booking.agreedPriceCents == null) await this.freezeAgreedPrice(bookingId, false);
     return this.generateContractPdf(bookingId);
   }
 

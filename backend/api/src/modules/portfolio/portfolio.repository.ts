@@ -1,6 +1,7 @@
 import type { PortfolioMedia, PrismaClient } from "@prisma/client";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import { buildMediaFolder } from "../../shared/mediaFolder.js";
+import { PUBLIC_PUBLISHED_WHERE } from "../../shared/publicCatalog.js";
 
 export interface PortfolioRepository {
   findPublishedOrdered(): Promise<PortfolioMedia[]>;
@@ -55,7 +56,7 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
       where: {
         id,
         isPublished: true,
-        establishment: { isVisible: true, publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] } }
+        establishment: PUBLIC_PUBLISHED_WHERE
       }
     });
   }

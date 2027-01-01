@@ -101,7 +101,7 @@ describe("Socket.io authentifié", () => {
         isDefault: true,
         isVisible: true,
         publicationStatus: "PUBLISHED",
-        settings: { create: { studioName: "Logement chat", equipments: [] } }
+        settings: { create: { studioName: "Logement chat", city: "Balaruc-les-Bains", equipments: [] } }
       }
     });
     const clientA = await createClient("client-sock-a@test.local");
@@ -155,7 +155,7 @@ describe("Socket.io authentifié", () => {
         isDefault: true,
         isVisible: true,
         publicationStatus: "PUBLISHED",
-        settings: { create: { studioName: "Logement admin chat", equipments: [] } }
+        settings: { create: { studioName: "Logement admin chat", city: "Balaruc-les-Bains", equipments: [] } }
       }
     });
     const client = await createClient("client-sock-admin@test.local");

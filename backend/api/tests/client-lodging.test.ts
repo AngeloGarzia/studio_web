@@ -11,7 +11,7 @@ async function seedTwoLodgings() {
       isDefault: true,
       isVisible: true,
       publicationStatus: "PUBLISHED",
-      settings: { create: { studioName: "Logement A", equipments: [] } },
+      settings: { create: { studioName: "Logement A", city: "Balaruc-les-Bains", equipments: [] } },
       dayConfigs: {
         create: {
           date: new Date("2027-07-10T00:00:00.000Z"),
@@ -29,7 +29,7 @@ async function seedTwoLodgings() {
       isDefault: false,
       isVisible: true,
       publicationStatus: "PUBLISHED",
-      settings: { create: { studioName: "Logement B", equipments: [] } },
+      settings: { create: { studioName: "Logement B", city: "Balaruc-les-Bains", equipments: [] } },
       dayConfigs: {
         create: {
           date: new Date("2027-07-10T00:00:00.000Z"),

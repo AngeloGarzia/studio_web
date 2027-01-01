@@ -287,6 +287,8 @@ export function HomePage() {
       name: string;
       rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
       summary: string;
+      summaryEn?: string;
+      descriptionEn?: string;
       city: string;
       address: string | null;
       latitude: number | null;
@@ -311,6 +313,7 @@ export function HomePage() {
   const [lodgingDescription, setLodgingDescription] = React.useState("");
   const [lodgingKind, setLodgingKind] = React.useState<"FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY" | null>(null);
   const [frenchDescriptionNotice, setFrenchDescriptionNotice] = React.useState(false);
+  const [frenchCancellationNotice, setFrenchCancellationNotice] = React.useState(false);
   const lodgingReady = typeof visitId === "string";
 
   React.useEffect(() => {
@@ -332,6 +335,7 @@ export function HomePage() {
       setLodgingDescription("");
       setLodgingKind(null);
       setFrenchDescriptionNotice(false);
+      setFrenchCancellationNotice(false);
       setLodgingFacts(null);
       setVisitId(null);
       resetPageMeta();
@@ -362,11 +366,15 @@ export function HomePage() {
         const englishDescription = lodging.descriptionEn?.trim() ?? "";
         setLodgingKind(lodging.rentalKind);
         setFrenchDescriptionNotice(english && !englishDescription);
-        setLodgingDescription(english && englishDescription ? englishDescription : lodging.description);
+        setLodgingDescription(english ? englishDescription : lodging.description);
+        const englishCancellation = lodging.cancellationPolicyEn?.trim() ?? "";
+        setFrenchCancellationNotice(english && !englishCancellation && Boolean(lodging.cancellationPolicy?.trim()));
         const cancellation =
-          english && lodging.cancellationPolicyEn?.trim()
-            ? lodging.cancellationPolicyEn
-            : lodging.cancellationPolicy;
+          english && englishCancellation
+            ? englishCancellation
+            : english
+              ? ""
+              : lodging.cancellationPolicy;
         setLodgingFacts({
           maxGuests: lodging.maxGuests,
           pmrAccessible: lodging.pmrAccessible,
@@ -1116,7 +1124,15 @@ export function HomePage() {
                   <p className="sdg-listing-card__kind">
                     {lodging.rentalKind === "UNFURNISHED_MONTHLY" ? t("home.monthlyKind") : t("home.furnishedKind")}
                   </p>
-                  {lodging.summary ? <p className="sdg-listing-card__summary">{lodging.summary}</p> : null}
+                  {(() => {
+                    const englishSummary = lodging.summaryEn?.trim() || lodging.descriptionEn?.trim() || "";
+                    if (locale === "en") {
+                      if (englishSummary) return <p className="sdg-listing-card__summary">{englishSummary}</p>;
+                      if (lodging.summary) return <p className="sdg-listing-card__summary">{t("lodging.frenchOnly")}</p>;
+                      return null;
+                    }
+                    return lodging.summary ? <p className="sdg-listing-card__summary">{lodging.summary}</p> : null;
+                  })()}
                   {catalogFacts(lodging.surfaceM2, lodging.equipments) ? (
                     <p className="sdg-listing-card__facts">{catalogFacts(lodging.surfaceM2, lodging.equipments)}</p>
                   ) : null}
@@ -1258,6 +1274,9 @@ export function HomePage() {
         </div>
         {frenchDescriptionNotice ? (
           <p className="mt-4 max-w-3xl text-sm font-semibold text-slate-800">{t("lodging.frenchOnly")}</p>
+        ) : null}
+        {frenchCancellationNotice ? (
+          <p className="mt-2 max-w-3xl text-sm font-semibold text-slate-800">{t("lodging.cancelFrenchOnly")}</p>
         ) : null}
         {lodgingDescription.trim() ? (
           <p className="mt-4 max-w-3xl text-sm leading-relaxed text-slate-700">{lodgingDescription.trim()}</p>
@@ -1665,7 +1684,7 @@ export function HomePage() {
                             {locale === "en" && f.labelEn?.trim()
                               ? f.labelEn
                               : locale === "en"
-                                ? `${f.label} (${t("lodging.frenchOnly")})`
+                                ? `${f.label} (${t("lodging.feeFrenchOnly")})`
                                 : f.label}
                           </span>
                           <span className="shrink-0 font-semibold tabular-nums">+{centsAsEuroIntegerStr(f.priceCents)} €</span>

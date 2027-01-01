@@ -630,7 +630,15 @@ export class PrismaEstablishmentRepository {
             }
           : undefined,
         orderBy: { email: "asc" },
-        select: { id: true, email: true, profileName: true, phone: true, role: true, isGuest: true }
+        select: {
+          id: true,
+          email: true,
+          profileName: true,
+          phone: true,
+          role: true,
+          isGuest: true,
+          tenantProfile: { select: { id: true } }
+        }
       }),
       this.prisma.establishment.findMany({
         where: {

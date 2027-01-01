@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { prisma } from "../src/infra/db.js";
 import { runComplianceJobs } from "../src/modules/compliance/complianceJobs.js";
@@ -18,6 +19,28 @@ import { cookieClient, httpClient, loginCookieClient } from "./http.js";
 
 function mail() {
   return new MailService(createMailSender(), new PrismaSettingsRepository(prisma));
+}
+
+function pdfText(buffer: Buffer): string {
+  const raw = buffer.toString("latin1");
+  const chunks = [raw];
+  const streams = raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g);
+  for (const match of streams) {
+    try {
+      chunks.push(inflateSync(Buffer.from(match[1] ?? "", "latin1")).toString("latin1"));
+    } catch {
+      /* flux non compressé ou déjà lu */
+    }
+  }
+  const joined = chunks.join("\n");
+  const hexDecoded = joined.replace(/<([0-9A-Fa-f]+)>/g, (_, hex: string) => {
+    try {
+      return Buffer.from(hex, "hex").toString("latin1");
+    } catch {
+      return "";
+    }
+  });
+  return `${joined}\n${hexDecoded}`;
 }
 
 async function publishReadyLodging(establishmentId: string, ownerProfileId: string) {
@@ -98,7 +121,7 @@ describe("règles métier", () => {
         rentalKind: "FURNISHED_TOURISM",
         isVisible: true,
         publicationStatus: "PUBLISHED",
-        settings: { create: { studioName: "Saisonnier L3", equipments: [] } }
+        settings: { create: { studioName: "Saisonnier L3", city: "Balaruc-les-Bains", equipments: [] } }
       }
     });
     const monthly = await prisma.establishment.create({
@@ -109,7 +132,7 @@ describe("règles métier", () => {
         isVisible: true,
         publicationStatus: "PUBLISHED",
         monthlyRentCents: 70000,
-        settings: { create: { studioName: "Mensuel L3", equipments: [] } }
+        settings: { create: { studioName: "Mensuel L3", city: "Balaruc-les-Bains", equipments: [] } }
       }
     });
     const seasonal = await httpClient().get("/api/public/establishments");
@@ -186,7 +209,7 @@ describe("règles métier", () => {
         isVisible: true,
         publicationStatus: "PUBLISHED",
         pmrAccessible: true,
-        settings: { create: { studioName: "PMR oui", equipments: [] } }
+        settings: { create: { studioName: "PMR oui", city: "Balaruc-les-Bains", equipments: [] } }
       }
     });
     await prisma.establishment.create({
@@ -196,7 +219,7 @@ describe("règles métier", () => {
         isVisible: true,
         publicationStatus: "PUBLISHED",
         pmrAccessible: false,
-        settings: { create: { studioName: "PMR non", equipments: [] } }
+        settings: { create: { studioName: "PMR non", city: "Balaruc-les-Bains", equipments: [] } }
       }
     });
     const res = await httpClient().get("/api/public/establishments?pmr=1");
@@ -498,6 +521,8 @@ describe("règles métier", () => {
     expect(notes.notes).toBeNull();
     const review = await prisma.review.findUniqueOrThrow({ where: { bookingId: booking.id } });
     expect(review.body).toBe("[avis supprimé]");
+    expect(review.status).toBe("REJECTED");
+    expect(review.rating).toBe(0);
     expect(await prisma.establishmentMember.count({ where: { userId: client.id } })).toBe(0);
     const tables = await prisma.$queryRaw<Array<{ tablename: string }>>`
       SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = 'RentalContract'
@@ -514,7 +539,7 @@ describe("règles métier", () => {
         isVisible: true,
         publicationStatus: "PUBLISHED",
         monthlyRentCents: 50000,
-        settings: { create: { studioName: "Mensuel M1", equipments: [] } }
+        settings: { create: { studioName: "Mensuel M1", city: "Balaruc-les-Bains", equipments: [] } }
       }
     });
     expect((await httpClient().get("/api/public/establishments")).body.some((row: { id: string }) => row.id === monthly.id)).toBe(false);
@@ -875,7 +900,7 @@ describe("règles métier", () => {
     const conv = await agent.get("/api/chat/conversation");
     const sent = await agent.post(`/api/chat/messages/${conv.body.id}`).send({ body: "Question sur l’arrivée." });
     expect(sent.status).toBe(200);
-    const { getTestMailOutbox } = await import("../src/infra/mail.js");
+    const { getTestMailOutbox } = await import("./testMail.js");
     expect(getTestMailOutbox().some((mail) => mail.to.some((to) => to.email === owner.owner.email))).toBe(true);
   });
 
@@ -913,12 +938,20 @@ describe("règles métier", () => {
 
   it("M3 : un bien peut basculer du saisonnier au mensuel", async () => {
     const owner = await createOwnerA();
+    await prisma.establishment.update({
+      where: { id: owner.lodging.id },
+      data: { publicationStatus: "DRAFT", isVisible: false }
+    });
     const agent = await loginCookieClient(owner.owner);
     const updated = await agent.patch(`/api/admin/establishments/${owner.lodging.id}`).send({
       rentalKind: "UNFURNISHED_MONTHLY",
       monthlyRentCents: 65000
     });
     expect(updated.status).toBe(200);
+    await prisma.establishment.update({
+      where: { id: owner.lodging.id },
+      data: { publicationStatus: "PUBLISHED", isVisible: true, description: "Mensuel M3" }
+    });
     const seasonal = await httpClient().get("/api/public/establishments");
     expect(seasonal.body.some((row: { id: string }) => row.id === owner.lodging.id)).toBe(false);
     const monthly = await httpClient().get("/api/public/monthly-establishments");
@@ -1129,7 +1162,7 @@ describe("règles métier", () => {
       email: "e2b@test.local",
       phone: "0601020304"
     });
-    const { getTestMailOutbox } = await import("../src/infra/mail.js");
+    const { getTestMailOutbox } = await import("./testMail.js");
     expect(getTestMailOutbox().some((mail) => mail.to.some((to) => to.email === owner.owner.email))).toBe(true);
   });
 
@@ -1149,7 +1182,7 @@ describe("règles métier", () => {
       proposedPriceCents: 21000,
       message: "Je peux baisser le tarif."
     });
-    const { getTestMailOutbox } = await import("../src/infra/mail.js");
+    const { getTestMailOutbox } = await import("./testMail.js");
     const notice = getTestMailOutbox().find((mail) => mail.text.includes("decision-prix"));
     expect(notice).toBeTruthy();
     const token = /token=([a-f0-9]+)/.exec(notice!.text)?.[1];
@@ -1249,4 +1282,394 @@ describe("règles métier", () => {
     const booking = await prisma.booking.findUniqueOrThrow({ where: { id: asked.body.bookingId } });
     expect(booking.status).toBe("PENDING");
   });
+
+  it("P6 : retrait puis demande de publication laisse le logement visible", async () => {
+    const owner = await createOwnerA();
+    const ownerAgent = await loginCookieClient(owner.owner);
+    const withdrawn = await ownerAgent.post(`/api/admin/establishments/${owner.lodging.id}/withdraw-request`);
+    expect(withdrawn.status).toBe(200);
+    const republish = await ownerAgent.post(`/api/admin/establishments/${owner.lodging.id}/publication-request`);
+    expect(republish.status).toBe(409);
+    expect(republish.body.error).toBe("WITHDRAWAL_PENDING");
+    const row = await prisma.establishment.findUniqueOrThrow({ where: { id: owner.lodging.id } });
+    expect(row.publicationStatus).toBe("PENDING_WITHDRAWAL");
+    expect(row.isVisible).toBe(true);
+    const catalog = await httpClient().get("/api/public/establishments");
+    expect(catalog.body.some((item: { id: string }) => item.id === owner.lodging.id)).toBe(true);
+    const asked = await httpClient().post("/api/public/booking-request").send({
+      startDate: "2027-09-01",
+      endDate: "2027-09-04",
+      name: "Invité P6 séquence",
+      email: "p6-seq@test.local",
+      phone: "0601020304"
+    });
+    expect(asked.status).toBe(200);
+    const manager = await createManagerWithLodgings({
+      email: "manager-p6-seq@test.local",
+      lodgingIds: [owner.lodging.id]
+    });
+    const managerRetry = await (await loginCookieClient(manager)).post(
+      `/api/admin/establishments/${owner.lodging.id}/publication-request`
+    );
+    expect(managerRetry.status).toBe(409);
+    const still = await prisma.establishment.findUniqueOrThrow({ where: { id: owner.lodging.id } });
+    expect(still.publicationStatus).toBe("PENDING_WITHDRAWAL");
+    expect(still.isVisible).toBe(true);
+    const admin = await createAdmin("admin-p6-seq@test.local");
+    const hide = await (await loginCookieClient(admin))
+      .patch(`/api/admin/establishments/${owner.lodging.id}`)
+      .send({ isVisible: false });
+    expect(hide.status).toBe(409);
+    expect(hide.body.error).toBe("WITHDRAWAL_REQUIRED");
+    const afterHide = await prisma.establishment.findUniqueOrThrow({ where: { id: owner.lodging.id } });
+    expect(afterHide.publicationStatus).toBe("PENDING_WITHDRAWAL");
+    expect(afterHide.isVisible).toBe(true);
+  });
+
+  it("P6 : la conversion d’un logement publié est refusée, gestionnaire compris", async () => {
+    const owner = await createOwnerA();
+    const ownerConvert = await (await loginCookieClient(owner.owner))
+      .patch(`/api/admin/establishments/${owner.lodging.id}`)
+      .send({ rentalKind: "UNFURNISHED_MONTHLY", monthlyRentCents: 65000 });
+    expect(ownerConvert.status).toBe(409);
+    expect(ownerConvert.body.error).toBe("RENTAL_KIND_LOCKED");
+    const manager = await createManagerWithLodgings({
+      email: "manager-p6-kind@test.local",
+      lodgingIds: [owner.lodging.id]
+    });
+    const managerConvert = await (await loginCookieClient(manager))
+      .patch(`/api/admin/establishments/${owner.lodging.id}`)
+      .send({ rentalKind: "UNFURNISHED_MONTHLY", monthlyRentCents: 65000 });
+    expect(managerConvert.status).toBe(409);
+    const admin = await createAdmin("admin-p6-kind@test.local");
+    const adminConvert = await (await loginCookieClient(admin))
+      .patch(`/api/admin/establishments/${owner.lodging.id}`)
+      .send({ rentalKind: "UNFURNISHED_MONTHLY", monthlyRentCents: 65000 });
+    expect(adminConvert.status).toBe(409);
+    const seasonal = await httpClient().get("/api/public/establishments");
+    expect(seasonal.body.some((row: { id: string }) => row.id === owner.lodging.id)).toBe(true);
+    const row = await prisma.establishment.findUniqueOrThrow({ where: { id: owner.lodging.id } });
+    expect(row.rentalKind).toBe("FURNISHED_TOURISM");
+  });
+
+  it("R2 : chaque transition interdite est refusée avant et après l’échéance", async () => {
+    await seedVisibleEstablishment("Logement R2 séquence");
+    const asked = await httpClient().post("/api/public/booking-request").send({
+      startDate: "2027-09-01",
+      endDate: "2027-09-04",
+      name: "Invité R2 séquence",
+      email: "r2-seq@test.local",
+      phone: "0601020304"
+    });
+    const admin = await createAdmin("admin-r2-seq@test.local");
+    const agent = await loginCookieClient(admin);
+    const id = asked.body.bookingId as string;
+    const pendingAgain = await agent.post(`/api/admin/bookings/${id}/status`).send({ status: "PENDING" });
+    expect(pendingAgain.status).toBe(409);
+    const expiredManual = await agent.post(`/api/admin/bookings/${id}/status`).send({ status: "EXPIRED" });
+    expect(expiredManual.status).toBe(409);
+    const refused = await agent.post(`/api/admin/bookings/${id}/status`).send({ status: "CANCELLED" });
+    expect(refused.status).toBe(200);
+    const confirmRefused = await agent.post(`/api/admin/bookings/${id}/status`).send({ status: "CONFIRMED" });
+    expect(confirmRefused.status).toBe(409);
+    expect((await prisma.booking.findUniqueOrThrow({ where: { id } })).status).toBe("CANCELLED");
+
+    const second = await httpClient().post("/api/public/booking-request").send({
+      startDate: "2027-09-10",
+      endDate: "2027-09-13",
+      name: "Invité R2 tardif",
+      email: "r2-late@test.local",
+      phone: "0601020304"
+    });
+    const lateId = second.body.bookingId as string;
+    await prisma.booking.update({
+      where: { id: lateId },
+      data: { respondBy: new Date(Date.now() - 1000) }
+    });
+    const lateRefuse = await agent.post(`/api/admin/bookings/${lateId}/status`).send({ status: "CANCELLED" });
+    expect(lateRefuse.status).toBe(409);
+    expect(lateRefuse.body.error).toBe("BOOKING_EXPIRED");
+    await prisma.booking.update({
+      where: { id: lateId },
+      data: { status: "PENDING", respondBy: new Date(Date.now() - 1000) }
+    });
+    const lateConfirm = await agent.post(`/api/admin/bookings/${lateId}/status`).send({ status: "CONFIRMED" });
+    expect(lateConfirm.status).toBe(409);
+    await prisma.booking.update({
+      where: { id: lateId },
+      data: { status: "EXPIRED", respondBy: new Date(Date.now() - 1000) }
+    });
+    const resurrect = await agent.post(`/api/admin/bookings/${lateId}/status`).send({ status: "PENDING" });
+    expect(resurrect.status).toBe(409);
+    const lateProposal = await agent.post(`/api/admin/bookings/${lateId}/proposal`).send({
+      proposedStart: "2027-09-11",
+      proposedEnd: "2027-09-14",
+      message: "Autres dates"
+    });
+    expect(lateProposal.status).toBe(409);
+    const latePrice = await agent.post(`/api/admin/bookings/${lateId}/price-proposal`).send({
+      proposedPriceCents: 18000,
+      message: "Tarif tardif"
+    });
+    expect(latePrice.status).toBe(409);
+    const lateDates = await agent.patch(`/api/admin/bookings/${lateId}`).send({
+      startDate: "2027-09-11",
+      endDate: "2027-09-14"
+    });
+    expect(lateDates.status).toBe(409);
+    expect((await prisma.booking.findUniqueOrThrow({ where: { id: lateId } })).status).toBe("EXPIRED");
+  });
+
+  it("R4/T5 : le prix figé reste identique dans le PDF après changement de tarifs", async () => {
+    const owner = await createOwnerA();
+    await prisma.dayConfig.createMany({
+      data: [
+        { establishmentId: owner.lodging.id, date: new Date("2027-09-01T00:00:00.000Z"), priceCents: 8000 },
+        { establishmentId: owner.lodging.id, date: new Date("2027-09-02T00:00:00.000Z"), priceCents: 8000 },
+        { establishmentId: owner.lodging.id, date: new Date("2027-09-03T00:00:00.000Z"), priceCents: 8000 },
+        { establishmentId: owner.lodging.id, date: new Date("2027-09-04T00:00:00.000Z"), priceCents: 8000 },
+        { establishmentId: owner.lodging.id, date: new Date("2027-09-05T00:00:00.000Z"), priceCents: 8000 }
+      ]
+    });
+    const asked = await httpClient().post("/api/public/booking-request").send({
+      startDate: "2027-09-01",
+      endDate: "2027-09-04",
+      name: "Invité R4 prix",
+      email: "r4-prix@test.local",
+      phone: "0601020304"
+    });
+    const admin = await createAdmin("admin-r4-prix@test.local");
+    const adminAgent = await loginCookieClient(admin);
+    await adminAgent.post(`/api/admin/establishments/${owner.lodging.id}/activate`);
+    await adminAgent.post(`/api/admin/bookings/${asked.body.bookingId}/status`).send({ status: "CONFIRMED" });
+    const frozen = await prisma.booking.findUniqueOrThrow({ where: { id: asked.body.bookingId } });
+    expect(frozen.agreedPriceCents).toBe(24000);
+    await prisma.dayConfig.updateMany({
+      where: { establishmentId: owner.lodging.id },
+      data: { priceCents: 15000 }
+    });
+    const ownerAgent = await loginCookieClient(owner.owner);
+    const firstPdf = await ownerAgent.get(`/api/bookings/${asked.body.bookingId}/contract`);
+    expect(firstPdf.status).toBe(200);
+    const firstText = pdfText(Buffer.from(firstPdf.body));
+    expect(firstText).toContain("240,00");
+    expect(firstText).not.toContain("450,00");
+    const secondPdf = await ownerAgent.get(`/api/bookings/${asked.body.bookingId}/contract`);
+    expect(pdfText(Buffer.from(secondPdf.body))).toContain("240,00");
+    const extended = await adminAgent.patch(`/api/admin/bookings/${asked.body.bookingId}`).send({
+      startDate: "2027-09-01",
+      endDate: "2027-09-06"
+    });
+    expect(extended.status).toBe(200);
+    const afterExtend = await prisma.booking.findUniqueOrThrow({ where: { id: asked.body.bookingId } });
+    expect(afterExtend.agreedPriceCents).toBe(75000);
+    const extendedPdf = await ownerAgent.get(`/api/bookings/${asked.body.bookingId}/contract`);
+    const extendedText = pdfText(Buffer.from(extendedPdf.body));
+    expect(extendedText).toContain("750,00");
+    expect(extendedText).not.toContain("240,00");
+  });
+
+  it("D2/M1 : un locataire mensuel avec compte n’apparaît pas dans l’annuaire du gestionnaire", async () => {
+    const owner = await createOwnerA();
+    await prisma.establishment.update({
+      where: { id: owner.lodging.id },
+      data: { rentalKind: "UNFURNISHED_MONTHLY", monthlyRentCents: 70000 }
+    });
+    const tenantUser = await createClient("locataire-compte@test.local");
+    await prisma.user.update({
+      where: { id: tenantUser.id },
+      data: { phone: "0699887766", profileName: "Locataire Compte" }
+    });
+    await prisma.monthlyTenant.create({
+      data: {
+        establishmentId: owner.lodging.id,
+        userId: tenantUser.id,
+        name: "Locataire Compte",
+        lastName: "Compte",
+        email: tenantUser.email,
+        phone: "0699887766"
+      }
+    });
+    const manager = await createManagerWithLodgings({
+      email: "manager-d2-compte@test.local",
+      lodgingIds: [owner.lodging.id]
+    });
+    const agent = await loginCookieClient(manager);
+    const directory = await agent.get("/api/admin/directory");
+    expect(directory.status).toBe(200);
+    const dumped = JSON.stringify(directory.body);
+    expect(dumped).not.toContain("locataire-compte@test.local");
+    expect(dumped).not.toContain("0699887766");
+    expect(directory.body.users.some((user: { email: string }) => user.email === tenantUser.email)).toBe(false);
+    expect(directory.body.owners.every((row: { email: string; phone: string }) => !row.email && !row.phone)).toBe(true);
+    const fiche = await agent.patch(`/api/admin/establishments/${owner.lodging.id}`).send({
+      tenantName: "Fuite",
+      tenantEmail: "fuite@test.local",
+      monthlyRentCents: 1
+    });
+    expect(fiche.status).toBe(403);
+    const lodging = await prisma.establishment.findUniqueOrThrow({ where: { id: owner.lodging.id } });
+    expect(lodging.tenantEmail).not.toBe("fuite@test.local");
+    expect(lodging.monthlyRentCents).toBe(70000);
+  });
+
+  it("T7 : l’admin peut marquer un abonnement payé, sans paiement en ligne", async () => {
+    const owner = await createOwnerA();
+    await prisma.ownerSubscription.create({
+      data: { ownerId: owner.ownerProfileId, year: 2028, status: "OVERDUE", reminderCount: 3 }
+    });
+    const admin = await createAdmin("admin-t7@test.local");
+    const paid = await (await loginCookieClient(admin))
+      .post(`/api/admin/owners/${owner.ownerProfileId}/subscription/paid`)
+      .send({ year: 2028 });
+    expect(paid.status).toBe(200);
+    expect(paid.body.status).toBe("PAID");
+    expect(paid.body.paymentEnabled).toBe(false);
+    await prisma.establishment.update({
+      where: { id: owner.lodging.id },
+      data: { publicationStatus: "PUBLISHED", isVisible: true }
+    });
+    await runComplianceJobs(mail(), new Date("2028-06-01T00:00:00.000Z"));
+    const lodging = await prisma.establishment.findUniqueOrThrow({ where: { id: owner.lodging.id } });
+    expect(lodging.publicationStatus).toBe("PUBLISHED");
+    const mailSource = readFileSync(resolve(process.cwd(), "src/infra/mail.ts"), "utf8");
+    expect(mailSource).not.toContain("TestMailSender");
+    expect(mailSource).not.toContain("testOutbox");
+  });
+
+  it("C4 : après suppression, aucune donnée personnelle n’est retrouvable par les routes existantes", async () => {
+    const ownerAccount = await createOwnerA();
+    await prisma.owner.update({
+      where: { id: ownerAccount.ownerProfileId },
+      data: {
+        email: "proprio-c4@test.local",
+        phone: "0611223344",
+        identityVerifiedAt: new Date(),
+        firstName: "Claire",
+        lastName: "Martin"
+      }
+    });
+    const lodgingMonthly = ownerAccount.lodging.id;
+    await prisma.establishment.update({
+      where: { id: lodgingMonthly },
+      data: { rentalKind: "UNFURNISHED_MONTHLY", monthlyRentCents: 60000 }
+    });
+    const tenantUser = await createClient("locataire-c4@test.local");
+    const tenant = await prisma.monthlyTenant.create({
+      data: {
+        establishmentId: lodgingMonthly,
+        userId: tenantUser.id,
+        name: "Luc Durand",
+        firstName: "Luc",
+        lastName: "Durand",
+        email: "locataire-c4@test.local",
+        phone: "0655443322",
+        nationality: "FR",
+        birthDate: new Date("1988-04-04T00:00:00.000Z")
+      }
+    });
+    await prisma.rentReceipt.create({
+      data: {
+        tenantId: tenant.id,
+        establishmentId: lodgingMonthly,
+        periodFrom: new Date("2027-01-01T00:00:00.000Z"),
+        periodTo: new Date("2027-01-31T00:00:00.000Z"),
+        rentCents: 60000,
+        chargesCents: 0,
+        receivedCents: 60000,
+        paymentDate: new Date("2027-01-05T00:00:00.000Z"),
+        paymentMethod: "virement",
+        place: "Balaruc-les-Bains",
+        issueDate: new Date("2027-01-05T00:00:00.000Z"),
+        bailleurName: "Claire Martin",
+        bailleurEmail: "proprio-c4@test.local",
+        logement: "Logement A",
+        sentTo: "locataire-c4@test.local"
+      }
+    });
+    const admin = await createAdmin("admin-c4-routes@test.local");
+    const adminAgent = await loginCookieClient(admin);
+    await (await loginCookieClient(tenantUser)).post("/api/me/deletion-request");
+    await adminAgent.post(`/api/admin/users/${tenantUser.id}/delete-data`);
+    await (await loginCookieClient(ownerAccount.owner)).post("/api/me/deletion-request");
+    await adminAgent.post(`/api/admin/users/${ownerAccount.owner.id}/delete-data`);
+    const directory = await adminAgent.get("/api/admin/directory");
+    const dumped = JSON.stringify(directory.body);
+    expect(dumped).not.toContain("locataire-c4@test.local");
+    expect(dumped).not.toContain("proprio-c4@test.local");
+    expect(dumped).not.toContain("0655443322");
+    expect(dumped).not.toContain("0611223344");
+    expect(dumped).not.toContain("Luc Durand");
+    expect(dumped).not.toContain("Claire");
+    const file = await adminAgent.get(`/api/admin/establishments/${lodgingMonthly}/tenants/${tenant.id}`);
+    expect(JSON.stringify(file.body)).not.toContain("locataire-c4@test.local");
+    expect(JSON.stringify(file.body)).not.toContain("0655443322");
+    const receipt = await prisma.rentReceipt.findFirstOrThrow({ where: { tenantId: tenant.id } });
+    expect(receipt.sentTo).toBe("");
+    expect(receipt.bailleurEmail).toBe("");
+    const ownerRow = await prisma.owner.findUniqueOrThrow({ where: { id: ownerAccount.ownerProfileId } });
+    expect(ownerRow.identityVerifiedAt).toBeNull();
+    expect(ownerRow.email).toBeNull();
+  });
+
+  it("L2 : un publié hors liste ou sans commune disparaît du catalogue, le bootstrap ne publie pas", async () => {
+    const paris = await prisma.establishment.create({
+      data: {
+        name: "Paris L2",
+        slug: "paris-l2",
+        isVisible: true,
+        publicationStatus: "PUBLISHED",
+        isDefault: true,
+        settings: { create: { studioName: "Paris L2", city: "Paris", equipments: [] } }
+      }
+    });
+    const noCity = await prisma.establishment.create({
+      data: {
+        name: "Sans commune L2",
+        slug: "sans-commune-l2",
+        isVisible: true,
+        publicationStatus: "PUBLISHED",
+        settings: { create: { studioName: "Sans commune L2", equipments: [] } }
+      }
+    });
+    const catalog = await httpClient().get("/api/public/establishments");
+    expect(catalog.body.some((row: { id: string }) => row.id === paris.id)).toBe(false);
+    expect(catalog.body.some((row: { id: string }) => row.id === noCity.id)).toBe(false);
+    const fiche = await httpClient().get("/api/public/establishments/by-slug/paris-l2");
+    expect(fiche.status).toBe(404);
+    const { ensureAdmin } = await import("../src/bootstrap/ensureAdmin.js");
+    await prisma.establishment.deleteMany();
+    await ensureAdmin(prisma);
+    const boot = await prisma.establishment.findFirstOrThrow();
+    expect(boot.publicationStatus).toBe("DRAFT");
+    expect(boot.isVisible).toBe(false);
+    const afterBoot = await httpClient().get("/api/public/establishments");
+    expect(afterBoot.body).toEqual([]);
+  });
+
+  it("E3/E1 : résumé anglais, annulation signalée, libellé anglais admin, plus de lien contrat admin", async () => {
+    const owner = await createOwnerA();
+    await prisma.establishment.update({
+      where: { id: owner.lodging.id },
+      data: {
+        description: "Studio meublé avec vue.",
+        descriptionEn: "Furnished studio with a sea view.",
+        cancellationPolicy: "Annulation 7 jours avant."
+      }
+    });
+    const catalog = await httpClient().get("/api/public/establishments");
+    const card = catalog.body.find((row: { id: string }) => row.id === owner.lodging.id);
+    expect(card.summaryEn).toContain("Furnished studio");
+    const home = readFileSync(resolve(process.cwd(), "../../frontend/web/src/pages/HomePage.tsx"), "utf8");
+    const adminFees = readFileSync(resolve(process.cwd(), "../../frontend/web/src/pages/admin/AdminSettingsPage.tsx"), "utf8");
+    const adminCalendar = readFileSync(resolve(process.cwd(), "../../frontend/web/src/pages/admin/AdminCalendarPage.tsx"), "utf8");
+    const catalogI18n = readFileSync(resolve(process.cwd(), "../../frontend/web/src/lib/i18n.ts"), "utf8");
+    expect(home).toContain("summaryEn");
+    expect(home).toContain('t("lodging.cancelFrenchOnly")');
+    expect(adminFees).toContain("Libellé anglais");
+    expect(adminCalendar).not.toContain("Télécharger le contrat");
+    expect(catalogI18n).not.toContain("Inscris ton logement");
+    expect(catalogI18n).not.toMatch(/\bton logement\b/);
+  });
 });
+

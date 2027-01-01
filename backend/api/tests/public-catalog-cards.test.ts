@@ -51,6 +51,7 @@ describe("catalogue public des cartes", () => {
         settings: {
           create: {
             studioName: "Appartement au mois",
+            city: "Balaruc-les-Bains",
             surfaceM2: 42,
             equipments: ["Cave"]
           }
@@ -65,7 +66,7 @@ describe("catalogue public des cartes", () => {
         rentalKind: "FURNISHED_TOURISM",
         isVisible: true,
         publicationStatus: "PUBLISHED",
-        settings: { create: { studioName: "Sans tarif", equipments: [] } }
+        settings: { create: { studioName: "Sans tarif", city: "Balaruc-les-Bains", equipments: [] } }
       }
     });
 
