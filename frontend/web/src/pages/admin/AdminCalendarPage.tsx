@@ -2513,13 +2513,6 @@ export function AdminCalendarPage() {
                         src={apiUrl(`/api/admin/bookings/${bookingModalId}/platform-image`)}
                       />
                     ) : null}
-                    {bookingModalData.booking.status === "CONFIRMED" ? (
-                      <div className="mt-2">
-                        <a className="font-semibold text-water-700 underline" href={api.bookingContractUrl(bookingModalData.booking.id)}>
-                          Télécharger le contrat
-                        </a>
-                      </div>
-                    ) : null}
                     {bookingModalData.booking.notes ? (
                       <div className="mt-2">
                         <div className="text-xs font-extrabold text-slate-700">Message</div>

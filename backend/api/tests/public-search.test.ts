@@ -123,6 +123,10 @@ describe("recherche publique et fiches logement", () => {
       where: { id: row.id },
       data: { publicationStatus: "PUBLISHED", isVisible: true }
     });
+    await prisma.siteSettings.update({
+      where: { establishmentId: row.id },
+      data: { city: "Balaruc-les-Bains" }
+    });
 
     const detail = await httpClient().get("/api/public/establishments/by-slug/villa-des-pins");
     expect(detail.status).toBe(200);

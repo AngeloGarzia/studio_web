@@ -141,9 +141,9 @@ export class EstablishmentService {
         id: link.owner.id,
         firstName: link.owner.firstName,
         lastName: link.owner.lastName,
-        email: link.owner.email,
-        phone: link.owner.phone,
-        address: link.owner.address,
+        email: role === "MANAGER" ? null : link.owner.email,
+        phone: role === "MANAGER" ? null : link.owner.phone,
+        address: role === "MANAGER" ? null : link.owner.address,
         isCompany: link.owner.isCompany,
         companyName: link.owner.companyName,
         hasSignature: signed.has(link.owner.id)
@@ -157,6 +157,7 @@ export class EstablishmentService {
       descriptionEn: row.descriptionEn,
       cancellationPolicyEn: row.cancellationPolicyEn,
       summary: summarizeDescription(row.description),
+      summaryEn: row.descriptionEn?.trim() ? summarizeDescription(row.descriptionEn) : "",
       coverMediaId: row.coverMediaId,
       coverUrl: (() => {
         const chosen = row.coverMedia?.isPublished && row.coverMedia.type === "image" ? row.coverMedia.id : null;
@@ -306,6 +307,7 @@ export class EstablishmentService {
       name: row.name,
       rentalKind: row.rentalKind,
       summary: summarizeDescription(row.description),
+      summaryEn: row.descriptionEn?.trim() ? summarizeDescription(row.descriptionEn) : "",
       city: row.settings?.city?.trim() ?? "",
       address: row.settings?.address?.trim() || null,
       latitude: row.settings?.latitude ?? null,
@@ -398,8 +400,8 @@ export class EstablishmentService {
       id: owner.id,
       firstName: owner.firstName,
       lastName: owner.lastName,
-      email: owner.email,
-      phone: owner.phone,
+      email: role === "MANAGER" ? null : owner.email,
+      phone: role === "MANAGER" ? null : owner.phone,
       establishments: owner.establishments.map((link) => ({
         id: link.establishment.id,
         name: link.establishment.name
@@ -440,20 +442,33 @@ export class EstablishmentService {
       role === "ADMIN" ? this.establishments.listManagers() : Promise.resolve([])
     ]);
     const visibleTenants = role === "MANAGER" ? [] : tenants;
+    const tenantUserIds = new Set(tenants.map((tenant) => tenant.user?.id).filter(Boolean));
+    const tenantEmails = new Set(
+      tenants.map((tenant) => tenant.email?.trim().toLowerCase()).filter((email): email is string => Boolean(email))
+    );
+    const visibleUsers =
+      role === "MANAGER"
+        ? users.filter(
+            (user) =>
+              !tenantUserIds.has(user.id) &&
+              !tenantEmails.has(user.email.trim().toLowerCase()) &&
+              !user.tenantProfile
+          )
+        : users;
     const signed = new Set(signedRows.map((row) => row.id));
     return {
       owners: owners.map((owner) => ({
         id: owner.id,
         firstName: owner.firstName,
         lastName: owner.lastName,
-        email: owner.email ?? "",
-        phone: owner.phone ?? "",
-        address: owner.address ?? "",
+        email: role === "MANAGER" ? "" : (owner.email ?? ""),
+        phone: role === "MANAGER" ? "" : (owner.phone ?? ""),
+        address: role === "MANAGER" ? "" : (owner.address ?? ""),
         isCompany: owner.isCompany,
         companyName: owner.companyName ?? "",
         establishments: owner.establishments.map((link) => ({ id: link.establishment.id, name: link.establishment.name })),
         hasSignature: signed.has(owner.id),
-        user: accountView(owner.user)
+        user: role === "MANAGER" ? null : accountView(owner.user)
       })),
       tenants: visibleTenants.map((tenant) => ({
         id: tenant.id,
@@ -470,7 +485,7 @@ export class EstablishmentService {
         leaseStart: ymdUtc(tenant.leaseStart ?? tenant.createdAt),
         user: accountView(tenant.user)
       })),
-      users: users.map((user) => ({
+      users: visibleUsers.map((user) => ({
         id: user.id,
         email: user.email,
         profileName: user.profileName ?? "",
@@ -859,9 +874,28 @@ export class EstablishmentService {
   async update(userId: string, role: AppRole, establishmentId: string, body: UpdateEstablishmentBody) {
     const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!existing) throw new AppError("FORBIDDEN", 403);
+    if (body.rentalKind && body.rentalKind !== existing.rentalKind) {
+      if (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL") {
+        throw new AppError(
+          "RENTAL_KIND_LOCKED",
+          409,
+          "Un logement publié ne peut pas changer de type de location sans retrait validé par l’admin."
+        );
+      }
+    }
     if (body.rentalKind === "FURNISHED_TOURISM" && existing.rentalKind !== "FURNISHED_TOURISM") {
       const tenants = await this.establishments.countTenants(establishmentId);
       if (tenants > 0) throw new AppError("HAS_TENANTS", 409);
+    }
+    if (role === "MANAGER") {
+      if (
+        body.tenantName !== undefined ||
+        body.tenantEmail !== undefined ||
+        body.monthlyRentCents !== undefined ||
+        body.monthlyChargesCents !== undefined
+      ) {
+        throw new AppError("FORBIDDEN", 403);
+      }
     }
     const coverMediaId = body.coverMediaId;
     if (coverMediaId) {
@@ -869,6 +903,16 @@ export class EstablishmentService {
       if (!image) throw new AppError("COVER_NOT_FOUND", 400);
     }
     if (body.isVisible !== undefined && role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    if (
+      body.isVisible === false &&
+      (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL")
+    ) {
+      throw new AppError(
+        "WITHDRAWAL_REQUIRED",
+        409,
+        "Un logement publié ne peut devenir invisible qu’après validation du retrait par l’admin."
+      );
+    }
     let city = body.city;
     if (body.city !== undefined) {
       const trimmed = body.city.trim();
@@ -938,6 +982,13 @@ export class EstablishmentService {
     const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!existing) throw new AppError("NOT_FOUND", 404);
     if (existing.publicationStatus === "PUBLISHED") throw new AppError("ALREADY_PUBLISHED", 409);
+    if (existing.publicationStatus === "PENDING_WITHDRAWAL") {
+      throw new AppError(
+        "WITHDRAWAL_PENDING",
+        409,
+        "Ce logement est en attente de retrait. Il reste visible et réservable jusqu’à la décision de l’admin."
+      );
+    }
     await this.establishments.updateForAdmin(establishmentId, { publicationStatus: "PENDING_REVIEW", isVisible: false });
     return { ok: true as const, publicationStatus: "PENDING_REVIEW" as const };
   }

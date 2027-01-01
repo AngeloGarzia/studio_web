@@ -138,5 +138,13 @@ export function createComplianceRouter(service: ComplianceService): Router {
     requireAdmin,
     asyncHandler(async (req: AuthedRequest, res) => res.json(await service.ownerSubscription(req.auth!.sub, req.auth!.role)))
   );
+  r.post(
+    "/admin/owners/:id/subscription/paid",
+    requireSuperAdmin,
+    asyncHandler(async (req: AuthedRequest, res) => {
+      const year = typeof req.body?.year === "number" ? req.body.year : undefined;
+      return res.json(await service.markSubscriptionPaid(req.auth!.role, routeParam(req, "id"), year));
+    })
+  );
   return r;
 }

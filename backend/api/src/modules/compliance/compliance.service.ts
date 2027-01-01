@@ -151,11 +151,11 @@ export class ComplianceService {
       });
       await tx.review.updateMany({
         where: { authorId: userId },
-        data: { body: "[avis supprimé]", ownerReply: null }
+        data: { body: "[avis supprimé]", ownerReply: null, rating: 0, status: "REJECTED" }
       });
       await tx.booking.updateMany({
         where: { userId },
-        data: { notes: null }
+        data: { notes: null, equipment: null }
       });
       await tx.establishmentMember.deleteMany({ where: { userId } });
       const owners = await tx.owner.findMany({ where: { userId }, select: { id: true } });
@@ -168,27 +168,67 @@ export class ComplianceService {
             phone: null,
             address: null,
             firstName: "",
-            lastName: "Propriétaire supprimé",
+            lastName: "—",
             signaturePng: null,
-            companyName: null
+            companyName: null,
+            identityVerifiedAt: null,
+            isCompany: false
           }
         });
+        await tx.quittance.updateMany({
+          where: { owners: { some: { ownerId: owner.id } } },
+          data: { bailleurName: "", bailleurAddress: "", bailleurPhone: "", bailleurEmail: "" }
+        });
+        await tx.rentReceipt.updateMany({
+          where: { establishment: { owners: { some: { ownerId: owner.id } } } },
+          data: { bailleurName: "", bailleurAddress: "", bailleurPhone: "", bailleurEmail: "" }
+        });
       }
-      await tx.monthlyTenant.updateMany({
-        where: { userId },
-        data: {
-          userId: null,
-          email: null,
-          phone: null,
-          birthDate: null,
-          nationality: null,
-          visaNumber: null,
-          formerAddress: null,
-          name: "Locataire supprimé",
-          firstName: "",
-          lastName: "supprimé"
-        }
-      });
+      const tenants = await tx.monthlyTenant.findMany({ where: { userId }, select: { id: true } });
+      for (const tenant of tenants) {
+        await tx.monthlyTenant.update({
+          where: { id: tenant.id },
+          data: {
+            userId: null,
+            email: null,
+            phone: null,
+            birthDate: null,
+            nationality: null,
+            visaNumber: null,
+            formerAddress: null,
+            name: "—",
+            firstName: "",
+            lastName: "—"
+          }
+        });
+        await tx.rentReceipt.updateMany({
+          where: { tenantId: tenant.id },
+          data: {
+            sentTo: "",
+            bailleurName: "",
+            bailleurAddress: "",
+            bailleurPhone: "",
+            bailleurEmail: "",
+            place: ""
+          }
+        });
+        await tx.quittance.updateMany({
+          where: { tenants: { some: { tenantId: tenant.id } } },
+          data: {
+            tenantName: "",
+            sentTo: "",
+            bailleurName: "",
+            bailleurAddress: "",
+            bailleurPhone: "",
+            bailleurEmail: "",
+            place: ""
+          }
+        });
+        await tx.chargeRegularization.updateMany({
+          where: { tenantId: tenant.id },
+          data: { notes: "" }
+        });
+      }
       await tx.user.update({
         where: { id: userId },
         data: {
@@ -304,5 +344,17 @@ export class ComplianceService {
       update: {}
     });
     return { year: row.year, status: row.status, freeIn2027: true, paymentEnabled: false };
+  }
+
+  async markSubscriptionPaid(role: AppRole, ownerId: string, year = new Date().getFullYear()) {
+    if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    const owner = await prisma.owner.findUnique({ where: { id: ownerId } });
+    if (!owner) throw new AppError("NOT_FOUND", 404);
+    const row = await prisma.ownerSubscription.upsert({
+      where: { ownerId_year: { ownerId, year } },
+      create: { ownerId, year, status: "PAID", reminderCount: 0, reminderAt: null },
+      update: { status: "PAID", reminderCount: 0, reminderAt: null }
+    });
+    return { year: row.year, status: row.status, paymentEnabled: false };
   }
 }

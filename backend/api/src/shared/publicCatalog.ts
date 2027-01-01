@@ -1,9 +1,17 @@
+import { L2_COMMUNES } from "./communes.js";
+
 /** Logement visible dans la vitrine : publié, ou en attente de retrait validé par l’admin. */
 export const PUBLIC_PUBLICATION_STATUSES = ["PUBLISHED", "PENDING_WITHDRAWAL"] as const;
 
+/** Commune renseignée et dans la liste L2. Un publié hors périmètre n’apparaît plus. */
+export const PUBLIC_L2_CITY_WHERE = {
+  settings: { city: { in: [...L2_COMMUNES] } }
+};
+
 export const PUBLIC_PUBLISHED_WHERE = {
   isVisible: true,
-  publicationStatus: { in: [...PUBLIC_PUBLICATION_STATUSES] }
+  publicationStatus: { in: [...PUBLIC_PUBLICATION_STATUSES] },
+  ...PUBLIC_L2_CITY_WHERE
 };
 
 export const PUBLIC_SEASONAL_WHERE = {

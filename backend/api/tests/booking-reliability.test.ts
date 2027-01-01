@@ -123,18 +123,20 @@ describe("fiabilité des réservations", () => {
     expect(first.status).toBe(200);
 
     const booking = await prisma.booking.findFirstOrThrow();
-    await prisma.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED" } });
-
-    const second = await httpClient()
-      .post("/api/public/booking-request")
-      .send(publicBody("status-b@test.local"));
-    expect(second.status).toBe(200);
+    await prisma.calendarBlock.create({
+      data: {
+        establishmentId: booking.establishmentId,
+        startDate: booking.startDate,
+        endDate: booking.endDate
+      }
+    });
 
     const admin = await createAdmin("admin-status@test.local");
     const agent = await loginCookieClient(admin);
-    const revived = await agent.post(`/api/admin/bookings/${booking.id}/status`).send({ status: "CONFIRMED" });
-    expect(revived.status).toBe(409);
-    expect(revived.body).toEqual({ error: "DATES_UNAVAILABLE" });
+    const overlap = await agent.post(`/api/admin/bookings/${booking.id}/status`).send({ status: "CONFIRMED" });
+    expect(overlap.status).toBe(409);
+    expect(overlap.body).toEqual({ error: "DATES_UNAVAILABLE" });
+    expect((await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } })).status).toBe("PENDING");
   });
 
   it("une nuit sans tarif n’est plus comptée à 0 €", async () => {

@@ -45,7 +45,7 @@ function formFromSettings(prev: SettingsForm, s: AdminSettings): SettingsForm {
   };
 }
 
-type AncillaryFeeRow = { id: string; label: string; priceCents: number; sortOrder: number; active: boolean };
+type AncillaryFeeRow = { id: string; label: string; labelEn?: string; priceCents: number; sortOrder: number; active: boolean };
 
 type RentalKind = "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
 
@@ -159,6 +159,7 @@ function euroInputToCents(raw: string): number | null {
 
 function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: () => void }) {
   const [label, setLabel] = React.useState(row.label);
+  const [labelEn, setLabelEn] = React.useState(row.labelEn ?? "");
   const [euros, setEuros] = React.useState(String(Math.round(row.priceCents) / 100));
   const [sortOrder, setSortOrder] = React.useState(String(row.sortOrder));
   const [active, setActive] = React.useState(row.active);
@@ -166,6 +167,7 @@ function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: 
 
   React.useEffect(() => {
     setLabel(row.label);
+    setLabelEn(row.labelEn ?? "");
     setEuros(String(Math.round(row.priceCents) / 100));
     setSortOrder(String(row.sortOrder));
     setActive(row.active);
@@ -185,6 +187,7 @@ function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: 
     try {
       await api.adminUpdateAncillaryFee(row.id, {
         label: label.trim(),
+        labelEn: labelEn.trim(),
         priceCents: cents,
         sortOrder: Number.parseInt(sortOrder, 10) || 0,
         active
@@ -212,6 +215,10 @@ function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: 
         <div className="md:col-span-5">
           <label className="sdg-label">Libellé</label>
           <input className="sdg-input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex. Ménage fin de séjour" />
+        </div>
+        <div className="md:col-span-5">
+          <label className="sdg-label">Libellé anglais</label>
+          <input className="sdg-input" value={labelEn} onChange={(e) => setLabelEn(e.target.value)} placeholder="Ex. End-of-stay cleaning" />
         </div>
         <div className="md:col-span-2">
           <label className="sdg-label">Montant (€)</label>
@@ -269,6 +276,7 @@ export function AdminSettingsPage() {
   const [ancillaryFees, setAncillaryFees] = React.useState<AncillaryFeeRow[]>([]);
   const [ancillaryStatus, setAncillaryStatus] = React.useState<string | null>(null);
   const [newAncLabel, setNewAncLabel] = React.useState("");
+  const [newAncLabelEn, setNewAncLabelEn] = React.useState("");
   const [newAncEuro, setNewAncEuro] = React.useState("");
   const [newAncSort, setNewAncSort] = React.useState("0");
 
@@ -717,6 +725,15 @@ export function AdminSettingsPage() {
                 placeholder="Ex. Ménage fin de séjour"
               />
             </div>
+            <div className="md:col-span-6">
+              <label className="sdg-label">Libellé anglais</label>
+              <input
+                className="sdg-input"
+                value={newAncLabelEn}
+                onChange={(e) => setNewAncLabelEn(e.target.value)}
+                placeholder="Ex. End-of-stay cleaning"
+              />
+            </div>
             <div className="md:col-span-3">
               <label className="sdg-label">Montant (€)</label>
               <input className="sdg-input" value={newAncEuro} onChange={(e) => setNewAncEuro(e.target.value)} inputMode="decimal" placeholder="50" />
@@ -743,11 +760,13 @@ export function AdminSettingsPage() {
                   try {
                     await api.adminCreateAncillaryFee({
                       label: newAncLabel.trim(),
+                      labelEn: newAncLabelEn.trim(),
                       priceCents: cents,
                       sortOrder: Number.parseInt(newAncSort, 10) || 0,
                       active: true
                     });
                     setNewAncLabel("");
+                    setNewAncLabelEn("");
                     setNewAncEuro("");
                     setNewAncSort("0");
                     await reloadAncillaryFees();

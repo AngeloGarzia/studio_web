@@ -395,6 +395,8 @@ export const api = {
         name: string;
         rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
         summary: string;
+        summaryEn?: string;
+        descriptionEn?: string;
         city: string;
         address: string | null;
         latitude: number | null;
@@ -417,6 +419,8 @@ export const api = {
         name: string;
         rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
         summary: string;
+        summaryEn?: string;
+        descriptionEn?: string;
         city: string;
         address: string | null;
         latitude: number | null;
@@ -653,14 +657,14 @@ export const api = {
   adminSaveSettings: (payload: AdminSettingsPayload) => request("/admin/settings", { method: "PUT", body: JSON.stringify(payload) }),
 
   adminAncillaryFees: () =>
-    request<Array<{ id: string; label: string; priceCents: number; sortOrder: number; active: boolean; createdAt: string; updatedAt: string }>>(
+    request<Array<{ id: string; label: string; labelEn?: string; priceCents: number; sortOrder: number; active: boolean; createdAt: string; updatedAt: string }>>(
       "/admin/ancillary-fees"
     ),
-  adminCreateAncillaryFee: (payload: { label: string; priceCents: number; active?: boolean; sortOrder?: number }) =>
+  adminCreateAncillaryFee: (payload: { label: string; labelEn?: string; priceCents: number; active?: boolean; sortOrder?: number }) =>
     request("/admin/ancillary-fees", { method: "POST", body: JSON.stringify(payload) }),
   adminUpdateAncillaryFee: (
     id: string,
-    payload: Partial<{ label: string; priceCents: number; active: boolean; sortOrder: number }>
+    payload: Partial<{ label: string; labelEn: string; priceCents: number; active: boolean; sortOrder: number }>
   ) => request(`/admin/ancillary-fees/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminDeleteAncillaryFee: (id: string) => request(`/admin/ancillary-fees/${id}`, { method: "DELETE" }),
 
