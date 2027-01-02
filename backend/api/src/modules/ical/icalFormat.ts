@@ -10,7 +10,7 @@ const MAX_SPAN_MS = 366 * DAY;
 const MAX_OCCURRENCES = 400;
 
 export type IcalWarning = "ICAL_RRULE_PARTIAL" | "ICAL_SPAN_CAPPED";
-export type IcalEvent = { uid: string; start: Date; end: Date; generic: boolean; ours?: boolean };
+export type IcalEvent = { uid: string; start: Date; end: Date; generic: boolean; ours?: boolean; source?: string };
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export const parisDay = (now: Date) => new Date(`${parisTodayYmd(now)}T00:00:00Z`).getTime();
@@ -158,7 +158,7 @@ export function parseIcal(text: string, now = new Date(), warnings = new Set<Ica
       }
       if (f - from > MAX_SPAN_MS) from = f - MAX_SPAN_MS;
       const uid = hash(key);
-      events.set(uid, { uid, start: new Date(from), end: new Date(f), generic, ours });
+      events.set(uid, { uid, start: new Date(from), end: new Date(f), generic, ours, ...(ours ? { source: uidRaw } : {}) });
       if (events.size > MAX_EVENTS) throw new IcalError("ICAL_TOO_LARGE");
     };
     if (e["RECURRENCE-ID"]) add(`${uidRaw}|${parseDate(e["RECURRENCE-ID"])}`, start);

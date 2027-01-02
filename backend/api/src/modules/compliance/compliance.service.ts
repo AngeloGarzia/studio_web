@@ -1,6 +1,7 @@
 import { CLEARED_UNPAID, initialSubscriptionStatus, LAST_FREE_YEAR, restoreHidden, subscriptionYear } from "../../shared/subscription.js";
 import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { authQuotaKey } from "../../shared/accountLinks.js";
+import { codeQuotaKey } from "../../shared/emailProof.js";
 import { prisma } from "../../infra/db.js";
 import { AppError } from "../../shared/http.js";
 import type { AppRole } from "../../shared/roles.js";
@@ -168,7 +169,7 @@ export class ComplianceService {
     if (!user) throw new AppError("NOT_FOUND", 404);
     await prisma.$transaction(async (tx) => {
       await tx.emailProof.deleteMany({ where: { email: user.email.trim().toLowerCase() } });
-      await tx.authMailQuota.deleteMany({ where: { key: authQuotaKey(user.email) } });
+      await tx.authMailQuota.deleteMany({ where: { key: { in: [authQuotaKey(user.email), codeQuotaKey(user.email)] } } });
       await tx.mailOutbox.deleteMany({ where: { toEmail: user.email.trim().toLowerCase() } });
       await tx.message.updateMany({
         where: { senderId: userId },

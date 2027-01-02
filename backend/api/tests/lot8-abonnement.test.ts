@@ -77,19 +77,19 @@ describe("lot8 PAID", () => {
     for (const r of rows) expect(await row(r.id)).toMatchObject({ publicationStatus: r.publicationStatus, isVisible: false });
   });
 
-  it("retrait validé, modération ou nouvelle demande pendant l’impayé : PAID ne republie pas", async () => {
+  it("retrait et nouvelle demande refusés pendant l’impayé ; après modération PAID ne republie pas", async () => {
     const s = await setup();
     const a = await s.extra({ publicationStatus: "PUBLISHED", isVisible: true });
     const b = await s.extra({ publicationStatus: "PUBLISHED", isVisible: true });
     await s.exhaust();
-    expect((await s.admin.post(`/api/admin/establishments/${s.id}/withdraw`)).status).toBe(200);
+    expect((await s.admin.post(`/api/admin/establishments/${s.id}/withdraw`)).status).toBe(409);
     const report = await prisma.listingReport.create({ data: { establishmentId: a.id, reason: "x", ownerContactedAt: new Date() } });
     expect((await s.admin.post(`/api/admin/listing-reports/${report.id}/hide`)).status).toBe(200);
-    expect((await s.admin.post(`/api/admin/establishments/${b.id}/publication-request`)).status).toBe(200);
+    expect((await s.admin.post(`/api/admin/establishments/${b.id}/publication-request`)).status).toBe(409);
     await s.pay();
-    expect((await row(s.id)).publicationStatus).toBe("HIDDEN");
+    expect((await row(s.id)).publicationStatus).toBe("PUBLISHED");
     expect((await row(a.id)).publicationStatus).toBe("HIDDEN");
-    expect((await row(b.id)).publicationStatus).toBe("PENDING_REVIEW");
+    expect((await row(b.id)).publicationStatus).toBe("PUBLISHED");
   });
 
   it("P1 : sans propriétaire vérifié, PAID ne republie pas", async () => {

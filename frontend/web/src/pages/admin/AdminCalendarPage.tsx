@@ -20,7 +20,7 @@ import {
 
 function calendarError(e: unknown, fallback = "Erreur"): string {
   const parsed = readApiError(e);
-  if (parsed.code === "ICAL_BLOCK" && parsed.message) return parsed.message;
+  if ((parsed.code === "ICAL_BLOCK" || parsed.code === "ESTABLISHMENT_ARCHIVED") && parsed.message) return parsed.message;
   return parsed.code || parsed.message || fallback;
 }
 import { DateField } from "../../lib/dateField";
@@ -223,6 +223,7 @@ function countInclusiveWallDays(fromYmd: string, toYmd: string): number {
 }
 
 function addBookingError(code: string): string {
+  if (code === "ESTABLISHMENT_ARCHIVED") return "Ce logement est archivé. Désarchivez-le d’abord.";
   if (code === "DATES_UNAVAILABLE") return "Ces dates ne sont pas libres.";
   if (code === "PAST_DATES") return "Les dates passées ne peuvent pas être demandées.";
   if (code === "MIN_NIGHTS") return "Ce séjour est plus court que la durée minimale du logement.";

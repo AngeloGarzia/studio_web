@@ -14,7 +14,11 @@ export function sniffMediaType(b: Buffer): string | null {
   if (b.length >= 4 && b.readUInt32BE(0) === 0x1a45dfa3) return "video/webm";
   if (text(4, 8) === "ftyp") {
     const brand = text(8, 12);
-    if (/^(heic|heix|mif1|msf1|avif|avis)/.test(brand)) return null;
+    // Images HEIF/AVIF/CR3 : la marque peut aussi figurer parmi les marques compatibles.
+    const box = Math.min(b.readUInt32BE(0), b.length, 256);
+    for (let i = 8; i + 4 <= Math.max(box, 12); i += i === 8 ? 8 : 4) {
+      if (/^(hei[cmsx]|hev[cmsx]|mi[af]1|msf1|avi[fs]|crx )/.test(text(i, i + 4))) return null;
+    }
     return brand === "qt  " ? "video/quicktime" : "video/mp4";
   }
   if (["moov", "mdat", "wide", "free"].includes(text(4, 8))) return "video/quicktime";

@@ -18,6 +18,9 @@ const EnvSchema = z.object({
   SUBSCRIPTION_AMOUNT_CENTS: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().positive().optional()),
   SUBSCRIPTION_PAYMENT_METHOD: z.preprocess((v) => (typeof v === "string" ? v.trim() || undefined : v), z.string().max(500).optional()),
 
+  /** P3 : fermé aux propriétaires tant que le propriétaire du site n’a pas validé un essai réel. */
+  ICAL_ENABLED: z.preprocess((v) => v === "true", z.boolean()),
+
   ADMIN_EMAIL: z.string().email(),
   ADMIN_PASSWORD: z.string().min(8),
 

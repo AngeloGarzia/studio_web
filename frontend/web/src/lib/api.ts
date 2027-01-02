@@ -421,14 +421,14 @@ async function requestDirectory(pages = 1, q = ""): Promise<DirectoryPayload> {
   return all;
 }
 
-export type IcalFeed = { id: string; provider: string; lastSyncAt: string | null; lastAttemptAt: string | null; lastError: string | null; blocks: number };
+export type IcalFeed = { id: string; provider: string; lastSyncAt: string | null; lastAttemptAt: string | null; lastError: string | null; blocks: number; release?: { id: string; nights: number; ranges: Array<{ startDate: string; endDate: string }> } | null };
 export type IcalConflict = { id: string; provider: string; lodgingName: string; startDate: string; endDate: string; bookingStart: string; bookingEnd: string };
-export type IcalOverview = { feeds: IcalFeed[]; exportCreatedAt: string | null; conflicts: IcalConflict[] };
+export type IcalOverview = { enabled?: boolean; trial?: boolean; feeds: IcalFeed[]; exportCreatedAt: string | null; conflicts: IcalConflict[] };
 
 export const api = {
   adminIcal: () => request<IcalOverview>("/admin/ical"),
   adminAddIcalFeed: (url: string) => request<IcalFeed>("/admin/ical/feeds", { method: "POST", body: JSON.stringify({ url }) }),
-  adminSyncIcalFeed: (id: string, acceptRelease?: boolean) => request<IcalFeed>(`/admin/ical/feeds/${id}/sync`, { method: "POST", ...(acceptRelease ? { body: JSON.stringify({ acceptRelease }) } : {}) }),
+  adminSyncIcalFeed: (id: string, acceptRelease?: string) => request<IcalFeed>(`/admin/ical/feeds/${id}/sync`, { method: "POST", ...(acceptRelease ? { body: JSON.stringify({ acceptRelease }) } : {}) }),
   adminSubscriptionReminders: () => request<{ active: boolean; amountCents?: number; paymentMethod?: string }>("/admin/subscription-reminders"),
   adminRemoveIcalFeed: (id: string) => request<{ ok: true }>(`/admin/ical/feeds/${id}`, { method: "DELETE" }),
   adminCreateIcalExport: () => request<{ path: string }>("/admin/ical/export", { method: "POST" }),

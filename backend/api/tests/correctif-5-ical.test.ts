@@ -46,7 +46,7 @@ const cal = (...events: string[]) => ["BEGIN:VCALENDAR", "VERSION:2.0", ...event
 const blocks = () => prisma.calendarBlock.findMany({ where: { icalFeedId: { not: null } }, orderBy: { startDate: "asc" } });
 const mail = () => new MailService(createTestMailSender(), new PrismaSettingsRepository(prisma));
 
-beforeEach(() => { remote.body = cal(span("u1", 0, 3)); remote.hosts = []; remote.length = 0; });
+beforeEach(() => { remote.body = cal(span("u1", 0, 3)); remote.hosts = []; remote.length = 0; process.env.ICAL_ENABLED = "true"; });
 
 async function setup(url = AIRBNB) {
   const w = await createOwnerA();
@@ -123,10 +123,10 @@ describe("correctif 5 : iCal", () => {
     expect((await s.sync(feed)).body.lastError).toBe("ICAL_SUSPICIOUS");
     remote.body = cal();
     expect((await s.sync(feed)).body.lastError).toBe("ICAL_SUSPICIOUS");
-    await s.sync(feed);
+    const held = (await s.sync(feed)).body.release.id;
     expect(await blocks()).toHaveLength(4);
     expect(getTestMailOutbox().slice(2).map((m) => m.to[0]!.email).sort()).toEqual(["admin-test@example.test", s.w.owner.email]);
-    expect((await s.sync(feed, { acceptRelease: true })).body.lastError).toBeNull();
+    expect((await s.sync(feed, { acceptRelease: held })).body.lastError).toBeNull();
     expect(await blocks()).toHaveLength(0);
     expect((await s.sync(feed)).body.lastError).toBeNull();
   });

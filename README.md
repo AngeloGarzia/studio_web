@@ -32,6 +32,9 @@ JWT_SECRET=change_me
 # SUBSCRIPTION_AMOUNT_CENTS=
 # SUBSCRIPTION_PAYMENT_METHOD=
 
+# Synchronisation iCal (P3). Fermée aux propriétaires par défaut. À ouvrir seulement après un essai réel.
+# ICAL_ENABLED=true
+
 ADMIN_EMAIL=admin@local.dev
 ADMIN_PASSWORD=ChangeMe123!
 
@@ -88,10 +91,19 @@ En local, ne pas définir `VITE_API_URL` : le proxy Vite vers le port 4000 reste
 
 ## Synchronisation iCal (P3)
 
+- **Activation** : fermée par défaut. Sans `ICAL_ENABLED=true`, les propriétaires ne voient pas le panneau et les routes répondent 403. L’admin garde l’accès pour l’essai réel. La synchronisation périodique et l’export public continuent pour les flux déjà créés.
 - **Export** : réservations confirmées et blocages manuels, sous le seul libellé « Indisponible ». Les blocages manuels sont exportés parce qu’une période fermée sur balaruc.fr (travaux, usage personnel) ne doit pas rester vendable ailleurs. Leur motif n’est jamais exporté. Les blocs importés ne sont pas réexportés, pour éviter les boucles entre plateformes : Airbnb et Booking doivent rester reliés directement entre eux.
-- **Fraîcheur (P2)** : chaque synchronisation réussie vaut mise à jour du calendrier.
-- **Écho** : un événement générique qui couvre entièrement une plage locale est traité comme un écho ; seules les nuits en trop sont importées. Pour Booking, qui emploie le même libellé pour ses propres réservations, cette règle ne s’applique qu’avec un export actif. Une vraie double réservation Booking couvrant exactement un séjour local peut alors passer inaperçue.
-- **Garde-fou** : un flux illisible ou tronqué ne change rien. Si tous les blocs à venir disparaissent, ou au moins trois et plus de la moitié, la synchronisation est suspendue jusqu’à confirmation. Dans les deux cas, propriétaires et admin reçoivent une alerte.
+- **Fraîcheur (P2)** : une synchronisation réussie vaut mise à jour du calendrier seulement si le flux contient des dates à venir et semble propre au logement. Un flux vide ne compte pas. Un flux est tenu pour celui d’un autre logement si la même annonce est importée ailleurs sur balaruc.fr ou s’il renvoie un identifiant exporté par un autre logement. Un flux étranger sans ces indices n’est pas détecté.
+- **Écho** : un événement générique qui couvre entièrement une plage locale est traité comme un écho ; seules les nuits en trop sont importées. Pour Booking, qui emploie le même libellé pour ses propres réservations, cette règle ne s’applique qu’avec un export actif. Une vraie double réservation Booking couvrant exactement un séjour local peut alors passer inaperçue. Après l’annulation d’une plage locale, son écho résiduel reste bloqué, mais sa disparition dans les 48 heures ne déclenche pas le garde-fou.
+- **Garde-fou** : un flux illisible ou tronqué ne change rien. Dès la première synchronisation illisible, l’admin est alerté. La libération se mesure en nuits, sans tenir compte des UID, donc un raccourcissement compte aussi. Si toutes les nuits à venir disparaissent, ou au moins trois et plus de la moitié, la synchronisation est suspendue. L’alerte revient chaque semaine et P2 est gelée pendant la suspension. La confirmation applique exactement l’instantané affiché, sans relire le flux.
 - **Dates** : les instants UTC ou avec `TZID` sont ramenés au jour de Paris. Un événement couvre au plus 366 jours à venir. Les `RRULE` simples sont développées (400 occurrences au plus) ; pour les autres, seule la première occurrence est importée avec un avertissement.
 - **URL d’import** : chiffrée en AES-256-GCM. Elle contient un jeton secret et le serveur doit pouvoir la relire, ce qui exclut un simple hachage. Le chiffrement protège contre une fuite de la base ou d’une sauvegarde. Les doublons sont détectés par empreinte HMAC. L’API ne renvoie jamais l’URL.
+
+## Garde-fous d’exploitation
+
+- **Archivage** : une prolongation en attente n’empêche pas l’archivage, car seul le locataire peut y répondre. Son acceptation est refusée tant que le logement est archivé, tout comme un déplacement ou une prolongation vers le futur.
+- **Rétablissement automatique** : sur un bien masqué pour impayé ou identité non vérifiée, la demande de publication et la validation de retrait sont refusées. Le paiement ou la vérification rend l’état d’origine exact. Le masquage de modération reste prioritaire.
+- **Photos** : une ancienne photo qui ne peut pas être nettoyée (HEIC, AVIF, TIFF, fichier illisible) répond 404 et reste intacte dans le stockage. Le refus est mémorisé une heure par processus.
+- **E-mails** : un compteur de relance n’avance qu’après confirmation pour tous les destinataires. Le chat envoie au plus un e-mail par conversation, destinataire et heure. Une quittance de réservation ou une contre-proposition identique n’est envoyée qu’une fois par heure. Au-delà de 2 000 e-mails en attente, les nouveaux sont refusés et une alerte apparaît dans les échecs.
+- **Plafonds d’adresse** : calculés sur la boîte, sans `+tag` (et sans points pour Gmail). Ils ne sont consommés que si un e-mail est mis en file. Les comptes restent distincts.
 

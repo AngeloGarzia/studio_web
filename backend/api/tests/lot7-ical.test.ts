@@ -21,7 +21,7 @@ const cal = (...events: Array<[string, number, number, string?]>) =>
 const blocks = () => prisma.calendarBlock.findMany({ orderBy: { startDate: "asc" } });
 const mod = () => import("../src/modules/ical/ical.service.js");
 
-beforeEach(() => { remote.body = cal(["u1", 0, 3]); remote.fail = ""; });
+beforeEach(() => { remote.body = cal(["u1", 0, 3]); remote.fail = ""; process.env.ICAL_ENABLED = "true"; });
 
 async function setup() {
   const w = await createOwnerA();
@@ -138,8 +138,8 @@ describe("lot7 conflits", () => {
     expect((await admin.get("/api/admin/ical-conflicts")).body).toMatchObject([{ lodgingName: "Logement A", provider: "Airbnb" }]);
     expect((await agent.get("/api/admin/ical-conflicts")).status).toBe(403);
     remote.body = cal();
-    await agent.post(`/api/admin/ical/feeds/${feed}/sync`);
-    await agent.post(`/api/admin/ical/feeds/${feed}/sync`).send({ acceptRelease: true });
+    const held = await agent.post(`/api/admin/ical/feeds/${feed}/sync`);
+    await agent.post(`/api/admin/ical/feeds/${feed}/sync`).send({ acceptRelease: held.body.release.id });
     expect((await admin.get("/api/admin/ical-conflicts")).body).toHaveLength(0);
   });
 

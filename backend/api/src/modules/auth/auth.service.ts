@@ -92,36 +92,48 @@ export class AuthService {
   }
 
   /** Le travail dépendant du compte part après la réponse : même durée que l’adresse existe ou non. */
-  private background(label: string, email: string, fn: () => Promise<void>): RegisterResult {
+  private background(label: string, fn: () => Promise<void>): RegisterResult {
     if (!this.mail.enabled) throw new AppError("MAIL_DISABLED", 503);
-    trackDispatch(
-      (async () => {
-        if (await takeAuthMailQuota(email)) await fn();
-      })().catch((e) => logMailFailure(label, e))
-    );
+    trackDispatch(fn().catch((e) => logMailFailure(label, e)));
     return { ok: true };
+  }
+
+  /** Le quota n’est pris qu’une fois l’envoi décidé, et rendu si la mise en file échoue. */
+  private async withinQuota(email: string, send: () => Promise<void>) {
+    const refund = await takeAuthMailQuota(email);
+    if (!refund) return;
+    try {
+      await send();
+    } catch (e) {
+      await refund();
+      throw e;
+    }
   }
 
   async register(body: RegisterBody, locale: UiLocale = "fr"): Promise<RegisterResult> {
     const email = normalizeEmail(body.email);
-    return this.background("guest-claim", email, async () => {
+    return this.background("guest-claim", async () => {
+      const eligible = (u: { isGuest: boolean; role: string; blockedAt: Date | null }) => u.isGuest && u.role === "CLIENT" && !u.blockedAt;
       let user = await this.users.findByEmailNormalized(email);
-      if (!user) {
-        // Aucun accès ni coordonnée avant preuve de l’adresse : tout se choisit via le lien reçu.
-        try {
-          user = await this.users.createClient({
-            email,
-            passwordHash: await hashRandomGuestPassword(),
-            isGuest: true,
-            selfRegistered: true,
-            preferredLocale: locale
-          });
-        } catch (e) {
-          if ((e as { code?: string }).code === "P2002") return;
-          throw e;
+      if (user && !eligible(user)) return;
+      await this.withinQuota(email, async () => {
+        if (!user) {
+          // Aucun accès ni coordonnée avant preuve de l’adresse : tout se choisit via le lien reçu.
+          try {
+            user = await this.users.createClient({
+              email,
+              passwordHash: await hashRandomGuestPassword(),
+              isGuest: true,
+              selfRegistered: true,
+              preferredLocale: locale
+            });
+          } catch (e) {
+            if ((e as { code?: string }).code === "P2002") throw new Error("REGISTER_RACE", { cause: e });
+            throw e;
+          }
         }
-      }
-      if (user.isGuest && user.role === "CLIENT" && !user.blockedAt) await this.sendGuestClaimLink(user, locale);
+        await this.sendGuestClaimLink(user, locale);
+      });
     });
   }
 
@@ -180,18 +192,20 @@ export class AuthService {
    */
   async forgotPassword(body: ForgotPasswordBody, locale: UiLocale = "fr"): Promise<{ ok: true }> {
     const email = normalizeEmail(body.email);
-    return this.background("forgot-password", email, async () => {
+    return this.background("forgot-password", async () => {
       const user = await this.users.findByEmailNormalized(email);
       if (!user || user.blockedAt) return;
       const mailLocale = parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : user.preferredLocale);
-      if (user.isGuest) return this.sendGuestClaimLink(user, mailLocale);
-      const token = await issueSetupLink(user.id, LINK_TTL_MS);
-      await this.mail.sendPasswordReset({
-        to: user.email,
-        name: user.profileName?.trim() || "",
-        resetUrl: `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`,
-        locale: mailLocale,
-        event: randomUUID()
+      await this.withinQuota(email, async () => {
+        if (user.isGuest) return this.sendGuestClaimLink(user, mailLocale);
+        const token = await issueSetupLink(user.id, LINK_TTL_MS);
+        await this.mail.sendPasswordReset({
+          to: user.email,
+          name: user.profileName?.trim() || "",
+          resetUrl: `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`,
+          locale: mailLocale,
+          event: randomUUID()
+        });
       });
     });
   }

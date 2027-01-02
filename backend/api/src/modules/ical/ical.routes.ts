@@ -4,9 +4,10 @@ import { requireAdmin, requireSuperAdmin, type AuthedRequest } from "../../middl
 import { rateLimit } from "../../middleware/rateLimit.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
+import { getEnv } from "../../config/env.js";
 import type { IcalService } from "./ical.service.js";
 
-const SyncBody = z.object({ acceptRelease: z.boolean().optional() });
+const SyncBody = z.object({ acceptRelease: z.union([z.string().min(1).max(100), z.boolean()]).optional() });
 const FeedBody = z.object({ url: z.string().trim().min(1).max(2000) });
 
 function ownerOnly(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -14,11 +15,21 @@ function ownerOnly(req: AuthedRequest, res: Response, next: NextFunction) {
   next();
 }
 
+/** Fermé : seul l’admin accède, pour l’essai réel. */
+const allowed = (req: AuthedRequest) => getEnv().ICAL_ENABLED || req.auth?.role === "ADMIN";
+function switchedOn(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!allowed(req)) return res.status(403).json({ error: "ICAL_DISABLED" });
+  next();
+}
+
 export function createIcalRouter(service: IcalService): Router {
   const r = Router();
-  const guard = [requireAdmin, ownerOnly];
+  const guard = [requireAdmin, ownerOnly, switchedOn];
   const write = rateLimit({ windowMs: 15 * 60_000, max: 60, prefix: "ical-write" });
-  r.get("/admin/ical", ...guard, asyncHandler(async (_req, res) => res.json(await service.overview(currentEstablishmentId()))));
+  r.get("/admin/ical", requireAdmin, ownerOnly, asyncHandler(async (req, res) =>
+    res.json(allowed(req)
+      ? { enabled: true, trial: !getEnv().ICAL_ENABLED, ...(await service.overview(currentEstablishmentId())) }
+      : { enabled: false, trial: false, feeds: [], exportCreatedAt: null, conflicts: [] })));
   r.post("/admin/ical/feeds", ...guard, write, asyncHandler(async (req, res) =>
     res.status(201).json(await service.addFeed(currentEstablishmentId(), FeedBody.parse(req.body).url))));
   r.post("/admin/ical/feeds/:id/sync", ...guard, write, asyncHandler(async (req, res) =>

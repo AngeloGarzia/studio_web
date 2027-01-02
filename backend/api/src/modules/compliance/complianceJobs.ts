@@ -75,18 +75,17 @@ export async function runComplianceJobs(mail: MailService, now = new Date()): Pr
 
 const reachable = (owners: OwnerLink[]) => owners.some((link) => isValidMailAddress(link.owner.email?.trim() ?? ""));
 
-/** Aucun propriétaire joignable : l’admin est prévenu une fois par clé. */
+/** Aucun propriétaire joignable : l’admin est prévenu une fois par clé, mémorisée seulement après envoi confirmé. */
 async function alertUnreachable(mail: MailService, key: string, text: string, event = key): Promise<boolean> {
   console.warn(`[compliance] propriétaire injoignable ${key}`);
-  const claimed = await prisma.jobAlert.createMany({ data: [{ key }], skipDuplicates: true });
-  if (claimed.count === 0) return true;
+  if (await prisma.jobAlert.findUnique({ where: { key } })) return true;
   let sent = false;
   try {
     sent = await mail.sendAdminNotice("Propriétaire injoignable par e-mail", text, event);
   } catch (error) {
     logMailFailure("admin-unreachable", error);
   }
-  if (!sent) await prisma.jobAlert.deleteMany({ where: { key } });
+  if (sent) await prisma.jobAlert.createMany({ data: [{ key }], skipDuplicates: true });
   return sent;
 }
 
@@ -141,8 +140,10 @@ async function expireBookings(mail: MailService, now: Date) {
   }
 }
 
+/** Vrai quand tous les destinataires ont reçu l’avis ; l’idempotence épargne ceux déjà servis. */
 async function sendOwnerReminders(mail: MailService, owners: OwnerLink[], subject: string, text: string, event: string): Promise<boolean> {
-  let sent = false;
+  let sent = 0;
+  let failed = 0;
   for (const link of owners) {
     const email = link.owner.email?.trim();
     if (!email || !isValidMailAddress(email)) continue;
@@ -154,19 +155,20 @@ async function sendOwnerReminders(mail: MailService, owners: OwnerLink[], subjec
         text,
         event
       });
-      if (ok) sent = true;
+      if (ok) sent++;
+      else failed++;
     } catch (error) {
-      /* l’échec d’un destinataire n’empêche pas de compter un envoi réussi */
+      failed++;
       logMailFailure("reminder", error);
     }
   }
-  return sent;
+  return sent > 0 && failed === 0;
 }
 
 async function remindCalendars(mail: MailService, now: Date) {
   const lodgings = await prisma.establishment.findMany({
     where: { publicationStatus: "PUBLISHED" },
-    include: { owners: { include: { owner: true } } }
+    include: { owners: { include: { owner: true } }, icalFeeds: { where: { heldSince: { not: null } }, select: { id: true }, take: 1 } }
   });
   for (const lodging of lodgings) {
     await isolated(`calendrier ${lodging.id}`, async () => {
@@ -180,6 +182,8 @@ async function remindCalendars(mail: MailService, now: Date) {
         }
         return;
       }
+      // Une suspension iCal est déjà signalée chaque semaine : P2 attend sa résolution.
+      if (lodging.icalFeeds.length) return;
       const last = lodging.calendarReminderAt;
       const marker = (d: Date) => `calendar-noemail:${lodging.id}:${d.getTime()}`;
       const unreachable = !reachable(lodging.owners);

@@ -12,10 +12,11 @@ const ERRORS: Record<string, string> = {
   ICAL_UNREACHABLE: "la plateforme est injoignable.",
   ICAL_TRUNCATED: "le calendrier reçu est incomplet.",
   ICAL_URL_UNREADABLE: "le lien enregistré est illisible. Supprimez ce calendrier puis ajoutez-le de nouveau.",
-  ICAL_SUSPICIOUS: "la plupart des dates à venir ont disparu du calendrier distant."
+  ICAL_SUSPICIOUS: "la plupart des nuits occupées à venir ont disparu du calendrier distant."
 };
 const WARNINGS: Record<string, string> = {
   ICAL_RRULE_PARTIAL: "Une répétition de dates n’a pas pu être lue en entier. Vérifiez votre calendrier.",
+  ICAL_OTHER_LODGING: "Ce calendrier semble concerner un autre logement. Vérifiez le lien. En attendant, mettez votre calendrier à jour vous-même.",
   ICAL_SPAN_CAPPED: "Une période de plus d’un an a été limitée à un an."
 };
 const when = (iso: string) => new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
@@ -57,22 +58,32 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
     await onChanged?.();
   });
 
+  const checked = async (r: { lastError: string | null }) => {
+    if (r.lastError && !WARNINGS[r.lastError]) {
+      await load();
+      throw { error: "ICAL_SYNC_FAILED" };
+    }
+  };
+  if (!loadFailed && (!data || data.enabled === false)) return null;
+
   return (
     <section className="sdg-card mt-6 p-4 md:p-5">
       <h2 className="text-sm font-extrabold tracking-tight text-slate-900">Synchronisation Airbnb et Booking (iCal)</h2>
       {loadFailed ? <p role="alert" className="mt-2 text-sm text-rose-700">La synchronisation n’a pas pu être chargée.</p> : null}
+      {data?.trial ? <p className="mt-2 text-sm font-semibold text-amber-900">Mode essai : cet outil reste fermé aux propriétaires jusqu’à son activation sur le serveur (ICAL_ENABLED).</p> : null}
       <AdminFeedback feedback={action.feedback} />
       <IcalConflicts conflicts={data?.conflicts ?? []} />
 
       <h3 className="mt-3 text-sm font-bold text-slate-800">Importer des dates occupées</h3>
-      <p className="mt-1 text-sm text-slate-600">Collez le lien d’export iCal fourni par Airbnb ou Booking. Il est relu environ toutes les heures. Une synchronisation réussie vaut mise à jour de votre calendrier.</p>
+      <p className="mt-1 text-sm text-slate-600">Collez le lien d’export iCal fourni par Airbnb ou Booking. Il est relu environ toutes les heures. Une synchronisation réussie qui contient des dates à venir vaut mise à jour de votre calendrier. Si le calendrier distant est vide, continuez à mettre le vôtre à jour.</p>
       <form
         className="mt-2 flex flex-wrap gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void action.run(async () => {
-            await api.adminAddIcalFeed(url.trim());
+            const added = await api.adminAddIcalFeed(url.trim());
             setUrl("");
+            await checked(added);
           }, "Calendrier ajouté.");
         }}
       >
@@ -80,7 +91,9 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
         <button className="sdg-btn-primary" type="submit" disabled={action.busy || !url.trim()}>Ajouter</button>
       </form>
       <ul className="mt-3 space-y-2">
-        {(data?.feeds ?? []).map((f) => (
+        {(data?.feeds ?? []).map((f) => {
+          const release = f.release;
+          return (
           <li key={f.id} className="rounded-xl border border-slate-200 p-3 text-sm">
             <p className="font-semibold">{f.provider} · {f.blocks} période{f.blocks > 1 ? "s" : ""} bloquée{f.blocks > 1 ? "s" : ""}</p>
             <p className="text-slate-600">{f.lastSyncAt ? `Dernière synchronisation : ${when(f.lastSyncAt)}` : "Aucune synchronisation réussie."}</p>
@@ -91,27 +104,31 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
                 Échec de la synchronisation{f.lastAttemptAt ? ` du ${when(f.lastAttemptAt)}` : ""} : {ERRORS[f.lastError] ?? "erreur inconnue."} Les dates déjà importées restent bloquées.
               </p>
             ) : null}
+            {release ? (
+              <div className="mt-2 text-slate-800">
+                <p className="font-semibold">{release.nights} nuit{release.nights > 1 ? "s" : ""} à libérer :</p>
+                <ul className="list-disc pl-5">
+                  {release.ranges.map((x) => <li key={x.startDate}>{span(x.startDate, x.endDate)}</li>)}
+                </ul>
+              </div>
+            ) : null}
             <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
-                const r = await api.adminSyncIcalFeed(f.id);
-                if (r.lastError && !WARNINGS[r.lastError]) {
-                  await load();
-                  throw { error: "ICAL_SYNC_FAILED" };
-                }
-              }, "Calendrier synchronisé.")}>Synchroniser maintenant</button>
-              {f.lastError === "ICAL_SUSPICIOUS" ? (
+              <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => checked(await api.adminSyncIcalFeed(f.id)), "Calendrier synchronisé.")}>Synchroniser maintenant</button>
+              {release ? (
                 <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
-                  const r = await api.adminSyncIcalFeed(f.id, true);
-                  if (r.lastError && !WARNINGS[r.lastError]) {
-                    await load();
-                    throw { error: "ICAL_SYNC_FAILED" };
+                  try {
+                    await checked(await api.adminSyncIcalFeed(f.id, release.id));
+                  } catch (e) {
+                    if ((e as { error?: string })?.error === "ICAL_SNAPSHOT_CHANGED") await load();
+                    throw e;
                   }
                 }, "Dates libérées.", `Avez-vous vérifié que ces dates sont bien libres sur ${f.provider} ? Elles redeviendront réservables.`)}>Confirmer la libération des dates</button>
               ) : null}
               <button type="button" className="sdg-btn-danger" disabled={action.busy} onClick={() => void action.run(() => api.adminRemoveIcalFeed(f.id), "Calendrier supprimé.", "Supprimer ce calendrier ? Les dates qu’il bloque seront libérées.")}>Supprimer</button>
             </div>
           </li>
-        ))}
+          );
+        })}
       </ul>
 
       <h3 className="mt-4 text-sm font-bold text-slate-800">Exporter vos réservations confirmées et vos blocages</h3>

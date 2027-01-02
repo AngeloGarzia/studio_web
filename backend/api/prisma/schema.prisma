@@ -474,6 +474,11 @@ model IcalFeed {
   lastSyncAt      DateTime?
   lastAttemptAt   DateTime?
   lastError       String?
+  /// Suspension en cours et instantané soumis à confirmation.
+  heldSince       DateTime?
+  heldSnapshot    Json?
+  /// Plages locales vues en écho, gardées un temps après leur disparition.
+  echoes          Json?
   blocks          CalendarBlock[]
   conflicts       IcalConflict[]
 

@@ -82,6 +82,7 @@ export interface BookingRepository {
   }): Promise<User>;
   updateUser(id: string, data: Record<string, unknown>): Promise<User>;
   findSettings(): Promise<{ bookingAutoConfirm: boolean; minNights: number; maintenanceMode: boolean } | null>;
+  assertNotArchived(): Promise<void>;
   findLodgingCapacity(): Promise<{ maxGuests: number | null } | null>;
   createBooking(data: {
     userId: string;
@@ -237,6 +238,13 @@ export class PrismaBookingRepository implements BookingRepository {
       : null;
   }
 
+  /** À appeler sous verrou : l’archivage prend le même. */
+  async assertNotArchived() {
+    if (await this.prisma.establishment.count({ where: { id: currentEstablishmentId(), archivedAt: { not: null } } })) {
+      throw new AppError("ESTABLISHMENT_ARCHIVED", 409, "Ce logement est archivé. Désarchivez-le d’abord.");
+    }
+  }
+
   async findLodgingCapacity() {
     return this.prisma.establishment.findUnique({
       where: { id: currentEstablishmentId() },
@@ -259,9 +267,7 @@ export class PrismaBookingRepository implements BookingRepository {
     respondBy?: Date | null;
     guestLocale?: "fr" | "en";
   }) {
-    if (await this.prisma.establishment.count({ where: { id: currentEstablishmentId(), archivedAt: { not: null } } })) {
-      throw new AppError("ESTABLISHMENT_ARCHIVED", 409, "Ce logement est archivé. Désarchivez-le d’abord.");
-    }
+    await this.assertNotArchived();
     try {
       return await this.prisma.booking.create({ data: { ...data, establishmentId: currentEstablishmentId() } });
     } catch (error) {

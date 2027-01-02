@@ -13,6 +13,8 @@ import {
 } from "./portfolio.dto.js";
 import type { PortfolioRepository } from "./portfolio.repository.js";
 
+const REFUSED_MS = 60 * 60_000;
+
 async function streamToBuffer(body: unknown, maxBytes = PORTFOLIO_IMAGE_MAX_BYTES): Promise<Buffer> {
   if (!body) return Buffer.from([]);
   const chunks: Buffer[] = [];
@@ -83,38 +85,47 @@ export class PortfolioService {
     const media = await this.media.findPublishedById(id);
     if (!media) throw new AppError("NOT_FOUND", 404);
     const key = variant === "thumb" && media.thumbS3Key ? media.thumbS3Key : media.s3Key;
+    const legacy = media.type !== "video" && !media.metadataStripped && key === media.s3Key;
+    const slot = `${media.id}:${key}`;
+    if (legacy && (this.refused.get(slot) ?? 0) > Date.now()) throw new AppError("NOT_FOUND", 404);
     let obj: Awaited<ReturnType<ObjectStorage["getObjectStream"]>>;
     try {
       obj = await this.storage.getObjectStream(key);
     } catch {
       throw new AppError("NOT_FOUND", 404);
     }
-    if (media.type !== "image" || media.metadataStripped || key !== media.s3Key) return obj;
+    if (!legacy) return obj;
     // Photo antérieure au nettoyage : traitée une fois, à la première lecture.
-    let job = this.stripping.get(media.id);
+    let job = this.stripping.get(slot);
     if (job) (obj.Body as { destroy?: () => void } | undefined)?.destroy?.();
     else {
-      job = this.stripLegacy(media.id, key, obj).finally(() => this.stripping.delete(media.id));
-      this.stripping.set(media.id, job);
+      job = this.stripLegacy(media.id, key, slot, obj).finally(() => this.stripping.delete(slot));
+      this.stripping.set(slot, job);
     }
     const done = await job;
     return { ContentType: done.type, Body: Readable.from([done.body]) };
   }
 
-  private readonly stripping = new Map<string, Promise<{ body: Buffer; type: string | undefined }>>();
+  private readonly stripping = new Map<string, Promise<{ body: Buffer; type: string }>>();
+  /** Images impossibles à nettoyer : 404 mémorisé, sans relire le stockage. */
+  private readonly refused = new Map<string, number>();
 
-  private async stripLegacy(id: string, key: string, obj: { ContentType?: string; Body?: unknown }) {
-    const raw = await streamToBuffer(obj.Body, PORTFOLIO_VIDEO_MAX_BYTES).catch(() => {
-      throw new AppError("NOT_FOUND", 404);
-    });
-    if (!sniffMediaType(raw)?.startsWith("image/")) return { body: raw, type: obj.ContentType };
-    const clean = await stripImageMetadata(raw).catch(() => {
-      console.error(`[media] métadonnées non retirées ${id}`);
-      throw new AppError("NOT_FOUND", 404);
-    });
+  private refuse(id: string, slot: string, ms = REFUSED_MS): never {
+    console.error(`[media] image non servie, nettoyage impossible ${id}`);
+    if (this.refused.size >= 5000) this.refused.delete(this.refused.keys().next().value!);
+    this.refused.set(slot, Date.now() + ms);
+    throw new AppError("NOT_FOUND", 404);
+  }
+
+  private async stripLegacy(id: string, key: string, slot: string, obj: { Body?: unknown }) {
+    const raw = await streamToBuffer(obj.Body, PORTFOLIO_VIDEO_MAX_BYTES).catch((e) =>
+      this.refuse(id, slot, e instanceof AppError ? REFUSED_MS : 60_000)
+    );
+    // Format inconnu (HEIC, AVIF, TIFF…) : jamais servi brut.
+    const clean = await stripImageMetadata(raw).catch(() => this.refuse(id, slot));
     try {
       await this.storage.putObjectBuffer(key, clean.body, clean.type);
-      await this.media.markStripped(id);
+      await this.media.markStripped(id, key);
     } catch {
       console.error(`[media] original nettoyé non enregistré ${id}`);
     }
@@ -299,7 +310,8 @@ export class PortfolioService {
           else await cleanupObject(this.storage, row.thumbS3Key);
         }
         if (nextKey !== row.s3Key) await cleanupObject(this.storage, row.s3Key);
-        await this.media.updateKeys(row.id, nextKey, nextThumb ?? null);
+        // Seul un nettoyage constaté avant la copie vaut pour la nouvelle clé.
+        await this.media.updateKeys(row.id, nextKey, nextThumb ?? null, row.metadataStripped || nextKey === row.s3Key);
         moved += 1;
       }
     }

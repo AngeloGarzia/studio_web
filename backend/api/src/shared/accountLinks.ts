@@ -23,20 +23,40 @@ export async function assertEmailFree(email: string, exceptId?: string) {
   if (id && id !== exceptId) throw new AppError("EMAIL_TAKEN", 409);
 }
 
-export const authQuotaKey = (email: string) => keyedHash("auth-quota", normalizeEmail(email));
+/** Boîte visée, pour les plafonds seulement : sans +tag, et sans points chez Gmail. */
+export function canonicalMailbox(email: string): string {
+  const clean = normalizeEmail(email);
+  const at = clean.lastIndexOf("@");
+  if (at < 1) return clean;
+  let local = clean.slice(0, at).split("+")[0] || clean.slice(0, at);
+  let domain = clean.slice(at + 1);
+  if (domain === "gmail.com" || domain === "googlemail.com") {
+    domain = "gmail.com";
+    local = local.replaceAll(".", "") || local;
+  }
+  return `${local}@${domain}`;
+}
 
-/** Un lien au plus toutes les 5 minutes et trois par heure pour une même adresse. */
-export async function takeAuthMailQuota(email: string): Promise<boolean> {
+export const authQuotaKey = (email: string) => keyedHash("auth-quota", canonicalMailbox(email));
+
+/**
+ * Un lien au plus toutes les 5 minutes et trois par heure pour une même boîte.
+ * Rend de quoi restituer la place si aucun e-mail ne part, ou null si le plafond est atteint.
+ */
+export async function takeAuthMailQuota(email: string): Promise<(() => Promise<void>) | null> {
   const key = authQuotaKey(email);
   const now = new Date();
   await prisma.authMailQuota.deleteMany({ where: { key, windowStart: { lte: new Date(now.getTime() - WINDOW_MS) } } });
   const created = await prisma.authMailQuota.createMany({ data: [{ key, windowStart: now, lastSentAt: now }], skipDuplicates: true });
-  if (created.count === 1) return true;
+  if (created.count === 1) return async () => void (await prisma.authMailQuota.deleteMany({ where: { key, lastSentAt: now } }));
+  const before = await prisma.authMailQuota.findUnique({ where: { key } });
+  if (!before) return null;
   const next = await prisma.authMailQuota.updateMany({
-    where: { key, sends: { lt: MAX_PER_WINDOW }, lastSentAt: { lte: new Date(now.getTime() - GAP_MS) } },
+    where: { key, sends: { lt: MAX_PER_WINDOW }, lastSentAt: { equals: before.lastSentAt, lte: new Date(now.getTime() - GAP_MS) } },
     data: { sends: { increment: 1 }, lastSentAt: now }
   });
-  return next.count === 1;
+  if (next.count !== 1) return null;
+  return async () => void (await prisma.authMailQuota.updateMany({ where: { key, lastSentAt: now }, data: { sends: { decrement: 1 }, lastSentAt: before.lastSentAt } }));
 }
 
 const derive = (userId: string, seed: string) => keyedHash("setup-link", `${userId}:${seed}`);

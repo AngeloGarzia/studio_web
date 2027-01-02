@@ -121,11 +121,13 @@ export class ChatService {
           establishment: { include: { owners: { include: { owner: true } } } }
         }
       });
+      // Un e-mail au plus par conversation, destinataire et heure.
+      const event = `chat:${conversationId}:${Math.floor(Date.now() / 3_600_000)}`;
       if (role === "CLIENT") {
         for (const link of conv?.establishment.owners ?? []) {
           const email = link.owner.email?.trim() ?? "";
           this.mail.notifyNotice({
-            ...(email ? {} : { event: `chat-noemail:${conversationId}:${link.ownerId}:${new Date().toISOString().slice(0, 10)}` }),
+            ...(email ? { event } : { event: `chat-noemail:${conversationId}:${link.ownerId}:${new Date().toISOString().slice(0, 10)}` }),
             to: email,
             name: `${link.owner.firstName} ${link.owner.lastName}`.trim(),
             subject: "Nouveau message d’un locataire",
@@ -140,7 +142,8 @@ export class ChatService {
           name: conv.client.profileName,
           subject: copy.chatSubject,
           text: copy.chatText,
-          locale
+          locale,
+          event
         });
       }
     }

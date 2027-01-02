@@ -8,6 +8,8 @@ const MESSAGES: Record<string, string> = {
   ICAL_DUPLICATE: "Ce calendrier est déjà ajouté.",
   ICAL_TOO_MANY: "Cinq calendriers au maximum par logement.",
   ICAL_UNAVAILABLE: "La synchronisation est réservée aux locations saisonnières actives.",
+  ICAL_DISABLED: "La synchronisation iCal n’est pas encore ouverte.",
+  ICAL_SNAPSHOT_CHANGED: "Les dates à libérer ont changé entre-temps. Vérifiez la nouvelle liste avant de confirmer.",
   ICAL_SYNC_FAILED: "La synchronisation a échoué.",
   RATE_LIMITED: "Trop de tentatives. Réessayez dans quelques minutes.",
   ALREADY_PUBLISHED: "Ce logement est déjà publié.",

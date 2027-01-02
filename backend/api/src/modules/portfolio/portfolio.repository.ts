@@ -8,7 +8,7 @@ export interface PortfolioRepository {
   findAllOrdered(): Promise<PortfolioMedia[]>;
   findById(id: string): Promise<PortfolioMedia | null>;
   findPublishedById(id: string): Promise<PortfolioMedia | null>;
-  markStripped(id: string): Promise<void>;
+  markStripped(id: string, s3Key: string): Promise<void>;
   /** Dossier S3 stable de l’établissement courant (créé au besoin). */
   ensureMediaFolder(establishmentId?: string): Promise<string>;
   create(data: {
@@ -29,8 +29,8 @@ export interface PortfolioRepository {
   listEstablishmentsForMedia(): Promise<Array<{ id: string; name: string; mediaFolder: string | null }>>;
   listMediaKeysByEstablishment(
     establishmentId: string
-  ): Promise<Array<{ id: string; s3Key: string; thumbS3Key: string | null }>>;
-  updateKeys(id: string, s3Key: string, thumbS3Key: string | null): Promise<void>;
+  ): Promise<Array<{ id: string; s3Key: string; thumbS3Key: string | null; metadataStripped: boolean }>>;
+  updateKeys(id: string, s3Key: string, thumbS3Key: string | null, keepStripped?: boolean): Promise<void>;
 }
 
 export class PrismaPortfolioRepository implements PortfolioRepository {
@@ -54,8 +54,8 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
     return this.prisma.portfolioMedia.findFirst({ where: { id, establishmentId: currentEstablishmentId() } });
   }
 
-  async markStripped(id: string) {
-    await this.prisma.portfolioMedia.updateMany({ where: { id }, data: { metadataStripped: true } });
+  async markStripped(id: string, s3Key: string) {
+    await this.prisma.portfolioMedia.updateMany({ where: { id, s3Key }, data: { metadataStripped: true } });
   }
 
   async findPublishedById(id: string) {
@@ -142,11 +142,11 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
   listMediaKeysByEstablishment(establishmentId: string) {
     return this.prisma.portfolioMedia.findMany({
       where: { establishmentId },
-      select: { id: true, s3Key: true, thumbS3Key: true }
+      select: { id: true, s3Key: true, thumbS3Key: true, metadataStripped: true }
     });
   }
 
-  async updateKeys(id: string, s3Key: string, thumbS3Key: string | null) {
-    await this.prisma.portfolioMedia.update({ where: { id }, data: { s3Key, thumbS3Key } });
+  async updateKeys(id: string, s3Key: string, thumbS3Key: string | null, keepStripped = false) {
+    await this.prisma.portfolioMedia.update({ where: { id }, data: { s3Key, thumbS3Key, ...(keepStripped ? {} : { metadataStripped: false }) } });
   }
 }

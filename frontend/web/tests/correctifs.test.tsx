@@ -101,16 +101,16 @@ it("4 : les logements masqués se chargent au-delà de la première page", async
 });
 
 it("5 : la libération suspendue d’un flux iCal se confirme explicitement", async () => {
-  const feed = { id: "f", provider: "Booking", lastSyncAt: null, lastAttemptAt: null, lastError: "ICAL_SUSPICIOUS", blocks: 3 };
+  const feed = { id: "f", provider: "Booking", lastSyncAt: null, lastAttemptAt: null, lastError: "ICAL_SUSPICIOUS", blocks: 3, release: { id: "s", nights: 6, ranges: [] } };
   ok("adminIcal", { feeds: [feed], exportCreatedAt: null, conflicts: [] });
   const sync = ok("adminSyncIcalFeed", { ...feed, lastError: null });
   renderApp(<IcalPanel />);
   fireEvent.click(await screen.findByText("Confirmer la libération des dates"));
-  await waitFor(() => expect(sync).toHaveBeenCalledWith("f", true));
+  await waitFor(() => expect(sync).toHaveBeenCalledWith("f", "s"));
 });
 
 it("5 : une libération qui échoue n’est pas annoncée comme réussie", async () => {
-  const feed = { id: "f", provider: "Booking", lastSyncAt: null, lastAttemptAt: null, lastError: "ICAL_SUSPICIOUS", blocks: 3 };
+  const feed = { id: "f", provider: "Booking", lastSyncAt: null, lastAttemptAt: null, lastError: "ICAL_SUSPICIOUS", blocks: 3, release: { id: "s", nights: 6, ranges: [] } };
   ok("adminIcal", { feeds: [feed], exportCreatedAt: null, conflicts: [] });
   ok("adminSyncIcalFeed", { ...feed, lastError: "ICAL_INVALID" });
   renderApp(<IcalPanel />);

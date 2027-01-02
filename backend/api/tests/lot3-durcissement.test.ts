@@ -83,6 +83,8 @@ describe("lot3.4 uploads", () => {
     const e = await seedVisibleEstablishment();
     const m = await prisma.portfolioMedia.create({ data: { establishmentId: e.id, type: "image", s3Key: "old", isPublished: true } });
     store.set("old", { body: html, type: "text/html" });
+    expect((await httpClient().get(`/api/public/media/${m.id}`)).status).toBe(404);
+    await prisma.portfolioMedia.update({ where: { id: m.id }, data: { type: "video" } });
     const res = await httpClient().get(`/api/public/media/${m.id}`);
     expect(res.headers["content-type"]).toBe("application/octet-stream");
     expect(res.headers["content-disposition"]).toBe("attachment");

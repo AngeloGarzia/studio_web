@@ -1,7 +1,8 @@
 import type { BookingFilter, DateRange } from "../../shared/pagination.js";
 import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { checkImage } from "../../shared/imageCheck.js";
-import { consumeEmailCode, issueEmailCode } from "../../shared/emailProof.js";
+import { sha256 } from "../../shared/secretBox.js";
+import { consumeEmailCode, issueEmailCode, refundEmailCode } from "../../shared/emailProof.js";
 import { issueSetupLink } from "../../shared/accountLinks.js";
 import { logMailFailure } from "../mail/mailOutbox.js";
 import type { ChatEmitter } from "../../infra/socket.js";
@@ -41,6 +42,9 @@ function assertExpected(expected: ExpectedProposal, priceCents: number | null, s
     throw new AppError("PROPOSAL_CHANGED", 409);
   }
 }
+
+/** Même contenu renvoyé dans la même heure : un seul e-mail. Un renvoi volontaire reste possible plus tard. */
+const replayKey = (kind: string, id: string, content: unknown) => `${kind}:${id}:${sha256(JSON.stringify(content))}:${Math.floor(Date.now() / 3_600_000)}`;
 
 export class BookingService {
   constructor(
@@ -317,8 +321,9 @@ export class BookingService {
       const code = await issueEmailCode(emailClean);
       const copy = mailCopy(locale);
       try {
-        await this.mail.sendNotice({ to: emailClean, subject: copy.codeSubject, text: copy.codeText(code), locale });
+        if (!(await this.mail.sendNotice({ to: emailClean, subject: copy.codeSubject, text: copy.codeText(code), locale }))) throw new Error("MAIL_NOT_SENT");
       } catch (e) {
+        await refundEmailCode(emailClean);
         logMailFailure("email-code", e);
         throw new AppError("MAIL_SEND_FAILED", 502);
       }
@@ -674,6 +679,8 @@ export class BookingService {
       existing.status === "CONFIRMED" &&
       datesChangedBeforeWrite &&
       nightCount(start, end) > nightCount(existing.startDate, existing.endDate);
+    const reachesFuture = datesChangedBeforeWrite && end.getTime() > Date.now();
+    if (reachesFuture) await this.bookings.assertNotArchived();
     if (existing.status === "CONFIRMED") {
       await this.freezeContractTerms(id);
     }
@@ -726,6 +733,7 @@ export class BookingService {
     }
     const platform = body.platform === undefined ? existing.platform : body.platform;
     await this.bookings.withLodgingLock(async (bookings) => {
+      if (reachesFuture) await bookings.assertNotArchived();
       await this.assertRangeAndAvailability(bookings, start, end, id);
       await bookings.updateBooking(id, {
         startDate: start,
@@ -900,6 +908,7 @@ export class BookingService {
         (existing.status === "CONFIRMED" && body.status === "CANCELLED");
       if (!allowed) throw new AppError("BOOKING_TRANSITION", 409);
       if (body.status === "CONFIRMED") {
+        await bookings.assertNotArchived();
         await this.assertRangeAndAvailability(bookings, existing.startDate, existing.endDate, id);
         if (
           existing.guestCount &&
@@ -1015,7 +1024,8 @@ export class BookingService {
         locale: parseUiLocale(detail.guestLocale),
         proposedStart,
         proposedEnd,
-        message: body.message.trim()
+        message: body.message.trim(),
+        event: replayKey("proposal", id, [body.proposedStart, body.proposedEnd, body.message.trim()])
       });
     } catch (e: unknown) {
       const name = e instanceof Error ? e.message : "";
@@ -1131,6 +1141,8 @@ export class BookingService {
     const end = detail.extensionEndDate ?? detail.endDate;
     await runWithEstablishment(detail.establishmentId, async () => {
       await this.bookings.withLodgingLock(async (bookings) => {
+        // Une prolongation en attente n’empêche pas l’archivage : son acceptation est refusée ensuite.
+        await bookings.assertNotArchived();
         await this.assertRangeAndAvailability(bookings, start, end, id);
         const current = await prisma.booking.findUniqueOrThrow({ where: { id }, include: withDeposit });
         if (current.extensionStatus !== "PENDING") throw new AppError("NO_EXTENSION_PROPOSAL", 409);
@@ -1283,7 +1295,8 @@ export class BookingService {
         ...(detail.platform ? { platform: detail.platform } : {}),
         ...(await this.platformProofOf(id, detail.platform, detail.platformImageType)),
         furnishedTourism: true,
-        extraAttachments
+        extraAttachments,
+        event: replayKey("quittance", id, [body, extraAttachments.map((a) => [a.filename, a.content.toString("base64")])])
       });
     } catch (e: unknown) {
       const name = e instanceof Error ? e.message : "";

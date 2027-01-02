@@ -12,8 +12,10 @@ const LEASE_MS = 10 * MIN;
 const FAILED_RETENTION_MS = 30 * 24 * 60 * MIN;
 const SENT_RETENTION_MS = 90 * 24 * 60 * MIN;
 const PURPOSE = "mail-outbox";
-/** Relance ou code : seul l’appelant réessaie, la file ne renvoie jamais seule. */
+/** Anciennes lignes sans contenu, et codes à usage unique pendant leur unique essai. */
 const HELD = "HELD";
+/** Au-delà, pendant une panne SMTP, les nouveaux e-mails sont refusés. */
+const MAX_QUEUED = 2000;
 const CLEARED = { text: "", html: "", toName: null, payload: null };
 
 export function mailErrorText(error: unknown): string {
@@ -80,6 +82,16 @@ export async function alertLostMail(label: string, error: unknown) {
   });
 }
 
+async function assertQueueRoom() {
+  if ((await prisma.mailOutbox.count({ where: { status: { in: ["PENDING", HELD] } } })) < MAX_QUEUED) return;
+  console.error("[mail][alerte] MAIL_QUEUE_FULL");
+  await prisma.mailOutbox.createMany({
+    data: [{ label: "queue", toEmail: "", subject: "File d’e-mails pleine : de nouveaux e-mails ont été refusés", text: "", html: "", status: "FAILED", lastError: "MAIL_QUEUE_FULL", nextAttemptAt: new Date(), idempotencyKey: sha256(`queue-full|${Math.floor(Date.now() / (60 * MIN))}`) }],
+    skipDuplicates: true
+  });
+  throw new Error("MAIL_QUEUE_FULL");
+}
+
 async function markSent(row: { id: string; idempotencyKey: string | null }) {
   // L’e-mail est parti : un échec d’écriture ne doit pas le faire passer pour perdu.
   try {
@@ -101,6 +113,8 @@ async function enqueue(sender: MailSender, label: string, input: SendMailInput, 
   }
   const idempotencyKey = keyOf(label, event, to);
   if (idempotencyKey && (await prisma.mailSent.findUnique({ where: { key: idempotencyKey } }))) return null;
+  if (idempotencyKey && (await prisma.mailOutbox.findUnique({ where: { idempotencyKey }, select: { id: true } }))) return null;
+  await assertQueueRoom();
   try {
     const row = await prisma.mailOutbox.create({
       data: {
@@ -178,16 +192,31 @@ export async function sendConfirmed(sender: MailSender, label: string, input: Se
   }
   const idempotencyKey = keyOf(label, event, to);
   if (idempotencyKey && (await prisma.mailSent.findUnique({ where: { key: idempotencyKey } }))) return true;
-  const data = { label, toEmail: to, subject: input.subject, text: "", html: "", status: HELD, lastError: sender.enabled ? "" : "MAIL_DISABLED", nextAttemptAt: new Date() };
+  if (!idempotencyKey || !(await prisma.mailOutbox.findUnique({ where: { idempotencyKey }, select: { id: true } }))) await assertQueueRoom();
+  // Ligne complète : une relance en échec est aussi rejouée par la file.
+  const data = {
+    label, toEmail: to, subject: input.subject, text: "", html: "", payload: encode(input),
+    status: idempotencyKey ? "PENDING" : HELD, lastError: sender.enabled ? "" : "MAIL_DISABLED",
+    nextAttemptAt: new Date(Date.now() + LEASE_MS)
+  };
   const select = { id: true, idempotencyKey: true };
   const row = idempotencyKey
     ? await prisma.mailOutbox.upsert({ where: { idempotencyKey }, create: { ...data, idempotencyKey }, update: { ...data, attempts: { increment: 1 } }, select })
     : await prisma.mailOutbox.create({ data, select });
-  if (!sender.enabled) return false;
+  // Un code à usage unique n’a plus de sens plus tard : l’appelant signale l’échec.
+  const failed = (lastError: string) =>
+    prisma.mailOutbox.updateMany({
+      where: { id: row.id },
+      data: idempotencyKey ? { lastError, nextAttemptAt: new Date(Date.now() + RETRY_DELAYS_MS[0]!) } : { lastError, status: "FAILED", ...CLEARED }
+    });
+  if (!sender.enabled) {
+    if (!idempotencyKey) await failed("MAIL_DISABLED");
+    return false;
+  }
   try {
     await sender.send(withId(input, idempotencyKey ?? row.id));
   } catch (error) {
-    await prisma.mailOutbox.updateMany({ where: { id: row.id }, data: { lastError: mailErrorText(error) || "erreur" } }).catch(() => {});
+    await failed(mailErrorText(error) || "erreur").catch(() => {});
     throw error;
   }
   await markSent(row);

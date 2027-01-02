@@ -84,18 +84,17 @@ describe("décisions du propriétaire", () => {
     expect((await admin.get("/api/admin/unverified-listings")).body).toHaveLength(0);
   });
 
-  it("3 P1 : un retrait validé ou un masquage de modération pendant l’attente n’est pas annulé par la vérification", async () => {
+  it("3 P1 : un retrait est refusé pendant l’attente ; un masquage de modération n’est pas annulé par la vérification", async () => {
     const a = await createOwnerA();
     const b = await createOwnerB();
     await enforce(mailer().service);
     const admin = await loginCookieClient(await createAdmin());
-    expect((await admin.post(`/api/admin/establishments/${a.lodging.id}/withdraw`)).status).toBe(200);
+    expect((await admin.post(`/api/admin/establishments/${a.lodging.id}/withdraw`)).status).toBe(409);
     const report = await prisma.listingReport.create({ data: { establishmentId: b.lodging.id, reason: "x", ownerContactedAt: new Date() } });
     expect((await admin.post(`/api/admin/listing-reports/${report.id}/hide`)).status).toBe(200);
-    for (const w of [a, b]) {
-      await admin.post(`/api/admin/directory/owners/${w.ownerProfileId}/verify-identity`);
-      expect((await row(w.lodging.id)).publicationStatus).toBe("HIDDEN");
-    }
+    for (const w of [a, b]) await admin.post(`/api/admin/directory/owners/${w.ownerProfileId}/verify-identity`);
+    expect((await admin.post(`/api/admin/establishments/${a.lodging.id}/withdraw`)).status).toBe(200);
+    for (const w of [a, b]) expect((await row(w.lodging.id)).publicationStatus).toBe("HIDDEN");
   });
 
   it("4 P2 : sans e-mail, le compteur part de l’alerte admin confirmée puis masque après 3 échéances de 48 h", async () => {

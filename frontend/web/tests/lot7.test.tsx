@@ -16,7 +16,7 @@ beforeEach(() => {
 
 it("P3 : dernière synchro, erreur et conflit visibles ; ajout, synchro et suppression", async () => {
   vi.spyOn(api, "adminIcal").mockResolvedValue({ feeds: [feed], exportCreatedAt: null, conflicts: [conflict] });
-  const add = vi.spyOn(api, "adminAddIcalFeed").mockRejectedValueOnce({ error: "ICAL_URL_REFUSED" }).mockResolvedValue(feed);
+  const add = vi.spyOn(api, "adminAddIcalFeed").mockRejectedValueOnce({ error: "ICAL_URL_REFUSED" }).mockResolvedValue({ ...feed, lastError: null });
   const sync = vi.spyOn(api, "adminSyncIcalFeed").mockResolvedValue({ ...feed, lastError: null });
   const remove = vi.spyOn(api, "adminRemoveIcalFeed").mockResolvedValue({ ok: true });
   const changed = vi.fn(async () => {});
@@ -43,7 +43,7 @@ it("P3 : le lien d’export est créé puis révoqué", async () => {
   vi.spyOn(api, "adminCreateIcalExport").mockResolvedValue({ path: "/api/public/ical/abc.ics" });
   const revoke = vi.spyOn(api, "adminRevokeIcalExport").mockResolvedValue({ ok: true });
   renderApp(<IcalPanel />);
-  fireEvent.click(screen.getByText("Créer un lien d’export"));
+  fireEvent.click(await screen.findByText("Créer un lien d’export"));
   expect(((await screen.findByLabelText("Lien d’export iCal")) as HTMLInputElement).value).toMatch(/^https?:\/\/.*\/api\/public\/ical\/abc\.ics$/);
   fireEvent.click(await screen.findByText("Révoquer le lien"));
   await waitFor(() => expect(revoke).toHaveBeenCalled());

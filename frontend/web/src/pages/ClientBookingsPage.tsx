@@ -49,8 +49,9 @@ export function ClientBookingsPage() {
       setNotice(t(extension ? (accept ? "extensionDecision.accepted" : "extensionDecision.refused") : accept ? "client.accepted" : "client.refused"));
       await reload();
     } catch (e) {
-      const changed = readApiError(e).code === "PROPOSAL_CHANGED";
-      setError(t(changed ? "decision.changed" : "client.decideFail"));
+      const { code } = readApiError(e);
+      const changed = code === "PROPOSAL_CHANGED";
+      setError(t(changed ? "decision.changed" : code === "ESTABLISHMENT_ARCHIVED" ? "decision.archived" : "client.decideFail"));
       if (changed) await reload().catch(() => undefined);
     } finally {
       setBusy(false);

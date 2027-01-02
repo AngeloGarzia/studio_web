@@ -1,6 +1,6 @@
 import { assertEmptyAccepted, assertNotEmptied, emptyListingFields, guardsEmptyFields } from "../../shared/listingFields.js";
 import { lockLodging } from "../../shared/lodgingLock.js";
-import { hideRestorable, restoreHidden, subscriptionYearsToPrepare, UNPAID_OWNER, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
+import { CLEARED_UNPAID, hideRestorable, restoreHidden, subscriptionYearsToPrepare, UNPAID_OWNER, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
 import { assertEmailFree, issueSetupLink } from "../../shared/accountLinks.js";
 import { randomUUID } from "node:crypto";
 import { cleanupObject } from "../../shared/storageCleanup.js";
@@ -106,6 +106,25 @@ function publicPriceFrom(
     return monthlyRentCents > 0 ? { amountCents: monthlyRentCents, period: "MONTH" } : null;
   }
   return seasonal ?? null;
+}
+
+/** Transition manuelle refusée tant qu’un rétablissement automatique est attendu. */
+async function transitionUnlessRestorable(id: string, publicationStatus: "PENDING_REVIEW" | "HIDDEN") {
+  const { count } = await prisma.establishment.updateMany({
+    where: { id, archivedAt: null, hiddenForUnpaid: false, identityRestoreStatus: null },
+    data: { publicationStatus, isVisible: false, restoreVisible: null, ...CLEARED_UNPAID }
+  });
+  if (count) return;
+  const row = await prisma.establishment.findUnique({ where: { id }, select: { archivedAt: true, hiddenForUnpaid: true } });
+  if (!row) throw new AppError("NOT_FOUND", 404);
+  if (row.archivedAt) throw archivedError();
+  throw new AppError(
+    "RESTORE_PENDING",
+    409,
+    row.hiddenForUnpaid
+      ? "Ce logement est masqué pour impayé. Il retrouvera automatiquement son état précédent après le règlement de l’abonnement."
+      : "Ce logement est masqué en attendant la vérification d’identité. Il retrouvera automatiquement son état précédent après cette vérification."
+  );
 }
 
 const archivedError = () => new AppError("ESTABLISHMENT_ARCHIVED", 409, "Ce logement est archivé. Désarchivez-le d’abord.");
@@ -1098,7 +1117,7 @@ export class EstablishmentService {
         "Ce logement est en attente de retrait. Il reste visible et réservable jusqu’à la décision de l’admin."
       );
     }
-    await this.establishments.updateForAdmin(establishmentId, { publicationStatus: "PENDING_REVIEW", isVisible: false });
+    await transitionUnlessRestorable(establishmentId, "PENDING_REVIEW");
     return { ok: true as const, publicationStatus: "PENDING_REVIEW" as const };
   }
 
@@ -1147,7 +1166,7 @@ export class EstablishmentService {
     const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!existing) throw new AppError("NOT_FOUND", 404);
     if (existing.archivedAt) throw archivedError();
-    await this.establishments.updateForAdmin(establishmentId, { publicationStatus: "HIDDEN", isVisible: false });
+    await transitionUnlessRestorable(establishmentId, "HIDDEN");
     return { ok: true as const, publicationStatus: "HIDDEN" as const };
   }
 

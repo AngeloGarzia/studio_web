@@ -1,7 +1,7 @@
 import React from "react";
 import { useSearchParams } from "react-router-dom";
 import { ProposalDetails, expectedProposal } from "../components/ProposalDetails";
-import { api, type DecisionDetails } from "../lib/api";
+import { api, readApiError, type DecisionDetails } from "../lib/api";
 import { useLocale } from "../lib/locale";
 
 export function PriceDecisionPage({ extension = false }: { extension?: boolean }) {
@@ -35,8 +35,8 @@ export function PriceDecisionPage({ extension = false }: { extension?: boolean }
       const send = extension ? api.decidePublicBookingExtension : api.decidePublicBookingPrice;
       await send(bookingId, token, accept, expectedProposal(details, extension));
       setNotice(t(extension ? (accept ? "extensionDecision.accepted" : "extensionDecision.refused") : accept ? "client.accepted" : "client.refused"));
-    } catch {
-      setError(t("priceDecision.fail"));
+    } catch (e) {
+      setError(t(readApiError(e).code === "ESTABLISHMENT_ARCHIVED" ? "decision.archived" : "priceDecision.fail"));
     } finally {
       setBusy(false);
     }

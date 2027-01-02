@@ -409,6 +409,7 @@ export class MailService {
     const send = (input: SendMailInput) => sendWithOutbox(this.mail, label, input, event);
     trackDispatch(
       fn(send).catch(async (err) => {
+        if (err instanceof Error && err.message === "MAIL_QUEUE_FULL") return;
         logMailFailure(label, err);
         await alertLostMail(label, err).catch(() => {});
       })
@@ -454,7 +455,7 @@ export class MailService {
 
   /** Contre-proposition admin : dates proposées + message, sans changer la demande. */
   async sendCounterProposal(
-    payload: BookingMailPayload & { proposedStart: Date; proposedEnd: Date; message: string }
+    payload: BookingMailPayload & { proposedStart: Date; proposedEnd: Date; message: string; event?: string }
   ): Promise<void> {
     const owner = await this.loadOwnerContact();
     const locale = tenantLocale(payload);
@@ -510,7 +511,7 @@ export class MailService {
       subject,
       text,
       html
-    }]);
+    }], payload.event);
   }
 
   /** Confirme le compte : uniquement un lien à usage unique pour choisir le mot de passe. */
