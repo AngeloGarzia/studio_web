@@ -1,4 +1,5 @@
 import React from "react";
+import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { api, mediaUrl, readApiError, type PortfolioMedia } from "../../lib/api";
 
 export function AdminPortfolioPage() {
@@ -16,8 +17,9 @@ export function AdminPortfolioPage() {
   }, []);
 
   React.useEffect(() => {
-    void reload();
+    void reload().catch(() => setError("Les médias n’ont pas pu être chargés. Rechargez la page."));
   }, [reload]);
+  const action = useAdminAction(reload);
 
   const upload = async () => {
     setError(null);
@@ -58,9 +60,7 @@ export function AdminPortfolioPage() {
         throw new Error("UPLOAD_FAILED");
       }
 
-      if (type === "image") {
-        await api.adminGenerateThumbnail(media.id).catch(() => {});
-      }
+      await api.adminConfirmUpload(media.id);
 
       setTitle("");
       setFile(null);
@@ -68,21 +68,24 @@ export function AdminPortfolioPage() {
     } catch (e: unknown) {
       const parsed = readApiError(e);
       const code = parsed.code || parsed.message || "Erreur";
-      setError(code === "FILE_TOO_LARGE" ? "Le fichier est trop volumineux." : code);
+      setError(
+        code === "FILE_TOO_LARGE" ? "Le fichier est trop volumineux."
+        : code === "UNSUPPORTED_MEDIA_TYPE" ? "Ce fichier n’est pas une image ou une vidéo valide (JPEG, PNG, WebP, GIF, MP4, WebM, MOV)."
+        : code === "IMAGE_TOO_MANY_PIXELS" ? "L’image dépasse 50 mégapixels. Réduisez sa définition."
+        : code === "UPLOAD_FAILED" || code === "UPLOAD_MISSING" ? "Le fichier n’a pas pu être déposé. Réessayez."
+        : code === "RATE_LIMITED" ? "Trop d’envois. Réessayez dans quelques minutes."
+        : code
+      );
     } finally {
       setBusy(false);
     }
   };
 
-  const togglePublish = async (it: PortfolioMedia) => {
-    await api.adminUpdateMedia(it.id, { isPublished: !it.isPublished });
-    await reload();
-  };
+  const togglePublish = (it: PortfolioMedia) =>
+    action.run(() => api.adminUpdateMedia(it.id, { isPublished: !it.isPublished }), it.isPublished ? "Média masqué." : "Média publié.");
 
-  const remove = async (id: string) => {
-    await api.adminDeleteMedia(id);
-    await reload();
-  };
+  const remove = (id: string) =>
+    action.run(() => api.adminDeleteMedia(id), "Média supprimé.", "Supprimer définitivement ce média ?");
 
   return (
     <div className="sdg-container py-10">
@@ -93,12 +96,12 @@ export function AdminPortfolioPage() {
         <div className="text-sm font-extrabold tracking-tight text-slate-900">Ajouter un média</div>
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="md:col-span-5">
-            <label className="sdg-label">Titre</label>
-            <input className="sdg-input" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <label htmlFor="f-adminportfoliopage-99" className="sdg-label">Titre</label>
+            <input id="f-adminportfoliopage-99" className="sdg-input" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Type</label>
-            <select
+            <label htmlFor="f-adminportfoliopage-103" className="sdg-label">Type</label>
+            <select id="f-adminportfoliopage-103"
               className="sdg-input"
               value={type}
               onChange={(e) => setType(e.target.value === "video" ? "video" : "image")}
@@ -108,8 +111,8 @@ export function AdminPortfolioPage() {
             </select>
           </div>
           <div className="md:col-span-4">
-            <label className="sdg-label">Fichier</label>
-            <input
+            <label htmlFor="f-adminportfoliopage-114" className="sdg-label">Fichier</label>
+            <input id="f-adminportfoliopage-114"
               className="sdg-input p-2"
               type="file"
               accept={type === "video" ? "video/*" : "image/*"}
@@ -125,8 +128,10 @@ export function AdminPortfolioPage() {
           </button>
         </div>
 
-        {error && <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div>}
+        {error && <div role="alert" className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div>}
       </div>
+
+      <AdminFeedback feedback={action.feedback} />
 
       <div className="sdg-card mt-6 overflow-hidden">
         <div className="border-b border-slate-200/70 bg-white/40 px-4 py-3">
@@ -169,6 +174,7 @@ export function AdminPortfolioPage() {
                       className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-extrabold transition ${
                         it.isPublished ? "bg-emerald-600 text-white hover:bg-emerald-700" : "bg-slate-200 text-slate-900 hover:bg-slate-300"
                       }`}
+                      disabled={action.busy}
                       onClick={() => void togglePublish(it)}
                     >
                       {it.isPublished ? "Oui" : "Non"}
@@ -178,7 +184,7 @@ export function AdminPortfolioPage() {
                     <div className="max-w-[360px] truncate text-xs font-semibold text-water-800">{it.url ?? ""}</div>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button className="sdg-btn-danger" onClick={() => void remove(it.id)}>
+                    <button className="sdg-btn-danger" disabled={action.busy} onClick={() => void remove(it.id)}>
                       Supprimer
                     </button>
                   </td>

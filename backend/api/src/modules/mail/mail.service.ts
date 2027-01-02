@@ -1,6 +1,8 @@
 import { getEnv } from "../../config/env.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
-import type { MailSender } from "../../infra/mail.js";
+import { isValidMailAddress, type MailSender, type SendMailInput } from "../../infra/mail.js";
+import { alertBadRecipient, alertLostMail, logMailFailure, sendConfirmed, sendDirect, sendWithOutbox, trackDispatch, retryQueuedMails, type MailSendOptions } from "./mailOutbox.js";
+import { keyedHash, sha256 } from "../../shared/secretBox.js";
 import { eurosToLetters, formatEuro, formatYmdLong } from "../../shared/eurosFr.js";
 import { renderQuittancePdf, type QuittanceSignature } from "./quittancePdf.js";
 import type { SettingsRepository } from "../settings/settings.repository.js";
@@ -55,22 +57,44 @@ export type QuittanceMailPayload = {
   extraAttachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
 };
 
-/** Destinataires propriétaire : fiches de l’établissement, plus l’e-mail du bailleur s’il est différent. */
+type Notice = { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale; event?: string; dedupeMs?: number };
+
+/**
+ * Propriétaires sans adresse utilisable : leur copie est signalée à l’admin.
+ * Trace identifiée par propriétaire et événement, attendue par l’appelant
+ * (un seul appel, après validation) et dédupliquée sur l’événement.
+ */
+export async function alertUnreachableOwners(
+  label: string,
+  owners: Array<{ id?: string; email: string | null }>,
+  subject: string,
+  event: string
+): Promise<void> {
+  for (const owner of owners) {
+    if (!isValidMailAddress(owner.email?.trim() ?? "")) {
+      await alertBadRecipient(label, owner.email, subject, `${event}:noemail:${owner.id ?? owner.email?.trim().toLowerCase() ?? "sans-adresse"}`);
+    }
+  }
+}
+
+const uniqueRecipients = <T extends { email: string }>(list: T[]) =>
+  list.filter((item, index) => list.findIndex((o) => o.email.trim().toLowerCase() === item.email.trim().toLowerCase()) === index);
+
+/** Destinataires propriétaire : uniquement les fiches de l’établissement, jamais une adresse saisie librement. */
 export function quittanceOwnerCopies(
   owners: Array<{ email: string | null; firstName: string; lastName: string }>,
   tenantEmail: string,
-  bailleurEmail: string
+  _bailleurEmail: string
 ): Array<{ email: string; name: string }> {
   const tenant = tenantEmail.trim().toLowerCase();
   const copies = new Map<string, { email: string; name: string }>();
   const add = (raw: string | null | undefined, name: string) => {
     const email = raw?.trim() ?? "";
     const key = email.toLowerCase();
-    if (!key.includes("@") || key === tenant || copies.has(key)) return;
+    if (!isValidMailAddress(key) || key === tenant || copies.has(key)) return;
     copies.set(key, { email, name: name.trim() });
   };
   for (const owner of owners) add(owner.email, `${owner.firstName} ${owner.lastName}`.trim());
-  add(bailleurEmail, "");
   return [...copies.values()];
 }
 
@@ -390,50 +414,64 @@ export class MailService {
     };
   }
 
-  /** Fire-and-forget : ne fait jamais échouer le flux métier. */
-  private dispatch(label: string, fn: () => Promise<unknown>) {
-    if (!this.mail.enabled) return;
-    void fn().catch((err) => {
-      console.error(`[mail] ${label}`, err);
-    });
+  /** Envoi en arrière-plan : ne fait jamais échouer le flux métier. Tout passe par la file, même SMTP coupé. */
+  private dispatch(
+    label: string,
+    fn: (send: (input: SendMailInput) => Promise<void>) => Promise<unknown>,
+    event?: string,
+    opts: MailSendOptions = {}
+  ) {
+    const send = (input: SendMailInput) => sendWithOutbox(this.mail, label, input, event, opts);
+    trackDispatch(
+      fn(send).catch(async (err) => {
+        if (err instanceof Error && err.message === "MAIL_QUEUE_FULL") return;
+        logMailFailure(label, err);
+        await alertLostMail(label, err, event).catch(() => {});
+      })
+    );
+  }
+
+  retryOutbox(now = new Date()) {
+    return retryQueuedMails(this.mail, now);
   }
 
   notifyBookingCreated(payload: BookingMailPayload) {
-    this.dispatch("booking-created-admin", () => this.sendAdminNewBooking(payload));
-    this.dispatch("booking-created-guest", () => this.sendGuestBookingAck(payload));
+    this.dispatch("booking-created-admin", (send) => this.sendAdminNewBooking(payload, send), payload.bookingId);
+    this.dispatch("booking-created-guest", (send) => this.sendGuestBookingAck(payload, send), payload.bookingId);
   }
 
   notifyBookingStatusChanged(payload: BookingMailPayload) {
-    this.dispatch("booking-status-guest", () => this.sendGuestStatusUpdate(payload));
+    this.dispatch("booking-status-guest", (send) => this.sendGuestStatusUpdate(payload, send), `${payload.bookingId}:${payload.status}`);
   }
 
-  notifyNotice(input: { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale }) {
-    this.dispatch("notice", () => this.sendNotice(input));
+  notifyNotice(input: Notice) {
+    this.dispatch("notice", (send) => send(this.noticeMessage(input)), input.event, { dedupeMs: input.dedupeMs });
   }
 
-  async sendNotice(input: { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale }): Promise<boolean> {
-    if (!this.mail.enabled) return false;
-    const locale = parseUiLocale(input.locale);
-    const copy = mailCopy(locale);
+  sendAdminNotice(subject: string, text: string, event?: string) {
+    return this.sendNotice({ to: this.adminTo(), subject, text, event });
+  }
+
+  private noticeMessage(input: { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale }): SendMailInput {
+    const copy = mailCopy(parseUiLocale(input.locale));
     const hello = copy.hello(input.name);
-    await this.mail.send({
+    return {
       to: [{ email: input.to, name: input.name ?? undefined }],
       subject: input.subject,
       text: `${hello}\n\n${input.text}\n\nbalaruc.fr`,
-      html: `<p>${hello}</p><p>${input.text.replace(/\n/g, "<br/>")}</p><p>balaruc.fr</p>`
-    });
-    return true;
+      html: `<p>${escapeHtml(hello)}</p><p>${escapeHtml(input.text).replace(/\n/g, "<br/>")}</p><p>balaruc.fr</p>`
+    };
+  }
+
+  /** Vrai seulement si l’envoi est confirmé. */
+  async sendNotice(input: Notice): Promise<boolean> {
+    return sendConfirmed(this.mail, "notice-confirmed", this.noticeMessage(input), input.event, { dedupeMs: input.dedupeMs });
   }
 
   /** Contre-proposition admin : dates proposées + message, sans changer la demande. */
   async sendCounterProposal(
-    payload: BookingMailPayload & { proposedStart: Date; proposedEnd: Date; message: string }
+    payload: BookingMailPayload & { proposedStart: Date; proposedEnd: Date; message: string; event?: string }
   ): Promise<void> {
-    if (!this.mail.enabled) {
-      const err = new Error("MAIL_DISABLED");
-      err.name = "MAIL_DISABLED";
-      throw err;
-    }
     const owner = await this.loadOwnerContact();
     const locale = tenantLocale(payload);
     const copy = mailCopy(locale);
@@ -483,12 +521,12 @@ export class MailService {
       ],
       footerNote: owner.studioName
     });
-    await this.mail.send({
+    await sendDirect(this.mail, "counter-proposal", [{
       to: [{ email: payload.guestEmail, name: payload.guestName ?? undefined }],
       subject,
       text,
       html
-    });
+    }], payload.event, { dedupeMs: 60 * 60_000 });
   }
 
   /** Confirme le compte : uniquement un lien à usage unique pour choisir le mot de passe. */
@@ -496,12 +534,8 @@ export class MailService {
     to: string;
     name: string;
     setupUrl: string | null;
+    event?: string;
   }): Promise<void> {
-    if (!this.mail.enabled) {
-      const err = new Error("MAIL_DISABLED");
-      err.name = "MAIL_DISABLED";
-      throw err;
-    }
     const owner = await this.loadOwnerContact();
     const loginUrl = `${getPrimaryAppOrigin()}/connexion`;
     const greeting = payload.name.trim() ? `Bonjour ${payload.name.trim()},` : "Bonjour,";
@@ -535,21 +569,16 @@ export class MailService {
       ],
       footerNote: owner.studioName
     });
-    await this.mail.send({
+    await sendDirect(this.mail, "account-confirmation", [{
       to: [{ email: payload.to, name: payload.name.trim() || undefined }],
       subject: "Votre compte est créé",
       text,
       html
-    });
+    }], payload.event);
   }
 
   /** Lien à usage unique pour activer un compte invité. */
-  async sendGuestAccountClaim(payload: { to: string; name: string; setupUrl: string; locale?: UiLocale }): Promise<void> {
-    if (!this.mail.enabled) {
-      const err = new Error("MAIL_DISABLED");
-      err.name = "MAIL_DISABLED";
-      throw err;
-    }
+  async sendGuestAccountClaim(payload: { to: string; name: string; setupUrl: string; locale?: UiLocale; event?: string }): Promise<void> {
     const owner = await this.loadOwnerContact();
     const locale = parseUiLocale(payload.locale);
     const copy = mailCopy(locale);
@@ -579,21 +608,16 @@ export class MailService {
       ],
       footerNote: owner.studioName
     });
-    await this.mail.send({
+    await sendDirect(this.mail, "guest-claim", [{
       to: [{ email: payload.to, name: payload.name.trim() || undefined }],
       subject: copy.claimSubject,
       text,
       html
-    });
+    }], payload.event);
   }
 
   /** Lien pour choisir un nouveau mot de passe (oubli / reset). */
-  async sendPasswordReset(payload: { to: string; name: string; resetUrl: string; locale?: UiLocale }): Promise<void> {
-    if (!this.mail.enabled) {
-      const err = new Error("MAIL_DISABLED");
-      err.name = "MAIL_DISABLED";
-      throw err;
-    }
+  async sendPasswordReset(payload: { to: string; name: string; resetUrl: string; locale?: UiLocale; event?: string }): Promise<void> {
     const owner = await this.loadOwnerContact();
     const locale = parseUiLocale(payload.locale);
     const copy = mailCopy(locale);
@@ -623,21 +647,16 @@ export class MailService {
       ],
       footerNote: owner.studioName
     });
-    await this.mail.send({
+    await sendDirect(this.mail, "password-reset", [{
       to: [{ email: payload.to, name: payload.name.trim() || undefined }],
       subject: copy.resetSubject,
       text,
       html
-    });
+    }], payload.event);
   }
 
   /** Quittance ou reçu, tel qu’établi par l’admin, envoyé au locataire. */
   async sendQuittance(payload: QuittanceMailPayload): Promise<void> {
-    if (!this.mail.enabled) {
-      const err = new Error("MAIL_DISABLED");
-      err.name = "MAIL_DISABLED";
-      throw err;
-    }
     const owner = await this.loadOwnerContact();
     const dueCents = payload.rentCents + payload.chargesCents;
     const fullPayment = payload.receivedCents >= dueCents;
@@ -709,11 +728,56 @@ export class MailService {
         name: copy.name,
         hello: `Bonjour${copy.name ? ` ${copy.name}` : ""}, voici la copie de la ${fullPayment ? "quittance" : "du reçu"} de loyer adressée à ${payload.tenantName}.`
       }))
-    ].filter((recipient, index, all) => {
-      const key = recipient.email.trim().toLowerCase();
-      return key.includes("@") && all.findIndex((item) => item.email.trim().toLowerCase() === key) === index;
-    });
-    for (const recipient of recipients) {
+    ];
+    const batch: SendMailInput[] = [];
+    const events: string[] = [];
+    // Empreinte de tout ce qui est rendu : un rejeu identique dans l’heure
+    // glissante ne renvoie pas, tout changement (signature, adresse, copie,
+    // image plateforme, coordonnées) produit un nouvel envoi. Par
+    // destinataire, pour qu’une copie ajoutée ne renvoie pas au locataire.
+    const fingerprint = keyedHash(
+      "quittance-replay",
+      JSON.stringify({
+        bailleurName: payload.bailleurName,
+        bailleurAddress: payload.bailleurAddress,
+        bailleurPhone: payload.bailleurPhone,
+        bailleurEmail: payload.bailleurEmail,
+        tenantName: payload.tenantName,
+        tenantAddress: payload.tenantAddress ?? null,
+        logement: payload.logement,
+        periodFrom: payload.periodFrom,
+        periodTo: payload.periodTo,
+        rentCents: payload.rentCents,
+        chargesCents: payload.chargesCents,
+        receivedCents: payload.receivedCents,
+        paymentDate: payload.paymentDate,
+        paymentMethod: payload.paymentMethod,
+        place: payload.place,
+        issueDate: payload.issueDate,
+        feeLines: payload.feeLines,
+        occupants: payload.occupants ?? null,
+        platform: payload.platform ?? null,
+        furnishedTourism: payload.furnishedTourism ?? null,
+        signatures: (payload.signatures ?? []).map((sig) => ({
+          caption: sig.caption,
+          role: sig.role,
+          png: sig.png && sig.png.byteLength > 0 ? sha256(Buffer.from(sig.png).toString("base64")) : null
+        })),
+        platformProof: payload.platformProof
+          ? { platform: payload.platformProof.platform, image: sha256(payload.platformProof.image.toString("base64")) }
+          : null,
+        extraAttachments: (payload.extraAttachments ?? []).map((a) => ({
+          filename: a.filename,
+          contentType: a.contentType,
+          content: sha256(a.content.toString("base64"))
+        })),
+        ownerContact: owner
+      })
+    );
+    for (const recipient of uniqueRecipients(recipients)) {
+      events.push(
+        `quittance:${keyedHash("quittance-recipient", JSON.stringify({ fingerprint, email: recipient.email.trim().toLowerCase(), name: recipient.name, hello: recipient.hello }))}`
+      );
       const text = [
         recipient.hello,
         "",
@@ -755,7 +819,7 @@ export class MailService {
         ],
         footerNote: owner.studioName
       });
-      await this.mail.send({
+      batch.push({
         to: [{ email: recipient.email, name: recipient.name || undefined }],
         subject,
         text,
@@ -766,19 +830,15 @@ export class MailService {
         ]
       });
     }
+    await sendDirect(this.mail, "quittance", batch, events, { dedupeMs: 60 * 60_000 });
   }
 
-  /** Envoi synchrone (action admin) — lève si SMTP off ou envoi échoue. */
+  /** Envoi synchrone (action admin) — accepté dès la mise en file. */
   async sendBookingEmailToGuest(payload: BookingMailPayload): Promise<void> {
-    if (!this.mail.enabled) {
-      const err = new Error("MAIL_DISABLED");
-      err.name = "MAIL_DISABLED";
-      throw err;
-    }
     await this.sendGuestBookingNotice(payload);
   }
 
-  private async sendAdminNewBooking(p: BookingMailPayload) {
+  private async sendAdminNewBooking(p: BookingMailPayload, send: (input: SendMailInput) => Promise<void>) {
     const period = formatStayPeriodFr(p.startDate, p.endDate);
     const subject = `[Réservation] Nouvelle demande ${period}`;
     const adminUrl = `${getPrimaryAppOrigin()}/admin/calendrier`;
@@ -820,7 +880,7 @@ export class MailService {
         { type: "p", text: "Ne pas répondre via ce mail.", muted: true }
       ]
     });
-    await this.mail.send({
+    await send({
       to: [{ email: this.adminTo() }],
       subject,
       text,
@@ -828,7 +888,7 @@ export class MailService {
     });
   }
 
-  private async sendGuestBookingAck(p: BookingMailPayload) {
+  private async sendGuestBookingAck(p: BookingMailPayload, send: (input: SendMailInput) => Promise<void>) {
     const owner = await this.loadOwnerContact();
     const locale = tenantLocale(p);
     const copy = mailCopy(locale);
@@ -862,7 +922,7 @@ export class MailService {
       ],
       footerNote: owner.studioName
     });
-    await this.mail.send({
+    await send({
       to: [{ email: p.guestEmail, name: p.guestName ?? undefined }],
       subject,
       text,
@@ -870,7 +930,7 @@ export class MailService {
     });
   }
 
-  private async sendGuestStatusUpdate(p: BookingMailPayload) {
+  private async sendGuestStatusUpdate(p: BookingMailPayload, send: (input: SendMailInput) => Promise<void>) {
     const owner = await this.loadOwnerContact();
     const locale = tenantLocale(p);
     const copy = mailCopy(locale);
@@ -903,7 +963,7 @@ export class MailService {
       ],
       footerNote: owner.studioName
     });
-    await this.mail.send({
+    await send({
       to: [{ email: p.guestEmail, name: p.guestName ?? undefined }],
       subject,
       text,
@@ -931,12 +991,10 @@ export class MailService {
         hello: `Bonjour${item.name ? ` ${item.name}` : ""}, voici la copie du récapitulatif de réservation adressé à ${guestLabel}.`,
         locale: "fr" as UiLocale
       }))
-    ].filter((recipient, index, all) => {
-      const key = recipient.email.trim().toLowerCase();
-      return key.includes("@") && all.findIndex((item) => item.email.trim().toLowerCase() === key) === index;
-    });
+    ];
+    const batch: SendMailInput[] = [];
 
-    for (const recipient of recipients) {
+    for (const recipient of uniqueRecipients(recipients)) {
       const recipientCopy = mailCopy(recipient.locale);
       const text = [
         recipient.hello,
@@ -976,12 +1034,13 @@ export class MailService {
         ],
         footerNote: owner.studioName
       });
-      await this.mail.send({
+      batch.push({
         to: [{ email: recipient.email, name: recipient.name || undefined }],
         subject: recipientCopy.noticeSubject(statusLabel(recipient.locale, p.status), formatStayPeriod(recipient.locale, p.startDate, p.endDate)),
         text,
         html
       });
     }
+    await sendDirect(this.mail, "booking-notice", batch);
   }
 }

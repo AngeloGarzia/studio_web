@@ -1,6 +1,7 @@
 import React from "react";
 import { api, apiUrl } from "../../lib/api";
 import { DateField } from "../../lib/dateField";
+import { LoadMore, useDebounced, usePages } from "../../components/LoadMore";
 
 /**
  * Mentions du modèle 2026 (article 21 de la loi n° 89-462 du 6 juillet 1989) :
@@ -148,7 +149,29 @@ function logementAddress(raw: string | null | undefined): string {
   return `${address}, 34540 Balaruc-les-Bains`;
 }
 
+const eligibleStays = (rows: StayRow[]) =>
+  rows.filter((b) => b.status === "CONFIRMED" && ymd(b.startDate) <= todayYmd()).sort((a, b) => ymd(b.startDate).localeCompare(ymd(a.startDate)));
+
 export function AdminQuittancePage() {
+  const pager = usePages();
+  const { pages } = pager;
+  const [stayQuery, setStayQuery] = React.useState("");
+  const searched = useDebounced(stayQuery.trim());
+  const [loaded, setLoaded] = React.useState(0);
+  const [picked, setPicked] = React.useState<StayRow | null>(null);
+  const latest = React.useRef("");
+  const loadStays = React.useCallback(async () => {
+    if (latest.current !== searched) pages.current = 1;
+    latest.current = searched;
+    const rows = (await api.adminSearchBookings({ q: searched, started: true }, pages.current)) as StayRow[];
+    if (latest.current !== searched) return;
+    setLoaded(rows.length);
+    setStays(eligibleStays(rows));
+  }, [pages, searched]);
+  React.useEffect(() => {
+    void loadStays().catch((e: unknown) => setLoadError(e && typeof e === "object" && "error" in e ? String((e as { error: unknown }).error) : "Erreur"));
+  }, [loadStays]);
+
   const [stays, setStays] = React.useState<StayRow[]>([]);
   const [rentalKind, setRentalKind] = React.useState<"FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY">("FURNISHED_TOURISM");
   const [establishmentId, setEstablishmentId] = React.useState("");
@@ -188,8 +211,7 @@ export function AdminQuittancePage() {
     let cancelled = false;
     void (async () => {
       try {
-        const [bookings, settings, establishments] = await Promise.all([
-          api.adminBookings() as Promise<StayRow[]>,
+        const [settings, establishments] = await Promise.all([
           api.adminGetSettings() as Promise<{
             ownerName?: string | null;
             address?: string | null;
@@ -199,11 +221,6 @@ export function AdminQuittancePage() {
           api.adminEstablishments()
         ]);
         if (cancelled) return;
-        const today = todayYmd();
-        const eligible = bookings
-          .filter((b) => b.status === "CONFIRMED" && ymd(b.startDate) <= today)
-          .sort((a, b) => ymd(b.startDate).localeCompare(ymd(a.startDate)));
-        setStays(eligible);
         setBailleurName(settings?.ownerName?.trim() || "Studio des Grenadiers");
         setBailleurAddress(settings?.address?.trim() || "");
         setBailleurPhone(settings?.phone?.trim() || "");
@@ -251,6 +268,7 @@ export function AdminQuittancePage() {
 
   const onPickStay = async (id: string) => {
     setStayId(id);
+    setPicked(stays.find((b) => b.id === id) ?? null);
     setFeeLines([]);
     setMailStatus(null);
     setPlatformProof(null);
@@ -279,7 +297,7 @@ export function AdminQuittancePage() {
         setRentInput("");
         setChargesInput(centsToInput(charges));
         setReceivedInput("");
-        setLoadError("Tarif sur demande : renseigne le loyer manuellement.");
+        setLoadError("Tarif sur demande : renseignez le loyer manuellement.");
       } else {
         const rent = detail.pricing.totalCents;
         setRentInput(centsToInput(rent));
@@ -355,6 +373,10 @@ export function AdminQuittancePage() {
         return;
       }
     }
+    if (mailFiles.reduce((sum, file) => sum + file.size, 0) > 10_000_000) {
+      setMailStatus("Les pièces jointes dépassent 10 Mo au total.");
+      return;
+    }
     setSendingMail(true);
     setMailStatus(null);
     try {
@@ -394,7 +416,8 @@ export function AdminQuittancePage() {
       else if (code === "STAY_NOT_STARTED") setMailStatus("Le séjour n’a pas encore commencé.");
       else if (code === "STAY_NOT_CONFIRMED") setMailStatus("La réservation n’est pas confirmée.");
       else if (code === "ATTACHMENT_TYPE") setMailStatus("Les pièces jointes doivent être un PDF, un JPEG, un PNG ou un WebP.");
-      else if (code === "ATTACHMENT_TOO_LARGE") setMailStatus("Une pièce jointe dépasse 8 Mo.");
+      else if (code === "ATTACHMENT_TOO_LARGE") setMailStatus("Pièces jointes trop lourdes : 8 Mo par fichier et 10 Mo au total.");
+      else if (code === "QUITTANCE_RECIPIENT") setMailStatus("La quittance ne peut être envoyée qu’à l’adresse enregistrée sur la fiche du locataire.");
       else if (code === "TOO_MANY_ATTACHMENTS") setMailStatus("Huit pièces jointes au maximum.");
       else setMailStatus("L’envoi a échoué.");
     } finally {
@@ -465,6 +488,14 @@ export function AdminQuittancePage() {
             </>
           ) : (
             <>
+              <input
+                type="search"
+                className="sdg-input mb-3"
+                value={stayQuery}
+                onChange={(e) => setStayQuery(e.target.value)}
+                placeholder="Rechercher un séjour : nom, e-mail, date…"
+                aria-label="Rechercher un séjour"
+              />
               <label className="sdg-label" htmlFor="quittance-stay">
                 Séjour
               </label>
@@ -475,13 +506,14 @@ export function AdminQuittancePage() {
                 onChange={(e) => void onPickStay(e.target.value)}
               >
                 <option value="">Choisir un séjour passé ou en cours</option>
-                {stays.map((b) => (
+                {(picked && !stays.some((b) => b.id === picked.id) ? [picked, ...stays] : stays).map((b) => (
                   <option key={b.id} value={b.id}>
                     {stayLabel(b)}
                   </option>
                 ))}
               </select>
-              {stays.length === 0 ? <p className="mt-2 text-sm text-slate-600">Aucun séjour confirmé déjà commencé.</p> : null}
+              {stays.length === 0 ? <p className="mt-2 text-sm text-slate-600">{searched ? "Aucun séjour ne correspond." : "Aucun séjour confirmé déjà commencé."}</p> : null}
+              <LoadMore pager={pager} counts={[loaded]} reload={loadStays} />
             </>
           )}
           {loadingStay ? <p className="mt-2 text-sm font-semibold text-slate-700">Chargement du séjour…</p> : null}
@@ -666,7 +698,7 @@ export function AdminQuittancePage() {
                 ))}
               </ul>
             ) : (
-              <p className="mt-1 text-sm text-slate-600">PDF, JPEG, PNG ou WebP. Huit fichiers au maximum, 8 Mo chacun. Ils s’ajoutent au PDF de la quittance.</p>
+              <p className="mt-1 text-sm text-slate-600">PDF, JPEG, PNG ou WebP. Huit fichiers au maximum, 8 Mo chacun et 10 Mo au total. Ils s’ajoutent au PDF de la quittance.</p>
             )}
           </div>
 

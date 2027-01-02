@@ -3,6 +3,7 @@ import type { Express } from "express";
 import type { Agent } from "supertest";
 import { createTestApp } from "./app.js";
 import type { TestUser } from "./factories.js";
+import { settleDispatches } from "../src/modules/mail/mailOutbox.js";
 
 export const TEST_APP_ORIGIN = "http://localhost:5173";
 
@@ -16,8 +17,14 @@ export function getTestApp(): Express {
 function withAppOrigin<T extends ReturnType<typeof request> | Agent>(client: T): T {
   for (const method of ["post", "put", "patch", "delete"] as const) {
     const original = client[method].bind(client);
-    (client as unknown as Record<string, (url: string) => ReturnType<typeof original>>)[method] = (url: string) =>
-      original(url).set("Origin", TEST_APP_ORIGIN);
+    (client as unknown as Record<string, (url: string) => ReturnType<typeof original>>)[method] = (url: string) => {
+        const req = original(url).set("Origin", TEST_APP_ORIGIN);
+        // Les e-mails passent par la file avant l’envoi : on les laisse partir avant de rendre la main au test.
+        const end = req.end.bind(req) as (cb: (...a: unknown[]) => void) => unknown;
+        (req as unknown as { end: unknown }).end = (cb: (...a: unknown[]) => void) =>
+          end((...a) => void settleDispatches(/\/auth\/(register|forgot-password)/.test(url) ? 5000 : 1000).then(() => cb(...a)));
+        return req;
+      };
   }
   return client;
 }

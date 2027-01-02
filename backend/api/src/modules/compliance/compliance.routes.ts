@@ -1,6 +1,10 @@
 import { Router } from "express";
+import { subscriptionTerms } from "../../shared/subscription.js";
+import { listMailFailures } from "../mail/mailOutbox.js";
+import { listStorageFailures } from "../../shared/storageCleanup.js";
 import { z } from "zod";
 import { requireAdmin, requireAuth, requireSuperAdmin } from "../../middleware/auth.js";
+import { parsePage } from "../../shared/pagination.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import type { AuthedRequest } from "../../middleware/auth.js";
 import type { ComplianceService } from "./compliance.service.js";
@@ -22,6 +26,17 @@ const ChargeBody = z.object({
 
 export function createComplianceRouter(service: ComplianceService): Router {
   const r = Router();
+  r.get(
+    "/admin/mail-failures",
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => res.json(await listMailFailures(parsePage(req.query))))
+  );
+  r.get("/admin/storage-failures", requireSuperAdmin, asyncHandler(async (_req, res) => res.json(await listStorageFailures())));
+  r.get("/admin/unverified-listings", requireSuperAdmin, asyncHandler(async (req, res) => res.json(await service.listUnverifiedListings(parsePage(req.query)))));
+  r.get("/admin/subscription-reminders", requireSuperAdmin, (_req, res) => {
+    const terms = subscriptionTerms();
+    res.json(terms ? { active: true, ...terms } : { active: false });
+  });
   r.post(
     "/reviews",
     requireAuth,
@@ -33,13 +48,13 @@ export function createComplianceRouter(service: ComplianceService): Router {
   r.get(
     "/admin/reviews",
     requireSuperAdmin,
-    asyncHandler(async (req: AuthedRequest, res) => res.json(await service.listPendingReviews(req.auth!.role)))
+    asyncHandler(async (req: AuthedRequest, res) => res.json(await service.listPendingReviews(req.auth!.role, parsePage(req.query))))
   );
   r.get(
     "/admin/reviews/published",
     requireAdmin,
     asyncHandler(async (req: AuthedRequest, res) =>
-      res.json(await service.listPublishedReviews(req.auth!.sub, req.auth!.role))
+      res.json(await service.listPublishedReviews(req.auth!.sub, req.auth!.role, parsePage(req.query)))
     )
   );
   r.post(

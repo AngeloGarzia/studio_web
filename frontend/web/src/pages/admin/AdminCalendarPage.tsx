@@ -1,4 +1,9 @@
+import { IcalPanel } from "../../components/IcalPanel";
+import { LoadMore, useDebounced, usePages } from "../../components/LoadMore";
+import { PAGE_SIZE } from "../../lib/api";
 import React from "react";
+import { handleDayKey } from "../../lib/calendarKeys";
+import { bookingActions, bookingStatusUi, effectiveStatus } from "../../lib/bookingStatus";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin, { type DateClickArg } from "@fullcalendar/interaction";
@@ -15,6 +20,7 @@ import {
 
 function calendarError(e: unknown, fallback = "Erreur"): string {
   const parsed = readApiError(e);
+  if ((parsed.code === "ICAL_BLOCK" || parsed.code === "ESTABLISHMENT_ARCHIVED") && parsed.message) return parsed.message;
   return parsed.code || parsed.message || fallback;
 }
 import { DateField } from "../../lib/dateField";
@@ -217,12 +223,14 @@ function countInclusiveWallDays(fromYmd: string, toYmd: string): number {
 }
 
 function addBookingError(code: string): string {
+  if (code === "ESTABLISHMENT_ARCHIVED") return "Ce logement est archivé. Désarchivez-le d’abord.";
   if (code === "DATES_UNAVAILABLE") return "Ces dates ne sont pas libres.";
   if (code === "PAST_DATES") return "Les dates passées ne peuvent pas être demandées.";
   if (code === "MIN_NIGHTS") return "Ce séjour est plus court que la durée minimale du logement.";
   if (code === "MAINTENANCE_MODE") return "Les réservations sont temporairement suspendues.";
   if (code === "ARRIVAL_NOT_ALLOWED") return "L’arrivée n’est pas autorisée ce jour.";
   if (code === "DEPARTURE_NOT_ALLOWED") return "Le départ n’est pas autorisé ce jour.";
+  if (code === "CLIENT_UNAVAILABLE") return "Impossible d’enregistrer ce client. Contactez l’administrateur.";
   if (code === "CLIENT_NOT_FOUND") return "Ce client n’est plus en base.";
   if (code === "EMAIL_TAKEN") return "Cet email appartient déjà à un compte qui n’est pas un client.";
   if (code === "VALIDATION_ERROR") return "Vérifiez les dates et les informations du client.";
@@ -302,6 +310,14 @@ function NoEntryIcon({ title, className }: { title: string; className: string })
 }
 
 export function AdminCalendarPage() {
+  const [canEditClient, setCanEditClient] = React.useState(false);
+  const [canSync, setCanSync] = React.useState(false);
+  React.useEffect(() => {
+    api.me().then((me) => {
+      setCanEditClient(me.role === "ADMIN");
+      setCanSync(me.role === "ADMIN" || me.role === "OWNER");
+    }).catch(() => setCanEditClient(false));
+  }, []);
   const [wide, setWide] = React.useState<boolean>(() => (typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : false));
   const calRef = React.useRef<FullCalendar | null>(null);
   /** Évite que `dateClick` annule ou double-traitent juste après un `select` (glisser). */
@@ -325,7 +341,7 @@ export function AdminCalendarPage() {
   const [bookingModalData, setBookingModalData] = React.useState<AdminBookingDetail | null>(null);
   const [bookingLoading, setBookingLoading] = React.useState(false);
   const [bookingSearch, setBookingSearch] = React.useState("");
-  const [bookingStatusFilter, setBookingStatusFilter] = React.useState<"ALL" | "CONFIRMED" | "PENDING" | "CANCELLED">("ALL");
+  const [bookingStatusFilter, setBookingStatusFilter] = React.useState<"ALL" | "CONFIRMED" | "PENDING" | "CANCELLED" | "EXPIRED">("ALL");
   const [mailSendingId, setMailSendingId] = React.useState<string | null>(null);
   const [mailStatusById, setMailStatusById] = React.useState<Record<string, string>>({});
   const [proposal, setProposal] = React.useState<{
@@ -369,6 +385,7 @@ export function AdminCalendarPage() {
     extensionPrice: ""
   });
   const [clients, setClients] = React.useState<BookingClient[]>([]);
+  const [invitations, setInvitations] = React.useState<Array<{ id: string; status: string; email: string; firstName: string; lastName: string; startDate: string; endDate: string; expiresAt: string }>>([]);
   const [addForm, setAddForm] = React.useState({
     start: "",
     end: "",
@@ -495,17 +512,61 @@ export function AdminCalendarPage() {
     [loadStayPromoRules]
   );
 
+  const pager = usePages();
+  const { pages } = pager;
+  const [listed, setListed] = React.useState(0);
+  const [listedIds, setListedIds] = React.useState<Set<string>>(new Set());
+  const searchPager = usePages();
+  const searchPages = searchPager.pages;
+  const searched = useDebounced(bookingSearch.trim());
+  const status = bookingStatusFilter === "ALL" ? "" : bookingStatusFilter;
+  const searchKey = searched || status ? `${status}|${searched}` : "";
+  const [found, setFound] = React.useState<{ key: string; ids: Set<string> } | null>(null);
+  const [searchFailed, setSearchFailed] = React.useState(false);
+  const latestSearch = React.useRef("");
+  const runSearch = React.useCallback(async () => {
+    if (latestSearch.current !== searchKey) searchPages.current = 1;
+    latestSearch.current = searchKey;
+    setSearchFailed(false);
+    if (!searchKey) {
+      setFound(null);
+      return;
+    }
+    const rows = await api.adminSearchBookings({ q: searched, status }, searchPages.current);
+    if (latestSearch.current !== searchKey) return;
+    const fresh = rows.map((row) => ({ ...row, status: effectiveStatus(row), rawStatus: row.status }));
+    const ids = new Set(fresh.map((row) => row.id));
+    // Les résultats rejoignent la liste commune pour que la fiche détail les retrouve.
+    setBookings((prev) => [...prev.filter((row) => !ids.has(row.id)), ...fresh]);
+    setFound({ key: searchKey, ids });
+  }, [searchKey, searched, status, searchPages]);
+  const [reloads, setReloads] = React.useState(0);
+  React.useEffect(() => {
+    void runSearch().catch(() => setSearchFailed(true));
+  }, [runSearch, reloads]);
   const reload = React.useCallback(async () => {
-    const [c, b] = await Promise.all([
+    const [c, b, inv] = await Promise.all([
       visibleRange ? api.adminCalendar(visibleRange.from, visibleRange.to) : api.adminCalendar(),
-      api.adminBookings()
+      api.adminBookings(pages.current),
+      api.adminClientInvitations().catch(() => [])
     ]);
+    setInvitations(inv);
+    setListed(b.length);
+    let all = b;
+    // La grille doit montrer toutes les réservations de la période affichée, même anciennes.
+    if (visibleRange && b.length >= pages.current * PAGE_SIZE) {
+      const known = new Set(b.map((row) => row.id));
+      const inRange = await api.adminBookingsInRange(visibleRange.from, visibleRange.to);
+      all = [...b, ...inRange.filter((row) => !known.has(row.id))];
+    }
     setCal(c);
-    setBookings(b);
-  }, [visibleRange]);
+    setListedIds(new Set(all.map((row) => row.id)));
+    setBookings(all.map((row) => ({ ...row, status: effectiveStatus(row), rawStatus: row.status })));
+    setReloads((n) => n + 1);
+  }, [visibleRange, pages]);
 
   React.useEffect(() => {
-    void reload();
+    void reload().catch(() => setError("Le calendrier n’a pas pu être chargé. Rechargez la page."));
   }, [reload]);
 
   React.useEffect(() => {
@@ -532,7 +593,7 @@ export function AdminCalendarPage() {
       start: b.startDate,
       end: b.endDate,
       display: "background" as const,
-      backgroundColor: b.status === "CONFIRMED" ? "#c1121f" : "#f7b801"
+      backgroundColor: bookingStatusUi(b.status).color
     }));
     const blockEvents: EventInput[] = (cal?.blocks ?? []).map((blk, i) => ({
       id: `blk:${blk.startDate}:${blk.endDate}:${i}`,
@@ -743,7 +804,7 @@ export function AdminCalendarPage() {
     }
   };
 
-  const onPeriodDayToggle = (arg: DateClickArg) => {
+  const onPeriodDayToggle = (arg: Pick<DateClickArg, "dateStr" | "date"> & { jsEvent?: MouseEvent }) => {
     const api = calRef.current?.getApi();
     if (Date.now() < suppressDateClickUntilRef.current) {
       try {
@@ -847,7 +908,8 @@ export function AdminCalendarPage() {
     });
   }, [contiguousPeriodChunks, cal]);
 
-  const setStatus = async (id: string, status: "PENDING" | "CONFIRMED" | "CANCELLED") => {
+  const setStatus = async (id: string, status: "CONFIRMED" | "CANCELLED") => {
+    if (status === "CANCELLED" && !window.confirm("Annuler cette réservation ? Cette action est définitive.")) return;
     setError(null);
     try {
       await api.adminSetBookingStatus(id, status);
@@ -917,9 +979,7 @@ export function AdminCalendarPage() {
         ...(addForm.mode === "existing"
           ? {
               clientId: addForm.clientId,
-              firstName: addForm.firstName.trim(),
-              lastName: addForm.lastName.trim(),
-              residenceAddress: addForm.residenceAddress.trim()
+              ...(canEditClient ? { firstName: addForm.firstName.trim(), lastName: addForm.lastName.trim(), residenceAddress: addForm.residenceAddress.trim() } : {})
             }
           : {
               client: {
@@ -931,7 +991,7 @@ export function AdminCalendarPage() {
               ...(addForm.residenceAddress.trim() ? { residenceAddress: addForm.residenceAddress.trim() } : {})
             })
       });
-      if (addForm.platformEnabled && platformFile) {
+      if (addForm.platformEnabled && platformFile && result.booking) {
         try {
           await api.adminUploadBookingPlatformImage(result.booking.id, platformFile);
         } catch (imageError: unknown) {
@@ -943,7 +1003,13 @@ export function AdminCalendarPage() {
         }
       }
       setAddOpen(false);
-      setAddNotice(result.clientCreated ? "Client créé et réservation ajoutée." : "Réservation ajoutée.");
+      setAddNotice(
+        result.invitation
+          ? "Invitation envoyée au client : réservation en attente de son acceptation, dates non bloquées."
+          : result.clientCreated
+            ? "Client créé et réservation ajoutée."
+            : "Réservation ajoutée."
+      );
       await reload();
     } catch (e: unknown) {
       setAddError(addBookingError(readApiError(e).code));
@@ -1141,10 +1207,7 @@ export function AdminCalendarPage() {
         endDate: editForm.end,
         notes: editForm.notes.trim(),
         platform: editForm.platformEnabled ? editForm.platform : null,
-        residenceAddress: editForm.residenceAddress.trim(),
-        firstName: editForm.firstName.trim(),
-        lastName: editForm.lastName.trim(),
-        phone: editForm.phone.trim(),
+        ...(canEditClient ? { residenceAddress: editForm.residenceAddress.trim(), firstName: editForm.firstName.trim(), lastName: editForm.lastName.trim(), phone: editForm.phone.trim() } : {}),
         ...(extending ? { extensionPriceCents: Math.round(extensionEuros * 100) } : {})
       });
       if (editForm.platformEnabled && editFile) {
@@ -1182,6 +1245,7 @@ export function AdminCalendarPage() {
       if (s === "CONFIRMED") return "confirmé confirme confirmed";
       if (s === "PENDING") return "en attente pending attente";
       if (s === "CANCELLED") return "annulé annule cancelled canceled";
+      if (s === "EXPIRED") return "expiré expire expired";
       return s;
     };
     const haystack = (b: AdminBooking) => {
@@ -1203,11 +1267,12 @@ export function AdminCalendarPage() {
       ];
       return parts.filter(Boolean).join(" ").toLowerCase();
     };
-    let rows = [...(bookings ?? [])];
+    const server = found && found.key === searchKey && q === searched.toLowerCase() ? found.ids : null;
+    let rows = (bookings ?? []).filter((b) => (server ? server.has(b.id) : listedIds.has(b.id)));
     if (bookingStatusFilter !== "ALL") {
       rows = rows.filter((b) => b.status === bookingStatusFilter);
     }
-    if (q) {
+    if (q && !server) {
       rows = rows.filter((b) => haystack(b).includes(q));
     }
     const rank = (s: string) => (s === "PENDING" ? 0 : s === "CONFIRMED" ? 1 : 2);
@@ -1219,7 +1284,7 @@ export function AdminCalendarPage() {
       return new Date(b.startDate).getTime() - new Date(a.startDate).getTime();
     });
     return rows;
-  }, [bookingSearch, bookingStatusFilter, bookings]);
+  }, [bookingSearch, bookingStatusFilter, bookings, found, searchKey, searched, listedIds]);
 
   return (
     <div className="sdg-container py-10">
@@ -1236,24 +1301,24 @@ export function AdminCalendarPage() {
 
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="md:col-span-3">
-            <label className="sdg-label">Période du (1re nuit)</label>
-            <DateField className="sdg-input" value={spValidFrom} onChange={setSpValidFrom} />
+            <label htmlFor="f-admincalendarpage-1243" className="sdg-label">Période du (1re nuit)</label>
+            <DateField id="f-admincalendarpage-1243" className="sdg-input" value={spValidFrom} onChange={setSpValidFrom} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Au (dernière nuit incluse)</label>
-            <DateField className="sdg-input" value={spValidTo} onChange={setSpValidTo} />
+            <label htmlFor="f-admincalendarpage-1247" className="sdg-label">Au (dernière nuit incluse)</label>
+            <DateField id="f-admincalendarpage-1247" className="sdg-input" value={spValidTo} onChange={setSpValidTo} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Nuits min.</label>
-            <input className="sdg-input" value={spMinNights} onChange={(e) => setSpMinNights(e.target.value)} inputMode="numeric" />
+            <label htmlFor="f-admincalendarpage-1251" className="sdg-label">Nuits min.</label>
+            <input id="f-admincalendarpage-1251" className="sdg-input" value={spMinNights} onChange={(e) => setSpMinNights(e.target.value)} inputMode="numeric" />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Réduction %</label>
-            <input className="sdg-input" value={spPromoPct} onChange={(e) => setSpPromoPct(e.target.value)} inputMode="numeric" />
+            <label htmlFor="f-admincalendarpage-1255" className="sdg-label">Réduction %</label>
+            <input id="f-admincalendarpage-1255" className="sdg-input" value={spPromoPct} onChange={(e) => setSpPromoPct(e.target.value)} inputMode="numeric" />
           </div>
           <div className="md:col-span-8">
-            <label className="sdg-label">Libellé (optionnel)</label>
-            <input className="sdg-input" value={spLabel} onChange={(e) => setSpLabel(e.target.value)} placeholder="Ex. Été curistes — long séjour" />
+            <label htmlFor="f-admincalendarpage-1259" className="sdg-label">Libellé (optionnel)</label>
+            <input id="f-admincalendarpage-1259" className="sdg-input" value={spLabel} onChange={(e) => setSpLabel(e.target.value)} placeholder="Ex. Été curistes — long séjour" />
           </div>
           <label className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white/60 p-3 md:col-span-4 md:self-end">
             <input className="mt-1 h-4 w-4 accent-water-600" type="checkbox" checked={spActive} onChange={(e) => setSpActive(e.target.checked)} />
@@ -1292,6 +1357,7 @@ export function AdminCalendarPage() {
                       <input
                         type="checkbox"
                         className="h-4 w-4 accent-water-600"
+                        aria-label={`Règle active : ${r.label || new Date(r.validFrom).toLocaleDateString("fr-FR")}`}
                         checked={Boolean(r.active)}
                         onChange={(e) => void patchStayPromoActive(r.id, e.target.checked)}
                       />
@@ -1335,7 +1401,17 @@ export function AdminCalendarPage() {
         <div className="text-sm text-slate-600">
           Prix / promo / arrivée-départ : un enregistrement par groupe de jours consécutifs. Blocage / déblocage : même principe.
         </div>
-        <div className="mt-3">
+        <p className="mt-3 text-xs text-slate-600">Au clavier : Espace pour sélectionner un jour, Entrée pour l’ouvrir, flèches pour vous déplacer.</p>
+        <div
+          className="mt-3"
+          onKeyDown={(e) => {
+            const el = e.target as HTMLElement;
+            const ymd = el.dataset?.calDay;
+            if (!ymd || !handleDayKey(e, el)) return;
+            if (e.key === "Enter") openDayModal(ymd);
+            else onPeriodDayToggle({ dateStr: ymd, date: new Date(`${ymd}T00:00:00`) });
+          }}
+        >
           <FullCalendar
             ref={calRef}
             plugins={[dayGridPlugin, interactionPlugin, multiMonthPlugin]}
@@ -1385,6 +1461,11 @@ export function AdminCalendarPage() {
               const el = arg.el as ElAug | undefined | null;
               if (!el) return;
               const cellYmd = fcCellYmd(arg);
+              if (!arg.isDisabled) {
+                el.tabIndex = 0;
+                el.dataset.calDay = cellYmd;
+                el.classList.add("sdg-cal-day");
+              }
               const handler: EventListener = (e: Event) => {
                 const ev = e as MouseEvent;
                 ev.preventDefault();
@@ -1525,16 +1606,16 @@ export function AdminCalendarPage() {
           <>
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
               <div className="md:col-span-3">
-                <label className="sdg-label">Prix / nuit (€)</label>
-                <input className="sdg-input" value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
+                <label htmlFor="f-admincalendarpage-1547" className="sdg-label">Prix / nuit (€)</label>
+                <input id="f-admincalendarpage-1547" className="sdg-input" value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
               </div>
               <div className="md:col-span-3">
-                <label className="sdg-label">Promo % (optionnel)</label>
-                <input className="sdg-input" value={promoPercent} onChange={(e) => setPromoPercent(e.target.value)} inputMode="numeric" />
+                <label htmlFor="f-admincalendarpage-1551" className="sdg-label">Promo % (optionnel)</label>
+                <input id="f-admincalendarpage-1551" className="sdg-input" value={promoPercent} onChange={(e) => setPromoPercent(e.target.value)} inputMode="numeric" />
               </div>
               <div className="md:col-span-6">
-                <label className="sdg-label">Libellé promo (optionnel)</label>
-                <input className="sdg-input" value={promoLabel} onChange={(e) => setPromoLabel(e.target.value)} placeholder="Ex: -10% curistes" />
+                <label htmlFor="f-admincalendarpage-1555" className="sdg-label">Libellé promo (optionnel)</label>
+                <input id="f-admincalendarpage-1555" className="sdg-input" value={promoLabel} onChange={(e) => setPromoLabel(e.target.value)} placeholder="Ex: -10% curistes" />
               </div>
             </div>
 
@@ -1556,8 +1637,8 @@ export function AdminCalendarPage() {
             </div>
 
             <div className="mt-4">
-              <label className="sdg-label">Raison du blocage (optionnel)</label>
-              <input className="sdg-input" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder="Ex: travaux, maintenance..." />
+              <label htmlFor="f-admincalendarpage-1578" className="sdg-label">Raison du blocage (optionnel)</label>
+              <input id="f-admincalendarpage-1578" className="sdg-input" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder="Ex: travaux, maintenance..." />
             </div>
 
             <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
@@ -1614,16 +1695,16 @@ export function AdminCalendarPage() {
 
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
               <div className="md:col-span-3">
-                <label className="sdg-label">Prix / nuit (€)</label>
-                <input className="sdg-input" value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
+                <label htmlFor="f-admincalendarpage-1636" className="sdg-label">Prix / nuit (€)</label>
+                <input id="f-admincalendarpage-1636" className="sdg-input" value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
               </div>
               <div className="md:col-span-3">
-                <label className="sdg-label">Promo %</label>
-                <input className="sdg-input" value={promoPercent} onChange={(e) => setPromoPercent(e.target.value)} inputMode="numeric" />
+                <label htmlFor="f-admincalendarpage-1640" className="sdg-label">Promo %</label>
+                <input id="f-admincalendarpage-1640" className="sdg-input" value={promoPercent} onChange={(e) => setPromoPercent(e.target.value)} inputMode="numeric" />
               </div>
               <div className="md:col-span-6">
-                <label className="sdg-label">Libellé promo</label>
-                <input className="sdg-input" value={promoLabel} onChange={(e) => setPromoLabel(e.target.value)} />
+                <label htmlFor="f-admincalendarpage-1644" className="sdg-label">Libellé promo</label>
+                <input id="f-admincalendarpage-1644" className="sdg-input" value={promoLabel} onChange={(e) => setPromoLabel(e.target.value)} />
               </div>
             </div>
 
@@ -1645,14 +1726,14 @@ export function AdminCalendarPage() {
             </div>
 
             <div className="mt-4">
-              <label className="sdg-label">Blocage (optionnel)</label>
+              <label htmlFor="f-admincalendarpage-1667" className="sdg-label">Blocage (optionnel)</label>
               {dayWho && !dayBlocked ? (
                 <p className="text-sm font-semibold text-slate-700">
                   Ce jour a une réservation demandée ou confirmée. Le blocage n’est pas disponible ici : passe par les réservations.
                 </p>
               ) : (
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <input className="sdg-input sm:max-w-[420px]" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder="Raison (si blocage)" />
+                  <input id="f-admincalendarpage-1667" className="sdg-input sm:max-w-[420px]" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder="Raison (si blocage)" />
                   <button className={dayBlocked ? "sdg-btn-soft" : "sdg-btn-danger"} onClick={() => void toggleDayBlock()}>
                     {dayBlocked ? "Débloquer ce jour" : "Bloquer ce jour"}
                   </button>
@@ -1675,6 +1756,8 @@ export function AdminCalendarPage() {
         </div>
       )}
 
+      {canSync ? <IcalPanel onChanged={reload} /> : null}
+
       <div className="sdg-card mt-6 overflow-hidden">
         <div className="border-b border-slate-200/70 bg-white/40 px-4 py-3">
           <div className="flex flex-col gap-3">
@@ -1683,9 +1766,14 @@ export function AdminCalendarPage() {
                 <div className="text-sm font-extrabold tracking-tight text-slate-900">Demandes / réservations</div>
                 <div className="mt-0.5 text-xs text-slate-600">
                   {filteredBookings.length} résultat{filteredBookings.length > 1 ? "s" : ""}
-                  {filteredBookings.length !== bookings.length ? ` sur ${bookings.length}` : ""}
+                  
                 </div>
                 {addNotice ? <div className="mt-1 text-xs font-semibold text-emerald-800">{addNotice}</div> : null}
+                {invitations.filter((i) => i.status === "PENDING_ACCEPTANCE").map((i) => (
+                  <div key={i.id} className="mt-1 text-xs font-semibold text-amber-800">
+                    Invitation en attente d’acceptation : {i.firstName} {i.lastName} ({i.email}), du {i.startDate} au {i.endDate}. Dates non bloquées.
+                  </div>
+                ))}
               </div>
               <div className="flex flex-wrap gap-2 self-start sm:self-auto">
                 <button type="button" className="sdg-btn-primary !px-3 !py-1.5 text-xs" onClick={openAddBooking}>
@@ -1725,7 +1813,8 @@ export function AdminCalendarPage() {
                   [
                     { key: "CONFIRMED" as const, label: "Confirmé" },
                     { key: "PENDING" as const, label: "En attente" },
-                    { key: "CANCELLED" as const, label: "Annulé" }
+                    { key: "CANCELLED" as const, label: "Annulé" },
+                    { key: "EXPIRED" as const, label: "Expiré" }
                   ] as const
                 ).map((opt) => {
                   const active = bookingStatusFilter === opt.key;
@@ -1765,7 +1854,8 @@ export function AdminCalendarPage() {
             </thead>
             <tbody>
               {filteredBookings.map((b) => {
-                const isConfirmed = b.status === "CONFIRMED";
+                const actions = bookingActions({ ...b, status: b.rawStatus ?? b.status });
+                const ui = bookingStatusUi(b.status);
                 return (
                 <tr
                   key={b.id}
@@ -1781,32 +1871,18 @@ export function AdminCalendarPage() {
                     {new Date(b.startDate).toLocaleDateString("fr-FR")} → {new Date(b.endDate).toLocaleDateString("fr-FR")}
                   </td>
                   <td className="px-4 py-3">
-                    <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-extrabold ${
-                        b.status === "CONFIRMED"
-                          ? "bg-rose-600 text-white"
-                          : b.status === "PENDING"
-                            ? "bg-sun-200 text-slate-900"
-                            : "bg-slate-200 text-slate-800"
-                      }`}
-                    >
-                      {b.status}
+                    <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-extrabold ${ui.badge}`}>
+                      {ui.label}
                     </span>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-col gap-2 sm:flex-row">
-                      <button
-                        type="button"
-                        className="sdg-btn-primary disabled:cursor-not-allowed disabled:opacity-40"
-                        disabled={isConfirmed}
-                        title={isConfirmed ? "Déjà confirmée" : undefined}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void setStatus(b.id, "CONFIRMED");
-                        }}
-                      >
+                      {actions.confirm ? (
+                      <button type="button" className="sdg-btn-primary" onClick={(e) => { e.stopPropagation(); void setStatus(b.id, "CONFIRMED"); }}>
                         Confirmer
                       </button>
+                      ) : null}
+                      {actions.propose ? (<>
                       <button
                         type="button"
                         className="sdg-btn-soft disabled:cursor-not-allowed disabled:opacity-40"
@@ -1846,38 +1922,17 @@ export function AdminCalendarPage() {
                       >
                         Ajuster le prix
                       </button>
-                      <button
-                        type="button"
-                        className="sdg-btn-soft disabled:cursor-not-allowed disabled:opacity-40"
-                        disabled={isConfirmed}
-                        title={isConfirmed ? "Déjà confirmée" : undefined}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void setStatus(b.id, "PENDING");
-                        }}
-                      >
-                        En attente
-                      </button>
-                      <button
-                        type="button"
-                        className="sdg-btn-danger"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void setStatus(b.id, "CANCELLED");
-                        }}
-                      >
+                      </>) : null}
+                      {actions.cancel ? (
+                      <button type="button" className="sdg-btn-danger" onClick={(e) => { e.stopPropagation(); void setStatus(b.id, "CANCELLED"); }}>
                         Annuler
                       </button>
-                      <button
-                        type="button"
-                        className="sdg-btn-danger"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void deleteBooking(b.id, b.status);
-                        }}
-                      >
+                      ) : null}
+                      {actions.remove ? (
+                      <button type="button" className="sdg-btn-danger" onClick={(e) => { e.stopPropagation(); void deleteBooking(b.id, b.status); }}>
                         Supprimer
                       </button>
+                      ) : null}
                       <button
                         type="button"
                         className="sdg-btn-soft disabled:cursor-not-allowed disabled:opacity-40"
@@ -1911,6 +1966,12 @@ export function AdminCalendarPage() {
           </table>
         </div>
       </div>
+      {searchFailed ? <p role="alert" className="mt-3 text-sm font-semibold text-rose-700">La recherche dans tout l’historique a échoué. Seules les réservations déjà chargées sont filtrées.</p> : null}
+      {found && found.key === searchKey ? (
+        <LoadMore pager={searchPager} counts={[found.ids.size]} reload={runSearch} />
+      ) : (
+        <LoadMore pager={pager} counts={[listed]} reload={reload} />
+      )}
 
       {proposal ? (
         <div
@@ -2107,6 +2168,8 @@ export function AdminCalendarPage() {
                 </div>
                 {addForm.clientId ? (
                   <>
+                    {canEditClient ? null : <p className="mt-3 text-xs text-slate-600">Les coordonnées d’un client existant ne sont modifiables que par l’administrateur.</p>}
+                    <fieldset disabled={!canEditClient} className="disabled:opacity-70">
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className="sdg-label" htmlFor="add-booking-firstname">
@@ -2143,6 +2206,7 @@ export function AdminCalendarPage() {
                         placeholder="Numéro, rue, code postal, ville"
                       />
                     </div>
+                    </fieldset>
                   </>
                 ) : null}
               </div>
@@ -2358,6 +2422,8 @@ export function AdminCalendarPage() {
                     />
                   </div>
                 ) : null}
+                {canEditClient ? null : <p className="mt-3 text-xs text-slate-600">Les coordonnées d’un client existant ne sont modifiables que par l’administrateur.</p>}
+                <fieldset disabled={!canEditClient} className="disabled:opacity-70">
                 <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="sdg-label" htmlFor="edit-booking-firstname">
@@ -2389,6 +2455,7 @@ export function AdminCalendarPage() {
                     onChange={(e) => setEditForm({ ...editForm, residenceAddress: e.target.value })}
                   />
                 </div>
+                </fieldset>
                 <div className="mt-4">
                   <label className="flex items-center gap-2 text-sm font-semibold text-slate-800">
                     <input
@@ -2494,7 +2561,7 @@ export function AdminCalendarPage() {
                 <div className="mt-1 text-sm text-slate-600">BookingId: {bookingModalId}</div>
               </div>
               <div className="flex gap-2 self-end sm:self-auto">
-                {bookingModalData?.booking ? (
+                {bookingModalData?.booking && bookingActions(bookingModalData.booking).remove ? (
                   <button
                     type="button"
                     className="sdg-btn-danger"
@@ -2537,7 +2604,7 @@ export function AdminCalendarPage() {
                       <span className="font-semibold">au</span> {new Date(bookingModalData.booking.endDate).toLocaleDateString("fr-FR")}
                     </div>
                     <div className="mt-1">
-                      <span className="font-semibold">Statut:</span> {bookingModalData.booking.status}
+                      <span className="font-semibold">Statut:</span> {bookingStatusUi(effectiveStatus(bookingModalData.booking)).label}
                     </div>
                     {bookingModalData.booking.platform ? (
                       <div className="mt-1">

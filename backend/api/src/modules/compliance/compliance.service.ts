@@ -1,3 +1,7 @@
+import { CLEARED_UNPAID, initialSubscriptionStatus, LAST_FREE_YEAR, restoreHidden, subscriptionYear } from "../../shared/subscription.js";
+import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
+import { authQuotaKey } from "../../shared/accountLinks.js";
+import { codeQuotaKey } from "../../shared/emailProof.js";
 import { prisma } from "../../infra/db.js";
 import { AppError } from "../../shared/http.js";
 import type { AppRole } from "../../shared/roles.js";
@@ -57,16 +61,31 @@ export class ComplianceService {
     return { id: updated.id, ownerReply: updated.ownerReply };
   }
 
-  listPendingReviews(role: AppRole) {
+  async listUnverifiedListings(page: Page = DEFAULT_PAGE) {
+    const rows = await prisma.establishment.findMany({
+      where: { identityRestoreStatus: { not: null } },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+      ...page,
+      select: {
+        id: true,
+        name: true,
+        owners: { select: { owner: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } } } }
+      }
+    });
+    return rows.map((row) => ({ id: row.id, name: row.name, owners: row.owners.map((link) => link.owner) }));
+  }
+
+  listPendingReviews(role: AppRole, page: Page = DEFAULT_PAGE) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
     return prisma.review.findMany({
       where: { status: "PENDING" },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...page,
       include: { establishment: { select: { name: true } }, author: { select: { email: true } } }
     });
   }
 
-  listPublishedReviews(userId: string, role: AppRole) {
+  listPublishedReviews(userId: string, role: AppRole, page: Page = DEFAULT_PAGE) {
     return prisma.review.findMany({
       where: {
         status: "PUBLISHED",
@@ -80,7 +99,8 @@ export class ComplianceService {
                 }
               })
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...page,
       include: { establishment: { select: { name: true } } }
     });
   }
@@ -88,6 +108,7 @@ export class ComplianceService {
   listUserReports(role: AppRole) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
     return prisma.userReport.findMany({
+      take: 200,
       orderBy: { createdAt: "desc" },
       include: {
         reporter: { select: { email: true, profileName: true } },
@@ -101,6 +122,7 @@ export class ComplianceService {
     return prisma.user.findMany({
       where: { deletionRequestedAt: { not: null }, email: { not: { startsWith: "deleted-" } } },
       orderBy: { deletionRequestedAt: "desc" },
+      take: 200,
       select: { id: true, email: true, profileName: true, deletionRequestedAt: true, role: true }
     });
   }
@@ -115,7 +137,8 @@ export class ComplianceService {
     this.mail.notifyNotice({
       to: getEnv().ADMIN_EMAIL,
       subject: "Signalement d’un locataire",
-      text: `Un compte a été signalé. Motif : ${reason.trim()}`
+      text: `Un compte a été signalé. Motif : ${reason.trim()}`,
+      event: `user-report:${row.id}`
     });
     return { id: row.id };
   }
@@ -145,6 +168,9 @@ export class ComplianceService {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new AppError("NOT_FOUND", 404);
     await prisma.$transaction(async (tx) => {
+      await tx.emailProof.deleteMany({ where: { email: user.email.trim().toLowerCase() } });
+      await tx.authMailQuota.deleteMany({ where: { key: { in: [authQuotaKey(user.email), codeQuotaKey(user.email)] } } });
+      await tx.mailOutbox.deleteMany({ where: { toEmail: user.email.trim().toLowerCase() } });
       await tx.message.updateMany({
         where: { senderId: userId },
         data: { body: "[message supprimé]" }
@@ -158,8 +184,18 @@ export class ComplianceService {
         data: { notes: null, equipment: null }
       });
       await tx.establishmentMember.deleteMany({ where: { userId } });
-      const owners = await tx.owner.findMany({ where: { userId }, select: { id: true } });
+      const owners = await tx.owner.findMany({ where: { userId }, select: { id: true, identityVerifiedAt: true } });
       for (const owner of owners) {
+        if (owner.identityVerifiedAt) {
+          // P1 : un bien qui perd son dernier propriétaire vérifié quitte le catalogue.
+          await tx.establishment.updateMany({
+            where: {
+              publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
+              owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
+            },
+            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, restoreVisible: null, archivedStatus: null, ...CLEARED_UNPAID }
+          });
+        }
         await tx.owner.update({
           where: { id: owner.id },
           data: {
@@ -186,13 +222,19 @@ export class ComplianceService {
           });
           const hasActiveCoOwner = otherOwners.some((other) => other.owner.userId);
           if (!hasActiveCoOwner) {
+            await tx.icalFeed.deleteMany({ where: { establishmentId: link.establishmentId } });
+            await tx.icalExport.deleteMany({ where: { establishmentId: link.establishmentId } });
             await tx.establishment.update({
               where: { id: link.establishmentId },
               data: {
                 tenantName: null,
                 tenantEmail: null,
                 publicationStatus: "HIDDEN",
-                isVisible: false
+                isVisible: false,
+                identityRestoreStatus: null,
+                restoreVisible: null,
+                archivedStatus: null,
+                ...CLEARED_UNPAID
               }
             });
             await tx.siteSettings.updateMany({
@@ -295,6 +337,10 @@ export class ComplianceService {
           phone: null,
           residenceAddress: null,
           passwordHash: "deleted",
+          passwordSetupTokenHash: null,
+          passwordSetupExpires: null,
+          passwordSetupSeed: null,
+          selfRegistered: false,
           isGuest: true,
           role: "CLIENT",
           blockedAt: new Date(),
@@ -330,9 +376,19 @@ export class ComplianceService {
             { firstName: { not: "" } }
           ]
         },
-        select: { id: true }
+        select: { id: true, identityVerifiedAt: true }
       });
       for (const owner of orphanOwners) {
+        if (owner.identityVerifiedAt) {
+          // P1 : un bien qui perd son dernier propriétaire vérifié quitte le catalogue.
+          await tx.establishment.updateMany({
+            where: {
+              publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
+              owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
+            },
+            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, restoreVisible: null, archivedStatus: null, ...CLEARED_UNPAID }
+          });
+        }
         await tx.owner.update({
           where: { id: owner.id },
           data: {
@@ -360,7 +416,7 @@ export class ComplianceService {
           if (otherOwners.some((other) => other.owner.userId)) continue;
           await tx.establishment.update({
             where: { id: link.establishmentId },
-            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false }
+            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, restoreVisible: null, archivedStatus: null, ...CLEARED_UNPAID }
           });
           await tx.siteSettings.updateMany({
             where: { establishmentId: link.establishmentId },
@@ -435,7 +491,8 @@ export class ComplianceService {
     this.mail.notifyNotice({
       to: getEnv().ADMIN_EMAIL,
       subject: "Signalement d’une annonce",
-      text: `L’annonce « ${lodging.name} » a été signalée. Contactez d’abord le propriétaire avant toute mesure.`
+      text: `L’annonce « ${lodging.name} » a été signalée. Contactez d’abord le propriétaire avant toute mesure.`,
+      event: `listing-report:${row.id}`
     });
     return { id: row.id };
   }
@@ -454,9 +511,26 @@ export class ComplianceService {
     const report = await prisma.listingReport.findUnique({ where: { id: reportId } });
     if (!report) throw new AppError("NOT_FOUND", 404);
     if (!report.ownerContactedAt) throw new AppError("OWNER_NOT_CONTACTED", 409);
-    await prisma.establishment.update({
-      where: { id: report.establishmentId },
-      data: { publicationStatus: "HIDDEN", isVisible: false }
+    // Une seule écriture sous verrou de ligne : un désarchivage intercalé ne
+    // peut pas republier entre l’effacement de l’attente et celui de l’archive.
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Establishment" WHERE id = ${report.establishmentId} FOR UPDATE`;
+      const current = await tx.establishment.findUnique({
+        where: { id: report.establishmentId },
+        select: { archivedAt: true }
+      });
+      if (!current) throw new AppError("NOT_FOUND", 404);
+      await tx.establishment.update({
+        where: { id: report.establishmentId },
+        data: {
+          publicationStatus: "HIDDEN",
+          isVisible: false,
+          identityRestoreStatus: null,
+          restoreVisible: null,
+          ...CLEARED_UNPAID,
+          ...(current.archivedAt ? { archivedStatus: "HIDDEN" as const } : {})
+        }
+      });
     });
     return { ok: true as const };
   }
@@ -464,6 +538,7 @@ export class ComplianceService {
   listListingReports(role: AppRole) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
     return prisma.listingReport.findMany({
+      take: 200,
       orderBy: { createdAt: "desc" },
       include: { establishment: { select: { name: true } } }
     });
@@ -509,34 +584,34 @@ export class ComplianceService {
   }
 
   async ownerSubscription(userId: string, role: AppRole) {
-    const year = new Date().getFullYear();
+    const year = subscriptionYear();
     const owner = await prisma.owner.findUnique({ where: { userId } });
     if (!owner && role !== "ADMIN") throw new AppError("NOT_FOUND", 404);
-    if (!owner) return { year, status: year === 2027 ? "FREE" : "DUE", freeIn2027: true };
+    if (!owner) return { year, status: initialSubscriptionStatus(year), freeIn2027: true };
     const row = await prisma.ownerSubscription.upsert({
       where: { ownerId_year: { ownerId: owner.id, year } },
-      create: { ownerId: owner.id, year, status: year === 2027 ? "FREE" : "DUE" },
+      create: { ownerId: owner.id, year, status: initialSubscriptionStatus(year) },
       update: {}
     });
     return { year: row.year, status: row.status, freeIn2027: true, paymentEnabled: false };
   }
 
-  async markSubscriptionPaid(role: AppRole, ownerId: string, year = new Date().getFullYear()) {
+  /** T7 : ne remet en ligne que les biens masqués pour impayé, dans leur état d’origine. */
+  async markSubscriptionPaid(role: AppRole, ownerId: string, year = subscriptionYear()) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    if (!Number.isInteger(year) || year < 2000 || year > subscriptionYear() + 5) throw new AppError("INVALID_YEAR", 400);
     const owner = await prisma.owner.findUnique({ where: { id: ownerId } });
     if (!owner) throw new AppError("NOT_FOUND", 404);
-    const row = await prisma.ownerSubscription.upsert({
-      where: { ownerId_year: { ownerId, year } },
-      create: { ownerId, year, status: "PAID", reminderCount: 0, reminderAt: null },
-      update: { status: "PAID", reminderCount: 0, reminderAt: null }
+    const status = year <= LAST_FREE_YEAR ? ("FREE" as const) : ("PAID" as const);
+    await prisma.$transaction(async (tx) => {
+      const settled = { status, reminderCount: 0, reminderAt: null };
+      await tx.ownerSubscription.upsert({
+        where: { ownerId_year: { ownerId, year } },
+        create: { ownerId, year, ...settled },
+        update: settled
+      });
+      await restoreHidden(tx, { owners: { some: { ownerId } }, hiddenForUnpaid: true });
     });
-    await prisma.establishment.updateMany({
-      where: {
-        hiddenForUnpaid: true,
-        owners: { some: { ownerId } }
-      },
-      data: { publicationStatus: "PUBLISHED", isVisible: true, hiddenForUnpaid: false }
-    });
-    return { year: row.year, status: row.status, paymentEnabled: false };
+    return { year, status, paymentEnabled: false };
   }
 }

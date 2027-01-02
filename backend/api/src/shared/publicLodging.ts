@@ -12,12 +12,14 @@ export async function requirePublicLodging(establishmentId = currentEstablishmen
       rentalKind: true,
       publicationStatus: true,
       isVisible: true,
+      archivedAt: true,
       settings: { select: { city: true } }
     }
   });
   if (
     !lodging ||
     !lodging.isVisible ||
+    lodging.archivedAt ||
     !isPublicPublicationStatus(lodging.publicationStatus) ||
     !resolveL2Commune(lodging.settings?.city)
   ) {

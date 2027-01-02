@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { startIcalSync } from "./modules/ical/ical.service.js";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { getEnv } from "./config/env.js";
@@ -27,7 +28,10 @@ httpServer.on("request", app);
 
 await ensureAdmin(prisma);
 startAccessLogPurge(env.ACCESS_LOG_RETENTION_DAYS);
-startComplianceJobs(new MailService(createMailSender(), new PrismaSettingsRepository(prisma)));
+const jobsMail = new MailService(createMailSender(), new PrismaSettingsRepository(prisma));
 httpServer.listen(env.PORT, () => {
+  // Le masquage P1 part en arrière-plan : une erreur de base n’empêche pas l’ouverture du port.
+  startComplianceJobs(jobsMail);
+  startIcalSync(jobsMail);
   console.log(`API running on http://localhost:${env.PORT}`);
 });

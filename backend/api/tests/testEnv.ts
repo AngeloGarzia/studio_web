@@ -10,7 +10,9 @@ export const TEST_ENV_DEFAULTS: Record<string, string> = {
   DATABASE_URL: DEFAULT_TEST_DATABASE_URL,
   JWT_SECRET: "test-jwt-secret-min-16",
   ADMIN_EMAIL: "admin-test@example.test",
-  ADMIN_PASSWORD: "TestAdmin123!"
+  ADMIN_PASSWORD: "TestAdmin123!",
+  SUBSCRIPTION_AMOUNT_CENTS: "10000",
+  SUBSCRIPTION_PAYMENT_METHOD: "virement de test"
 };
 
 function databaseNameFromUrl(raw: string): string {

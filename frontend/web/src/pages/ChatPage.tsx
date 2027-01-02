@@ -1,6 +1,6 @@
 import React from "react";
 import { io } from "socket.io-client";
-import { API_BASE, api, type ChatConversation, type ChatMessage } from "../lib/api";
+import { API_BASE, CHAT_PAGE_SIZE, api, type ChatConversation, type ChatMessage } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLocale } from "../lib/locale";
 import { isManagerRole } from "../lib/roles";
@@ -17,6 +17,11 @@ function AttentionMark({ className }: { className?: string }) {
   );
 }
 
+/** Le même message arrive par socket et par la réponse API : garder la première version reçue. */
+function appendMessage(prev: ChatMessage[], msg: ChatMessage): ChatMessage[] {
+  return prev.some((m) => m.id === msg.id) ? prev : [...prev, msg];
+}
+
 export function ChatPage() {
   const { state } = useAuth();
   const { locale, t } = useLocale();
@@ -26,6 +31,9 @@ export function ChatPage() {
   const [convs, setConvs] = React.useState<ChatConversation[]>([]);
   const [activeConvId, setActiveConvId] = React.useState<string | null>(null);
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
+  const [hasOlder, setHasOlder] = React.useState(false);
+  const [loadingOlder, setLoadingOlder] = React.useState(false);
+  const activeRef = React.useRef<string | null>(null);
   const [body, setBody] = React.useState("");
   const [lodgingName, setLodgingName] = React.useState<string | null>(null);
   const [socketError, setSocketError] = React.useState<string | null>(null);
@@ -60,10 +68,14 @@ export function ChatPage() {
   }, []);
 
   React.useEffect(() => {
+    activeRef.current = activeConvId;
+    setHasOlder(false);
     if (!activeConvId) return;
     void (async () => {
       const m = await api.chatMessages(activeConvId);
-      setMessages(m);
+      if (activeRef.current !== activeConvId) return;
+      setHasOlder(m.length >= CHAT_PAGE_SIZE);
+      setMessages((prev) => prev.filter((p) => p.conversationId === activeConvId).reduce(appendMessage, m));
       if (me && isManagerRole(me.role)) await refreshAdminConvs();
     })();
   }, [activeConvId, me, refreshAdminConvs]);
@@ -93,7 +105,7 @@ export function ChatPage() {
 
     socket.on("chat:new_message", (payload: { conversationId?: string; message?: ChatMessage }) => {
       if (payload?.conversationId === activeConvId && payload.message) {
-        setMessages((prev) => [...prev, payload.message as ChatMessage]);
+        setMessages((prev) => appendMessage(prev, payload.message as ChatMessage));
       }
       if (isManagerRole(me.role)) void refreshAdminConvs();
     });
@@ -102,10 +114,26 @@ export function ChatPage() {
     };
   }, [activeConvId, convs, managerView, me, refreshAdminConvs, t]);
 
+  const loadOlder = async () => {
+    const first = messages.find((m) => m.conversationId === activeConvId);
+    if (!activeConvId || !first) return;
+    setLoadingOlder(true);
+    try {
+      const older = await api.chatMessages(activeConvId, first.id);
+      if (activeRef.current !== activeConvId) return;
+      setHasOlder(older.length >= CHAT_PAGE_SIZE);
+      setMessages((prev) => prev.reduce(appendMessage, older));
+    } catch {
+      setSocketError(managerView ? "Les messages précédents n’ont pas pu être chargés. Veuillez réessayer." : t("chat.olderError"));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
   const send = async () => {
     if (!activeConvId || !body.trim()) return;
     const msg = await api.chatSend(activeConvId, body.trim());
-    setMessages((prev) => [...prev, msg]);
+    setMessages((prev) => appendMessage(prev, msg));
     setBody("");
   };
 
@@ -173,16 +201,21 @@ export function ChatPage() {
             </div>
 
             <div className="mt-3 h-[420px] max-h-[min(420px,70vh)] min-h-[200px] overflow-auto rounded-2xl border border-slate-200 bg-white/70 p-3">
+              {hasOlder ? (
+                <button type="button" className="sdg-btn-soft mb-3 w-full" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                  {managerView ? "Afficher les messages précédents" : t("chat.older")}
+                </button>
+              ) : null}
               {messages.map((m) => {
                 const mine = m.senderId === state.me.id;
                 return (
                   <div key={m.id} className={`mb-2 flex ${mine ? "justify-end" : "justify-start"}`}>
                     <div
                       className={`max-w-[min(520px,85vw)] rounded-2xl px-3 py-2 text-sm shadow-sm ${
-                        mine ? "bg-water-600 text-white" : "bg-white text-slate-900"
+                        mine ? "bg-water-700 text-white" : "bg-white text-slate-900"
                       }`}
                     >
-                      <div className={`text-[12px] font-semibold ${mine ? "text-white/80" : "text-slate-500"}`}>
+                      <div className={`text-[12px] font-semibold ${mine ? "text-white" : "text-slate-500"}`}>
                         {new Date(m.createdAt).toLocaleString(dateLocale)}
                       </div>
                       <div className="mt-1 whitespace-pre-wrap">{m.body}</div>
@@ -198,6 +231,7 @@ export function ChatPage() {
                 className="sdg-input"
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
+                aria-label={managerView ? "Écrire un message" : t("chat.placeholder")}
                 placeholder={managerView ? "Écrire un message…" : t("chat.placeholder")}
               />
               <button className="sdg-btn-primary sm:w-32" onClick={() => void send()}>

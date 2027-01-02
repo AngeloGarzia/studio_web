@@ -1,0 +1,3 @@
+ALTER TABLE "IcalFeed" ADD COLUMN "heldSince" TIMESTAMP(3),
+ADD COLUMN "heldSnapshot" JSONB,
+ADD COLUMN "echoes" JSONB;

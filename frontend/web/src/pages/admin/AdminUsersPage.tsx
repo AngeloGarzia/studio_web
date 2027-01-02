@@ -1,4 +1,7 @@
+import { LoadMore, useDebounced, usePages } from "../../components/LoadMore";
+import { directoryCounts } from "../../lib/api";
 import React from "react";
+import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { EditEstablishmentModal, type EditableEstablishment } from "../../components/EditEstablishmentModal";
 import { api, apiUrl, type DirectoryAccount, type DirectoryOwner, type DirectoryPayload, type DirectoryTenant } from "../../lib/api";
 import { AdminCompliancePanel } from "./AdminCompliancePanel";
@@ -47,6 +50,8 @@ function messageOf(error: unknown) {
   if (code === "MAIL_SEND_FAILED") return "L’e-mail n’a pas pu être envoyé.";
   if (code === "NOT_MONTHLY_RENTAL") return "Un locataire se rattache à un logement loué au mois.";
   if (code === "COMPANY_NAME_REQUIRED") return "Indiquez le nom de la SCI ou de la société.";
+  if (code === "LAST_VERIFIED_OWNER") return "Un logement publié doit garder au moins un propriétaire dont l’identité est vérifiée.";
+  if (code === "CO_OWNER_PROTECTED") return "Seuls ce co-propriétaire ou l’administrateur peuvent modifier ou retirer cette fiche.";
   if (code === "QUITTANCE_LINKED") return "Cette personne figure sur une quittance déjà envoyée.";
   if (code === "INVALID_SIGNATURE") return "La signature n’a pas pu être enregistrée. Dessinez-la de nouveau.";
   if (code === "VALIDATION_ERROR") return "Certaines informations ne sont pas valides.";
@@ -275,6 +280,7 @@ function SignatureEditor({
   canEdit: boolean;
   canRead: boolean;
 }) {
+  const titleId = React.useId();
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const drawing = React.useRef(false);
   const lastPoint = React.useRef<{ x: number; y: number } | null>(null);
@@ -377,6 +383,7 @@ function SignatureEditor({
   };
 
   const remove = async () => {
+    if (!window.confirm("Supprimer définitivement cette signature ?")) return;
     setBusy(true);
     setError(null);
     try {
@@ -409,8 +416,8 @@ function SignatureEditor({
       ) : null}
       {open ? (
         <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-900/50 p-3 sm:items-center" role="presentation" onClick={() => setOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="signature-title" className="w-full max-w-3xl rounded-2xl bg-white p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
-            <h3 id="signature-title" className="text-lg font-bold text-slate-900">
+          <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="w-full max-w-3xl rounded-2xl bg-white p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+            <h3 id={titleId} className="text-lg font-bold text-slate-900">
               {isCompany ? "Signature du mandataire" : "Signature du propriétaire"}
             </h3>
             <p className="mt-1 text-sm text-slate-600">Dessinez avec la souris ou le doigt. Cette signature est apposée sur les quittances.</p>
@@ -466,6 +473,7 @@ function OwnerTile({
   const [busy, setBusy] = React.useState(false);
   const [editingEstablishment, setEditingEstablishment] = React.useState<EditableEstablishment | null>(null);
   const [openingId, setOpeningId] = React.useState<string | null>(null);
+  const action = useAdminAction();
 
   React.useEffect(() => {
     setForm(owner);
@@ -515,6 +523,7 @@ function OwnerTile({
         return;
       }
       setEditingEstablishment({
+        ...row,
         id: row.id,
         name: row.name,
         rentalKind: row.rentalKind,
@@ -650,10 +659,15 @@ function OwnerTile({
           type="button"
           className="sdg-btn-soft mt-4"
           disabled={busy}
-          onClick={() => void api.adminVerifyOwnerIdentity(owner.id).then(() => setError(null)).catch((e: unknown) => setError(messageOf(e)))}
+          onClick={() => void action.run(() => api.adminVerifyOwnerIdentity(owner.id), "Identité marquée comme vérifiée.", "Confirmez-vous avoir vérifié l’identité de ce propriétaire ?")}
         >
           Marquer l’identité comme vérifiée
         </button>
+      ) : null}
+      {canManageAccounts && owner.subscription ? (
+        <p className="mt-3 text-sm font-semibold text-slate-800">
+          Abonnement {owner.subscription.year} : {SUBSCRIPTION_LABELS[owner.subscription.status] ?? owner.subscription.status}
+        </p>
       ) : null}
       {canManageAccounts ? (
         <button
@@ -661,15 +675,20 @@ function OwnerTile({
           className="sdg-btn-soft mt-2"
           disabled={busy}
           onClick={() =>
-            void api
-              .adminMarkOwnerSubscriptionPaid(owner.id, owner.subscription?.year)
-              .then(() => api.adminDirectory().then(onSaved))
-              .catch((e: unknown) => setError(messageOf(e)))
+            void action.run(
+              async () => {
+                await api.adminMarkOwnerSubscriptionPaid(owner.id, owner.subscription?.year);
+                onSaved(await api.adminDirectory());
+              },
+              `Abonnement ${owner.subscription?.year ?? ""} marqué comme payé.`,
+              `Marquer l’abonnement ${owner.subscription?.year ?? ""} comme payé ? Seuls les logements masqués pour impayé seront remis en ligne.`
+            )
           }
         >
           Marquer l’abonnement payé
         </button>
       ) : null}
+      <AdminFeedback feedback={action.feedback} />
       <button type="button" className="sdg-btn-primary mt-4" disabled={busy} onClick={() => void save()}>
         Enregistrer
       </button>
@@ -1063,7 +1082,7 @@ function ManagerPanel({
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
-    void api.adminEstablishments().then((rows) => setLodgings(rows.map((row) => ({ id: row.id, name: row.name }))));
+    void api.adminEstablishments().then((rows) => setLodgings(rows.map((row) => ({ id: row.id, name: row.name })))).catch((e: unknown) => setError(messageOf(e)));
   }, []);
 
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
@@ -1190,6 +1209,14 @@ function ManagerPanel({
   );
 }
 
+const SUBSCRIPTION_LABELS: Record<string, string> = {
+  FREE: "offert",
+  DUE: "à régler",
+  OVERDUE: "en retard",
+  HIDDEN: "impayé, logements masqués",
+  PAID: "payé"
+};
+
 export function AdminUsersPage() {
   const { state } = useAuth();
   const canManageAccounts = state.status === "authed" && isAdminRole(state.me.role);
@@ -1199,18 +1226,36 @@ export function AdminUsersPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
 
+  const pager = usePages();
+  const { pages } = pager;
+  const searched = useDebounced(query.trim());
+  const [shown, setShown] = React.useState("");
+  const latest = React.useRef("");
   const reload = React.useCallback(async () => {
     setError(null);
-    setData(await api.adminDirectory());
-  }, []);
+    if (latest.current !== searched) pages.current = 1;
+    latest.current = searched;
+    const next = await api.adminDirectory(pages.current, searched);
+    if (latest.current !== searched) return;
+    setData(next);
+    setShown(searched);
+  }, [pages, searched]);
+  /** Les écritures renvoient la première page : on recharge celles déjà ouvertes. */
+  const applySaved = (next: DirectoryPayload) => {
+    if (pages.current > 1 || searched) void reload().catch((e: unknown) => setError(messageOf(e)));
+    else setData(next);
+  };
+  const loadMore = <LoadMore pager={pager} counts={directoryCounts(data)} reload={reload} label="Afficher plus" />;
 
   React.useEffect(() => {
     void reload().catch((e: unknown) => setError(messageOf(e)));
   }, [reload]);
 
   const needle = query.trim().toLowerCase();
+  // Une fois la réponse du serveur reçue, elle fait foi ; le filtre local ne sert que pendant la frappe.
+  const local = needle && needle !== shown ? needle : "";
   const owners = (data?.owners ?? []).filter((owner) =>
-    matches(needle, [
+    matches(local, [
       owner.firstName,
       owner.lastName,
       owner.companyName,
@@ -1223,7 +1268,7 @@ export function AdminUsersPage() {
     ])
   );
   const tenants = (data?.tenants ?? []).filter((tenant) =>
-    matches(needle, [
+    matches(local, [
       tenant.firstName,
       tenant.lastName,
       tenant.email,
@@ -1245,7 +1290,7 @@ export function AdminUsersPage() {
         establishments={data?.establishments ?? []}
         canManageAccounts={canManageAccounts}
         onCreated={(next) => {
-          setData(next);
+          applySaved(next);
           const mailed = mailFeedback(next);
           setNotice(mailed.notice);
           setError(mailed.error);
@@ -1260,8 +1305,9 @@ export function AdminUsersPage() {
       />
       {notice ? <p className="mt-3 text-sm font-semibold text-emerald-800">{notice}</p> : null}
       {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
+      {loadMore}
       {canManageAccounts ? <AdminCompliancePanel /> : null}
-      {canManageAccounts ? <ManagerPanel managers={data?.managers ?? []} onChanged={setData} /> : null}
+      {canManageAccounts ? <ManagerPanel managers={data?.managers ?? []} onChanged={applySaved} /> : null}
       <div className="mt-4 grid grid-cols-1 gap-3">
         {owners.map((owner) => (
           <OwnerTile
@@ -1270,7 +1316,7 @@ export function AdminUsersPage() {
             users={data?.users ?? []}
             canManageAccounts={canManageAccounts}
             meId={meId}
-            onSaved={setData}
+            onSaved={applySaved}
           />
         ))}
         {tenants.map((tenant) => (
@@ -1280,7 +1326,7 @@ export function AdminUsersPage() {
             users={data?.users ?? []}
             establishments={data?.establishments ?? []}
             canManageAccounts={canManageAccounts}
-            onSaved={setData}
+            onSaved={applySaved}
           />
         ))}
         {data && owners.length === 0 && tenants.length === 0 ? (

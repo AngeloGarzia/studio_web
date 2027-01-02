@@ -5,6 +5,9 @@ import { lockLodging } from "../../shared/lodgingLock.js";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
+const importedBlock = () =>
+  new AppError("ICAL_BLOCK", 409, "Ces dates viennent d’un calendrier externe. Libérez-les sur la plateforme d’origine ou supprimez le flux iCal.");
+
 export interface CalendarRepository {
   withLodgingLock<T>(fn: (calendar: CalendarRepository) => Promise<T>): Promise<T>;
   findPublicWindow(
@@ -103,7 +106,16 @@ export class PrismaCalendarRepository implements CalendarRepository {
     });
   }
 
+  private async assertNoImported(where: Prisma.CalendarBlockWhereInput) {
+    const hit = await this.prisma.calendarBlock.findFirst({
+      where: { ...where, establishmentId: currentEstablishmentId(), icalFeedId: { not: null } },
+      select: { id: true }
+    });
+    if (hit) throw importedBlock();
+  }
+
   async deleteBlock(id: string) {
+    await this.assertNoImported({ id });
     const result = await this.prisma.calendarBlock.deleteMany({
       where: { id, establishmentId: currentEstablishmentId() }
     });
@@ -111,13 +123,15 @@ export class PrismaCalendarRepository implements CalendarRepository {
   }
 
   async deleteBlocksOverlapping(start: Date, end: Date) {
+    await this.assertNoImported({ startDate: { lt: end }, endDate: { gt: start } });
     const result = await this.prisma.calendarBlock.deleteMany({
       where: { establishmentId: currentEstablishmentId(), startDate: { lt: end }, endDate: { gt: start } }
     });
     return result.count;
   }
 
-  findBlocksOverlapping(dayStart: Date, dayEnd: Date) {
+  async findBlocksOverlapping(dayStart: Date, dayEnd: Date) {
+    await this.assertNoImported({ startDate: { lt: dayEnd }, endDate: { gt: dayStart } });
     return this.prisma.calendarBlock.findMany({
       where: { establishmentId: currentEstablishmentId(), startDate: { lt: dayEnd }, endDate: { gt: dayStart } },
       select: { id: true, startDate: true, endDate: true, reason: true }

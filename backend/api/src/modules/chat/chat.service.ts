@@ -53,7 +53,7 @@ export class ChatService {
     return this.chat.countAdminUnread().then((count) => ({ count }));
   }
 
-  async listMessages(conversationId: string, userId: string, role: AppRole) {
+  async listMessages(conversationId: string, userId: string, role: AppRole, before?: string) {
     if (role === "CLIENT") {
       const conv = await this.chat.findConversationByClient(userId);
       if (!conv || conv.id !== conversationId) throw new AppError("FORBIDDEN", 403);
@@ -63,7 +63,7 @@ export class ChatService {
       if (!conv) throw new AppError("NOT_FOUND", 404);
       await this.chat.markClientMessagesReadByAdmin(conversationId);
     }
-    const messages = await this.chat.listMessages(conversationId);
+    const messages = await this.chat.listMessages(conversationId, before);
     if (role !== "MANAGER") return messages;
     const conv = await prisma.conversation.findUnique({
       where: { id: conversationId },
@@ -121,15 +121,18 @@ export class ChatService {
           establishment: { include: { owners: { include: { owner: true } } } }
         }
       });
+      // Un e-mail au plus par conversation, destinataire et heure glissante.
+      const event = `chat:${conversationId}`;
       if (role === "CLIENT") {
         for (const link of conv?.establishment.owners ?? []) {
-          const email = link.owner.email?.trim();
-          if (!email) continue;
+          const email = link.owner.email?.trim() ?? "";
           this.mail.notifyNotice({
+            ...(email ? { event } : { event: `chat-noemail:${conversationId}:${link.ownerId}:${new Date().toISOString().slice(0, 10)}` }),
             to: email,
             name: `${link.owner.firstName} ${link.owner.lastName}`.trim(),
             subject: "Nouveau message d’un locataire",
-            text: "Vous avez reçu un nouveau message dans la messagerie balaruc.fr."
+            text: "Vous avez reçu un nouveau message dans la messagerie balaruc.fr.",
+            dedupeMs: 3_600_000
           });
         }
       } else if (conv?.client.email) {
@@ -140,7 +143,9 @@ export class ChatService {
           name: conv.client.profileName,
           subject: copy.chatSubject,
           text: copy.chatText,
-          locale
+          locale,
+          event,
+          dedupeMs: 3_600_000
         });
       }
     }

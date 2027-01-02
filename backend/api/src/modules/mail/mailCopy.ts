@@ -36,6 +36,8 @@ type Copy = {
   proposal: string;
   counterPending: string;
   counterText: string;
+  codeSubject: string;
+  codeText: (code: string) => string;
   claimBody: string;
   claimChoose: string;
   claimSubject: string;
@@ -102,6 +104,8 @@ const fr: Copy = {
   proposal: "Proposition",
   counterPending: "Votre demande d’origine reste en attente tant qu’elle n’est pas confirmée.",
   counterText: "Le propriétaire vous adresse une contre-proposition pour votre demande de réservation.",
+  codeSubject: "Votre code de confirmation",
+  codeText: (code) => `Votre code de confirmation est : ${code}\n\nSaisissez-le sur balaruc.fr pour envoyer votre demande de réservation. Il est valable 15 minutes. Ne le communiquez à personne. Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail.`,
   claimBody: "Une demande de création de compte a été faite avec cette adresse.",
   claimChoose: "Pour activer l’accès à vos réservations, choisissez votre mot de passe :",
   claimSubject: "Activez votre compte",
@@ -169,6 +173,8 @@ const en: Copy = {
   proposal: "Proposal",
   counterPending: "Your original request stays pending until it is confirmed.",
   counterText: "The owner is sending a counter-proposal for your booking request.",
+  codeSubject: "Your confirmation code",
+  codeText: (code) => `Your confirmation code is: ${code}\n\nEnter it on balaruc.fr to send your booking request. It is valid for 15 minutes. Do not share it with anyone. If you did not make this request, ignore this email.`,
   claimBody: "An account creation request was made with this address.",
   claimChoose: "To activate access to your bookings, choose your password:",
   claimSubject: "Activate your account",

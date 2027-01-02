@@ -1,15 +1,17 @@
 import bcrypt from "bcryptjs";
+import { findUserIdByEmail } from "../shared/accountLinks.js";
 import type { PrismaClient } from "@prisma/client";
 import { getEnv } from "../config/env.js";
 import { allocateEstablishmentSlug } from "../shared/establishmentSlug.js";
 
 export async function ensureAdmin(prisma: PrismaClient): Promise<void> {
   const env = getEnv();
-  let admin = await prisma.user.findUnique({ where: { email: env.ADMIN_EMAIL } });
+  const adminId = await findUserIdByEmail(env.ADMIN_EMAIL, prisma);
+  let admin = adminId ? await prisma.user.findUnique({ where: { id: adminId } }) : null;
   if (!admin) {
     const passwordHash = await bcrypt.hash(env.ADMIN_PASSWORD, 10);
     admin = await prisma.user.create({
-      data: { email: env.ADMIN_EMAIL, passwordHash, role: "ADMIN", profileName: "Admin" }
+      data: { email: env.ADMIN_EMAIL.trim().toLowerCase(), passwordHash, role: "ADMIN", profileName: "Admin" }
     });
   }
 

@@ -1,3 +1,4 @@
+import { verifiedRequest } from "./verifiedRequest.js";
 import { describe, expect, it } from "vitest";
 import { prisma } from "../src/infra/db.js";
 import { cookieClient, httpClient } from "./http.js";
@@ -64,14 +65,14 @@ describe("écarts recherche et pages logement (2 janvier 2027)", () => {
     expect(calendar.status).toBe(200);
     expect(calendar.body.bookings).toEqual([]);
 
-    const second = await agent.post("/api/public/booking-request").send({
+    const second = await verifiedRequest({
       name: "Seconde Demande",
       email: "seconde-demande@test.local",
       phone: "0600000000",
       startDate: "2027-08-10",
       endDate: "2027-08-14",
       guestCount: 2
-    });
+    }, agent);
     expect(second.status).toBe(200);
 
     await prisma.booking.update({ where: { id: pending.id }, data: { status: "CONFIRMED" } });

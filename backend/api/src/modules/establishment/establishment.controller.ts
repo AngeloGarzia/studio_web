@@ -1,5 +1,6 @@
 import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/auth.js";
+import { PUBLIC_REVIEWS_PAGE_SIZE, parsePage, parseSearch } from "../../shared/pagination.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import { extraAttachments, readPayload } from "../../shared/mailAttachments.js";
 import { clearPublicEstablishmentCookie, readPublicEstablishmentId, setPublicEstablishmentCookie } from "../../shared/publicEstablishmentCookie.js";
@@ -21,7 +22,8 @@ import {
   UpdateDirectoryTenantBodySchema,
   UpdateEstablishmentBodySchema,
   UpdateMonthlyTenantBodySchema,
-  PublicEstablishmentQuerySchema
+  PublicEstablishmentQuerySchema,
+  PublishBodySchema
 } from "./establishment.dto.js";
 import { joinTenantNames, renderQuittancePdf } from "../mail/quittancePdf.js";
 import type { EstablishmentService } from "./establishment.service.js";
@@ -41,6 +43,10 @@ export class EstablishmentController {
 
   publicBySlug = asyncHandler(async (req, res) => {
     return res.json(await this.establishments.getPublicBySlug(routeParam(req, "slug")));
+  });
+
+  publicReviews = asyncHandler(async (req, res) => {
+    return res.json(await this.establishments.listPublicReviews(routeParam(req, "slug"), parsePage(req.query, PUBLIC_REVIEWS_PAGE_SIZE)));
   });
 
   publicSitemap = asyncHandler(async (_req, res) => {
@@ -88,7 +94,7 @@ export class EstablishmentController {
   });
 
   directory = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    return res.json(await this.establishments.directory(req.auth!.sub, req.auth!.role));
+    return res.json(await this.establishments.directoryPage(req.auth!.sub, req.auth!.role, parsePage(req.query), parseSearch(req.query)));
   });
 
   createDirectoryOwner = asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -211,7 +217,15 @@ export class EstablishmentController {
   });
 
   publish = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    return res.json(await this.establishments.publish(req.auth!.sub, req.auth!.role, routeParam(req, "id")));
+    return res.json(await this.establishments.publish(req.auth!.sub, req.auth!.role, routeParam(req, "id"), PublishBodySchema.parse(req.body ?? {}).acceptEmpty));
+  });
+
+  archive = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.setArchived(req.auth!.sub, req.auth!.role, routeParam(req, "id"), true));
+  });
+
+  unarchive = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.setArchived(req.auth!.sub, req.auth!.role, routeParam(req, "id"), false));
   });
 
   requestWithdrawal = asyncHandler(async (req: AuthedRequest, res: Response) => {

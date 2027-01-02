@@ -1,18 +1,6 @@
-/** Liste L2 validée le 1er janvier 2027. */
-export const L2_COMMUNES = [
-  "Balaruc-les-Bains",
-  "Balaruc-le-Vieux",
-  "Sète",
-  "Frontignan",
-  "Vic-la-Gardiole",
-  "Mireval",
-  "Gigean",
-  "Poussan",
-  "Loupian",
-  "Bouzigues",
-  "Mèze",
-  "Marseillan"
-] as const;
+import { L2_COMMUNES } from "./lists.js";
+
+export { L2_COMMUNES };
 
 export type L2Commune = (typeof L2_COMMUNES)[number];
 
@@ -37,11 +25,3 @@ export const CITY_OUT_OF_SCOPE_MESSAGE =
   "Ce logement est hors du périmètre autorisé. Choisissez une commune de la liste : " +
   L2_COMMUNES.join(", ") +
   ".";
-
-export function assertL2Commune(value: string | null | undefined): L2Commune {
-  const resolved = resolveL2Commune(value);
-  if (!resolved) {
-    throw Object.assign(new Error("CITY_OUT_OF_SCOPE"), { code: "CITY_OUT_OF_SCOPE" });
-  }
-  return resolved;
-}

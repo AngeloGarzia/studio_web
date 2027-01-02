@@ -13,7 +13,10 @@ describe("infos curistes et fiche logement", () => {
     expect(infosSource).toContain('t("infos.title")');
     expect(infosSource).not.toContain("Infos pratiques");
     expect(i18nSource).toContain("Infos curistes");
-    expect(i18nSource).not.toContain("Infos pratiques");
+    // Le menu (9f7d2f3) a une entrée « Infos pratiques » distincte ; la page garde son nom.
+    expect(i18nSource).toContain('"infos.title": "Infos curistes"');
+    expect(i18nSource).toContain('"nav.infos": "Infos curistes"');
+    expect(i18nSource.replace('"nav.practical": "Infos pratiques"', "")).not.toContain("Infos pratiques");
     expect(appSource).toContain('path="/infos-pratiques"');
     expect(homeSource).toContain('t("lodging.mascot")');
     expect(homeSource).toContain('t("lodging.book")');

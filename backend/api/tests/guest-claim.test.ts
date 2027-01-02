@@ -1,3 +1,4 @@
+import { verifiedRequest } from "./verifiedRequest.js";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "../src/infra/db.js";
@@ -190,7 +191,7 @@ describe("reprise de compte invité", () => {
       data: { profileName: "Nom Original", phone: "0600000000" }
     });
 
-    const res = await httpClient().post("/api/public/booking-request").send({
+    const res = await verifiedRequest({
       startDate: "2027-06-01",
       endDate: "2027-06-03",
       name: "Pirate",

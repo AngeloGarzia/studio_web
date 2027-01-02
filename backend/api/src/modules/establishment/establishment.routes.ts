@@ -22,6 +22,7 @@ export function createEstablishmentRouter(controller: EstablishmentController): 
     next();
   }, controller.publicList);
   r.get("/public/establishments/by-slug/:slug", controller.publicBySlug);
+  r.get("/public/establishments/by-slug/:slug/reviews", controller.publicReviews);
   r.get("/public/sitemap.xml", controller.publicSitemap);
   r.get("/public/robots.txt", controller.publicRobots);
   r.get("/public/visit", controller.publicVisit);
@@ -59,6 +60,8 @@ export function createEstablishmentRouter(controller: EstablishmentController): 
   r.post("/admin/establishments/:id/tenants/:tenantId/receipts/:receiptId/send", requireAdmin, controller.resendReceipt);
   r.delete("/admin/establishments/:id/tenants/:tenantId", requireAdmin, controller.deleteTenant);
   r.post("/admin/establishments/:id/publication-request", requireAdmin, controller.requestPublication);
+  r.post("/admin/establishments/:id/archive", requireSuperAdmin, controller.archive);
+  r.post("/admin/establishments/:id/unarchive", requireSuperAdmin, controller.unarchive);
   r.post("/admin/establishments/:id/publish", requireSuperAdmin, controller.publish);
   r.post("/admin/establishments/:id/withdraw-request", requireAdmin, controller.requestWithdrawal);
   r.post("/admin/establishments/:id/withdraw", requireSuperAdmin, controller.approveWithdrawal);

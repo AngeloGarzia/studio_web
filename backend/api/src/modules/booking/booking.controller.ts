@@ -1,11 +1,16 @@
+import { mediaHeaders } from "../../middleware/security.js";
 import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/auth.js";
 import { extraAttachments, readPayload } from "../../shared/mailAttachments.js";
+import { parseBookingFilter, parsePage, parseRange } from "../../shared/pagination.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import {
   AdminCreateBookingBodySchema,
   AdminUpdateBookingBodySchema,
+  ClientInvitationDecisionSchema,
+  ClientInvitationDetailsSchema,
   CreateBookingBodySchema,
+  DecisionDetailsSchema,
   PriceProposalBodySchema,
   PriceProposalDecisionSchema,
   PublicPriceDecisionSchema,
@@ -22,6 +27,7 @@ export class BookingController {
   publicRequest = asyncHandler(async (req, res) => {
     const body = PublicBookingRequestBodySchema.parse(req.body);
     const result = await this.bookings.createPublicRequest(body);
+    if ("verificationRequired" in result) return res.json(result);
     return res.json({
       ok: result.ok,
       bookingId: result.bookingId,
@@ -36,25 +42,41 @@ export class BookingController {
   });
 
   listMine = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    return res.json(await this.bookings.listMine(req.auth!.sub));
+    return res.json(await this.bookings.listMine(req.auth!.sub, parsePage(req.query)));
   });
 
   adminList = asyncHandler(async (req: AuthedRequest, res) => {
-    return res.json(await this.bookings.adminList(req.auth!.role));
+    return res.json(await this.bookings.adminList(req.auth!.role, parsePage(req.query), parseRange(req.query), parseBookingFilter(req.query)));
   });
 
   adminClients = asyncHandler(async (req: AuthedRequest, res) => {
     return res.json(await this.bookings.listClients(req.auth!.role));
   });
 
-  adminCreate = asyncHandler(async (req, res) => {
-    const body = AdminCreateBookingBodySchema.parse(req.body);
-    return res.status(201).json(await this.bookings.createForClient(body));
+  adminClientInvitations = asyncHandler(async (_req: AuthedRequest, res) => {
+    return res.json(await this.bookings.listClientInvitations());
   });
 
-  adminUpdate = asyncHandler(async (req, res) => {
+  invitationDetails = asyncHandler(async (req, res) => {
+    const body = ClientInvitationDetailsSchema.parse(req.body);
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await this.bookings.clientInvitationDetails(routeParam(req, "id"), body.token));
+  });
+
+  invitationDecision = asyncHandler(async (req, res) => {
+    const body = ClientInvitationDecisionSchema.parse(req.body);
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await this.bookings.decideClientInvitation(routeParam(req, "id"), body.token, body.accept, body));
+  });
+
+  adminCreate = asyncHandler(async (req: AuthedRequest, res) => {
+    const body = AdminCreateBookingBodySchema.parse(req.body);
+    return res.status(201).json(await this.bookings.createForClient(body, req.auth!.role));
+  });
+
+  adminUpdate = asyncHandler(async (req: AuthedRequest, res) => {
     const body = AdminUpdateBookingBodySchema.parse(req.body);
-    return res.json(await this.bookings.updateForAdmin(routeParam(req, "id"), body));
+    return res.json(await this.bookings.updateForAdmin(routeParam(req, "id"), body, req.auth!.role));
   });
 
   savePlatformImage = asyncHandler(async (req, res) => {
@@ -65,7 +87,7 @@ export class BookingController {
 
   platformImage = asyncHandler(async (req, res) => {
     const image = await this.bookings.readPlatformImage(routeParam(req, "id"));
-    res.setHeader("Content-Type", image.type);
+    mediaHeaders(res, image.type, new Set(["image/jpeg", "image/png", "image/webp"]));
     res.setHeader("Cache-Control", "private, max-age=60");
     return res.send(image.body);
   });
@@ -97,6 +119,12 @@ export class BookingController {
     return res.json(await this.bookings.proposePrice(routeParam(req, "id"), body));
   });
 
+  decisionDetails = asyncHandler(async (req, res) => {
+    const body = DecisionDetailsSchema.parse(req.body);
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await this.bookings.decisionDetails(routeParam(req, "id"), body.token, body.kind));
+  });
+
   decidePrice = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = PriceProposalDecisionSchema.parse(req.body);
     return res.json(await this.bookings.decidePrice(req.auth!.sub, routeParam(req, "id"), body));
@@ -104,7 +132,7 @@ export class BookingController {
 
   publicDecidePrice = asyncHandler(async (req, res) => {
     const body = PublicPriceDecisionSchema.parse(req.body);
-    return res.json(await this.bookings.decidePriceWithToken(routeParam(req, "id"), body.token, body.accept));
+    return res.json(await this.bookings.decidePriceWithToken(routeParam(req, "id"), body.token, body.accept, body.expected));
   });
 
   decideExtension = asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -114,7 +142,7 @@ export class BookingController {
 
   publicDecideExtension = asyncHandler(async (req, res) => {
     const body = PublicPriceDecisionSchema.parse(req.body);
-    return res.json(await this.bookings.decideExtensionWithToken(routeParam(req, "id"), body.token, body.accept));
+    return res.json(await this.bookings.decideExtensionWithToken(routeParam(req, "id"), body.token, body.accept, body.expected));
   });
 
   contract = asyncHandler(async (req: AuthedRequest, res: Response) => {

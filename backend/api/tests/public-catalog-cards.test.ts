@@ -91,7 +91,7 @@ describe("catalogue public des cartes", () => {
       name: "Studio tourisme",
       surfaceM2: 28,
       equipments: ["Wifi", "Parking"],
-      priceFrom: { amountCents: 49000, period: "WEEK" }
+      priceFrom: { amountCents: 7000, period: "NIGHT" }
     });
     expect(tourismCard).not.toHaveProperty("tenantName");
     expect(tourismCard).not.toHaveProperty("tenantEmail");
@@ -108,7 +108,7 @@ describe("catalogue public des cartes", () => {
       equipments: ["Cave"],
       priceFrom: { amountCents: 65000, period: "MONTH" }
     });
-    expect(monthlyCard).not.toHaveProperty("monthlyChargesCents");
+    expect(monthlyCard.monthlyChargesCents).toBe(4000);
 
     const unpriced = res.body.find((row: { name: string }) => row.name === "Sans tarif");
     expect(unpriced.surfaceM2).toBeNull();

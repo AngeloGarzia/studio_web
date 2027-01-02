@@ -14,6 +14,7 @@
     "build:web": "npm run build -w @sdg/web",
     "typecheck": "npm run typecheck -w @sdg/api && npm run typecheck -w @sdg/web",
     "lint": "eslint .",
+    "test": "npm test -w @sdg/web && npm test -w @sdg/api",
     "render:build:api": "npm install --include=dev && npm run build:api",
     "render:build:web": "npm install --include=dev && npm run build:web",
     "start": "npm run start -w @sdg/api",

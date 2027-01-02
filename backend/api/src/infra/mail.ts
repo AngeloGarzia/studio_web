@@ -10,6 +10,8 @@ export type SendMailInput = {
   html: string;
   text: string;
   replyTo?: MailAddress;
+  /** Stable d’un essai à l’autre pour un même événement. */
+  messageId?: string;
   attachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
 };
 
@@ -17,6 +19,36 @@ export type SendMailInput = {
 export interface MailSender {
   readonly enabled: boolean;
   send(input: SendMailInput): Promise<void>;
+}
+
+const oneLine = (v: string) => v.replace(/[\r\n\t]+/g, " ").trim();
+
+export function isValidMailAddress(email: string): boolean {
+  return email.length <= 254 && /^[^\s@<>",;:()[\]\\]+@[^\s@<>",;:()[\]\\]+\.[^\s@<>",;:()[\]\\]+$/.test(email);
+}
+
+function smtpAddress(a: MailAddress) {
+  const address = a.email.trim();
+  if (!isValidMailAddress(address)) throw new Error("MAIL_INVALID_RECIPIENT");
+  return { address, name: oneLine(a.name ?? "").replace(/["<>]/g, "").trim() };
+}
+
+export function buildSmtpMessage(from: MailAddress, input: SendMailInput) {
+  if (input.to.length === 0) throw new Error("MAIL_INVALID_RECIPIENT");
+  return {
+    from: smtpAddress(from),
+    to: input.to.map(smtpAddress),
+    subject: oneLine(input.subject),
+    text: input.text,
+    html: input.html,
+    attachments: input.attachments?.map((file) => ({
+      filename: file.filename,
+      content: file.content,
+      contentType: file.contentType
+    })),
+    ...(input.messageId ? { messageId: input.messageId } : {}),
+    ...(input.replyTo ? { replyTo: smtpAddress(input.replyTo) } : {})
+  };
 }
 
 class NoopMailSender implements MailSender {
@@ -54,26 +86,7 @@ class SmtpMailSender implements MailSender {
   }
 
   async send(input: SendMailInput): Promise<void> {
-    const from = this.from.name ? `"${this.from.name}" <${this.from.email}>` : this.from.email;
-    const message = {
-      from,
-      to: input.to.map((t) => (t.name ? `"${t.name}" <${t.email}>` : t.email)).join(", "),
-      subject: input.subject,
-      text: input.text,
-      html: input.html,
-      attachments: input.attachments?.map((file) => ({
-        filename: file.filename,
-        content: file.content,
-        contentType: file.contentType
-      })),
-      ...(input.replyTo
-        ? {
-            replyTo: input.replyTo.name
-              ? `"${input.replyTo.name}" <${input.replyTo.email}>`
-              : input.replyTo.email
-          }
-        : {})
-    };
+    const message = buildSmtpMessage(this.from, input);
     try {
       await this.transporter.sendMail(message);
     } catch (error) {

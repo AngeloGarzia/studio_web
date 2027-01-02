@@ -16,6 +16,9 @@ export function createBookingRouter(controller: BookingController): Router {
   r.post("/public/booking-request", publicBookingLimit, controller.publicRequest);
   r.post("/public/bookings/:id/price-decision", publicBookingLimit, controller.publicDecidePrice);
   r.post("/public/bookings/:id/extension-decision", publicBookingLimit, controller.publicDecideExtension);
+  r.post("/public/bookings/:id/decision-details", publicBookingLimit, controller.decisionDetails);
+  r.post("/public/client-invitations/:id/details", publicBookingLimit, controller.invitationDetails);
+  r.post("/public/client-invitations/:id/decision", publicBookingLimit, controller.invitationDecision);
   r.post("/bookings", requireAuth, controller.create);
   r.get("/bookings/me", requireAuth, controller.listMine);
   r.get("/bookings/:id/contract", requireAuth, controller.contract);
@@ -23,6 +26,7 @@ export function createBookingRouter(controller: BookingController): Router {
   r.post("/bookings/:id/extension-decision", requireAuth, controller.decideExtension);
   r.get("/admin/bookings", requireAdmin, controller.adminList);
   r.get("/admin/clients", requireAdmin, controller.adminClients);
+  r.get("/admin/client-invitations", requireAdmin, controller.adminClientInvitations);
   r.post("/admin/bookings", requireAdmin, controller.adminCreate);
   r.patch("/admin/bookings/:id", requireAdmin, controller.adminUpdate);
   r.put(

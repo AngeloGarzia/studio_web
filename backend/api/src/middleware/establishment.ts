@@ -81,6 +81,7 @@ export function establishmentContext(req: AuthedRequest, _res: Response, next: N
     path === "/public/monthly-establishments" ||
     path.startsWith("/public/establishments/by-slug/") ||
     path.startsWith("/public/bookings/") ||
+    path.startsWith("/public/client-invitations/") ||
     /^\/public\/establishments\/[^/]+\/report$/.test(path) ||
     path === "/public/sitemap.xml" ||
     path === "/public/robots.txt" ||
@@ -93,7 +94,12 @@ export function establishmentContext(req: AuthedRequest, _res: Response, next: N
     path.startsWith("/admin/listing-reports") ||
     path.startsWith("/admin/deletion-requests") ||
     path.startsWith("/admin/users/") ||
-    path === "/admin/subscription"
+    path === "/admin/subscription" ||
+    path === "/admin/mail-failures" ||
+    path === "/admin/ical-conflicts" ||
+    path === "/admin/ical-held" ||
+    path.startsWith("/admin/ical-held/") ||
+    path.startsWith("/public/ical/")
   ) {
     return next();
   }

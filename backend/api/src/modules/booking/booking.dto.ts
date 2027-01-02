@@ -1,13 +1,15 @@
 import { z } from "zod";
+import { MAIN_BOOKING_PLATFORMS, OTHER_BOOKING_PLATFORMS } from "../../shared/lists.js";
 
 export const PublicBookingRequestBodySchema = z.object({
   startDate: z.string(),
   endDate: z.string(),
-  name: z.string().min(1),
-  email: z.string().email(),
-  phone: z.string().min(6),
-  notes: z.string().optional(),
-  equipment: z.string().optional(),
+  name: z.string().min(1).max(120),
+  email: z.string().email().max(254),
+  phone: z.string().min(6).max(40),
+  verificationCode: z.string().trim().regex(/^\d{6}$/).optional(),
+  notes: z.string().max(4000).optional(),
+  equipment: z.string().max(2000).optional(),
   guestCount: z.number().int().min(1).max(30).optional(),
   capacityOverflowRequested: z.boolean().optional(),
   locale: z.enum(["fr", "en"]).optional()
@@ -32,50 +34,7 @@ const AdminBookingClientSchema = z.object({
   phone: z.string().trim().min(6).max(40)
 });
 
-/** Sites de location externes. Les principales d’abord, puis les autres. */
-export const BOOKING_PLATFORMS = [
-  "Airbnb",
-  "Booking.com",
-  "Abritel",
-  "Vrbo",
-  "Expedia",
-  "Tripadvisor",
-  "Gîtes de France",
-  "Leboncoin",
-  "Agoda",
-  "Amivac",
-  "Belvilla",
-  "Casamundo",
-  "Clévacances",
-  "Cozycozy",
-  "Cybevasion",
-  "eDreams",
-  "FlipKey",
-  "Google Voyages",
-  "Holidu",
-  "HomeToGo",
-  "Hotels.com",
-  "HousingAnywhere",
-  "Interhome",
-  "Kayak",
-  "Lastminute.com",
-  "Le Collectionist",
-  "Locasun",
-  "Marriott Homes & Villas",
-  "Misterb&b",
-  "Niumba",
-  "Opodo",
-  "PAP Vacances",
-  "Pierre & Vacances",
-  "Plum Guide",
-  "Promovacances",
-  "Rentalia",
-  "Spotahome",
-  "Trip.com",
-  "TUI",
-  "Vacasa",
-  "Weekendesk"
-] as const;
+export const BOOKING_PLATFORMS = [...MAIN_BOOKING_PLATFORMS, ...OTHER_BOOKING_PLATFORMS] as const;
 
 /** Réservation posée par l’admin sur le logement ouvert : client existant, ou nouveau client enregistré. */
 export const AdminCreateBookingBodySchema = z
@@ -129,14 +88,24 @@ export const PriceProposalBodySchema = z.object({
 });
 export type PriceProposalBody = z.infer<typeof PriceProposalBodySchema>;
 
+/** Ce que le locataire a lu : une proposition modifiée entre-temps est refusée. */
+const ExpectedProposalSchema = z.object({ priceCents: z.number().int().nullable(), startDate: z.string().max(10), endDate: z.string().max(10),
+  depositCents: z.number().int().nullable().optional(),
+  ancillaryTotalCents: z.number().int().optional()
+}).optional();
+export type ExpectedProposal = z.infer<typeof ExpectedProposalSchema>;
+
 export const PriceProposalDecisionSchema = z.object({
-  accept: z.boolean()
+  accept: z.boolean(),
+  expected: ExpectedProposalSchema
 });
+export const DecisionDetailsSchema = z.object({ token: z.string().trim().min(16).max(200), kind: z.enum(["price", "extension"]) });
 export type PriceProposalDecision = z.infer<typeof PriceProposalDecisionSchema>;
 
 export const PublicPriceDecisionSchema = z.object({
   token: z.string().trim().min(16).max(200),
-  accept: z.boolean()
+  accept: z.boolean(),
+  expected: ExpectedProposalSchema
 });
 export type PublicPriceDecision = z.infer<typeof PublicPriceDecisionSchema>;
 
@@ -183,3 +152,12 @@ export const SendQuittanceBodySchema = z
     path: ["periodTo"]
   });
 export type SendQuittanceBody = z.infer<typeof SendQuittanceBodySchema>;
+
+export const ClientInvitationDetailsSchema = z.object({ token: z.string().trim().min(16).max(200) });
+export const ClientInvitationDecisionSchema = z.object({
+  token: z.string().trim().min(16).max(200),
+  accept: z.boolean(),
+  firstName: z.string().trim().min(1).max(80).optional(),
+  lastName: z.string().trim().min(1).max(80).optional(),
+  phone: z.string().trim().min(6).max(40).optional()
+});

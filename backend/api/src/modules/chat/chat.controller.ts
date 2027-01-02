@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import { z } from "zod";
 import type { AuthedRequest } from "../../middleware/auth.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import { SendMessageBodySchema } from "./chat.dto.js";
@@ -16,8 +17,9 @@ export class ChatController {
   });
 
   listMessages = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const before = z.string().min(1).max(64).optional().parse(req.query.before);
     return res.json(
-      await this.chat.listMessages(routeParam(req, "conversationId"), req.auth!.sub, req.auth!.role)
+      await this.chat.listMessages(routeParam(req, "conversationId"), req.auth!.sub, req.auth!.role, before)
     );
   });
 

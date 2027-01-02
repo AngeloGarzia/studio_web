@@ -12,6 +12,7 @@ export type DayConfigPricingRow = {
 export interface PricingRepository {
   findDayConfigsInRange(fromDate: Date, toDate: Date): Promise<DayConfigPricingRow[]>;
   findAllStayPromoRules(): Promise<StayPromoRulePricing[]>;
+  findDeposit(): Promise<{ depositCents: number | null; depositReturnDays: number | null } | null>;
 }
 
 export class PrismaPricingRepository implements PricingRepository {
@@ -22,6 +23,10 @@ export class PrismaPricingRepository implements PricingRepository {
       where: { establishmentId: currentEstablishmentId(), date: { gte: fromDate, lte: toDate } },
       select: { date: true, priceCents: true, promoPercent: true, promoLabel: true }
     });
+  }
+
+  findDeposit() {
+    return this.prisma.establishment.findUnique({ where: { id: currentEstablishmentId() }, select: { depositCents: true, depositReturnDays: true } });
   }
 
   findAllStayPromoRules() {
