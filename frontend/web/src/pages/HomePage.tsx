@@ -348,6 +348,7 @@ export function HomePage() {
     setSettings(null);
     setStayPromos([]);
     setSelect(null);
+    setCalNotice(null);
     void (async () => {
       try {
         const lodging = await api.publicEstablishmentBySlug(slug);
@@ -691,10 +692,12 @@ export function HomePage() {
 
   /** Un seul mode de sélection : 1er clic = arrivée, 2e clic = départ (toutes largeurs ; pas de glisser). */
   const [clickStart, setClickStart] = React.useState<string | null>(null); // YYYY-MM-DD (calendrier local FC)
+  const [calNotice, setCalNotice] = React.useState<{ kind: "error" | "info"; key: MessageKey } | null>(null);
   const onDateClick = (arg: DateClickArg) => {
     if (!arg.dateStr) return;
     setOk(null);
     setError(null);
+    setCalNotice(null);
 
     const dayKey = arg.dateStr.slice(0, 10);
     const today = new Date();
@@ -702,7 +705,7 @@ export function HomePage() {
     const clicked = new Date(arg.date);
     clicked.setHours(0, 0, 0, 0);
     if (clicked < today) {
-      setError(t("cal.past"));
+      setCalNotice({ kind: "error", key: "cal.past" });
       return;
     }
 
@@ -716,15 +719,15 @@ export function HomePage() {
 
     if (!anchorKey) {
       if (blockedByDay.has(dayKey)) {
-        setError(t("cal.blocked"));
+        setCalNotice({ kind: "error", key: "cal.blocked" });
         return;
       }
       if (bookingStatusByDay.has(dayKey)) {
-        setError(t("cal.taken"));
+        setCalNotice({ kind: "error", key: "cal.taken" });
         return;
       }
       if (!nightHasListedPrice(dayKey)) {
-        setError(t("cal.needPricedArrival"));
+        setCalNotice({ kind: "error", key: "cal.needPricedArrival" });
         return;
       }
       setClickStart(dayKey);
@@ -740,7 +743,7 @@ export function HomePage() {
     const [startKeyFinal, rawCheckoutYmd] = anchorKey <= dayKey ? [anchorKey, dayKey] : [dayKey, anchorKey];
 
     if (!(rawCheckoutYmd > startKeyFinal)) {
-      setError(t("cal.departureAfter"));
+      setCalNotice({ kind: "error", key: "cal.departureAfter" });
       setClickStart(null);
       setSelect(null);
       calRef.current?.getApi()?.unselect();
@@ -749,9 +752,7 @@ export function HomePage() {
 
     const firstBad = firstUnavailableNightFromArrivalYmd(startKeyFinal);
     if (firstBad != null && !(firstBad > startKeyFinal)) {
-      setError(
-        t("cal.firstNight")
-      );
+      setCalNotice({ kind: "error", key: "cal.firstNight" });
       setClickStart(null);
       setSelect(null);
       calRef.current?.getApi()?.unselect();
@@ -761,9 +762,7 @@ export function HomePage() {
     let checkoutYmd = rawCheckoutYmd;
     if (firstBad != null && rawCheckoutYmd > firstBad) {
       checkoutYmd = firstBad;
-      setOk(
-        t("cal.adjusted")
-      );
+      setCalNotice({ kind: "info", key: "cal.adjusted" });
     }
 
     const arrivalOk =
@@ -771,7 +770,7 @@ export function HomePage() {
       !arrivalForbiddenByDay.has(dbNightYmd(`${startKeyFinal}T12:00:00.000Z`));
 
     if (!arrivalOk) {
-      setError(t("cal.arrivalBlocked"));
+      setCalNotice({ kind: "error", key: "cal.arrivalBlocked" });
       setClickStart(null);
       setSelect(null);
       calRef.current?.getApi()?.unselect();
@@ -782,7 +781,7 @@ export function HomePage() {
       checkoutYmd = addWallDaysYmd(checkoutYmd, -1);
     }
     if (!(checkoutYmd > startKeyFinal)) {
-      setError(t("cal.noEnd"));
+      setCalNotice({ kind: "error", key: "cal.noEnd" });
       setClickStart(null);
       setSelect(null);
       calRef.current?.getApi()?.unselect();
@@ -792,14 +791,14 @@ export function HomePage() {
     const lastNightKey = addWallDaysYmd(checkoutYmd, -1);
     const tariffNights = eachNightInclusive(startKeyFinal, lastNightKey);
     if (tariffNights.some((k) => blockedByDay.has(k) || bookingStatusByDay.has(k))) {
-      setError(t("cal.overlap"));
+      setCalNotice({ kind: "error", key: "cal.overlap" });
       setClickStart(null);
       setSelect(null);
       calRef.current?.getApi()?.unselect();
       return;
     }
     if (!tariffNights.every((k) => nightHasListedPrice(k))) {
-      setError(t("cal.needPrices"));
+      setCalNotice({ kind: "error", key: "cal.needPrices" });
       setClickStart(null);
       setSelect(null);
       calRef.current?.getApi()?.unselect();
@@ -807,7 +806,7 @@ export function HomePage() {
     }
 
     if (departureForbiddenForCheckoutYmd(checkoutYmd)) {
-      setError(t("cal.departureBlocked"));
+      setCalNotice({ kind: "error", key: "cal.departureBlocked" });
       setClickStart(null);
       setSelect(null);
       calRef.current?.getApi()?.unselect();
@@ -827,6 +826,7 @@ export function HomePage() {
 
   const submit = async () => {
     if (!select) return;
+    setCalNotice(null);
     const bookedNights = eachNightBetween(select.start, select.end);
     if (bookedNights.some((k) => blockedByDay.has(k) || bookingStatusByDay.has(k))) {
       setError(t("cal.overlap"));
@@ -908,6 +908,7 @@ export function HomePage() {
   };
 
   const cancelHomeCalendarSelection = React.useCallback(() => {
+    setCalNotice(null);
     setSelect(null);
     setClickStart(null);
     calRef.current?.getApi()?.unselect();
@@ -1444,6 +1445,18 @@ export function HomePage() {
               </span>
             </div>
           </div>
+          {calNotice ? (
+            <div
+              role={calNotice.kind === "error" ? "alert" : "status"}
+              className={`sticky top-20 z-[500] mb-3 rounded-2xl border p-3 text-sm font-semibold ${
+                calNotice.kind === "error"
+                  ? "border-rose-200 bg-rose-50 text-rose-900"
+                  : "border-amber-200 bg-amber-50 text-amber-900"
+              }`}
+            >
+              {t(calNotice.key)}
+            </div>
+          ) : null}
           <FullCalendar
             ref={calRef}
             plugins={[dayGridPlugin, interactionPlugin, multiMonthPlugin]}

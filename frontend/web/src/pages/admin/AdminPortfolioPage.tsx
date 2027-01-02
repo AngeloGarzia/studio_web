@@ -1,4 +1,5 @@
 import React from "react";
+import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { api, mediaUrl, readApiError, type PortfolioMedia } from "../../lib/api";
 
 export function AdminPortfolioPage() {
@@ -16,8 +17,9 @@ export function AdminPortfolioPage() {
   }, []);
 
   React.useEffect(() => {
-    void reload();
+    void reload().catch(() => setError("Les médias n’ont pas pu être chargés. Rechargez la page."));
   }, [reload]);
+  const action = useAdminAction(reload);
 
   const upload = async () => {
     setError(null);
@@ -74,15 +76,11 @@ export function AdminPortfolioPage() {
     }
   };
 
-  const togglePublish = async (it: PortfolioMedia) => {
-    await api.adminUpdateMedia(it.id, { isPublished: !it.isPublished });
-    await reload();
-  };
+  const togglePublish = (it: PortfolioMedia) =>
+    action.run(() => api.adminUpdateMedia(it.id, { isPublished: !it.isPublished }), it.isPublished ? "Média masqué." : "Média publié.");
 
-  const remove = async (id: string) => {
-    await api.adminDeleteMedia(id);
-    await reload();
-  };
+  const remove = (id: string) =>
+    action.run(() => api.adminDeleteMedia(id), "Média supprimé.", "Supprimer définitivement ce média ?");
 
   return (
     <div className="sdg-container py-10">
@@ -125,8 +123,10 @@ export function AdminPortfolioPage() {
           </button>
         </div>
 
-        {error && <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div>}
+        {error && <div role="alert" className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div>}
       </div>
+
+      <AdminFeedback feedback={action.feedback} />
 
       <div className="sdg-card mt-6 overflow-hidden">
         <div className="border-b border-slate-200/70 bg-white/40 px-4 py-3">
@@ -169,6 +169,7 @@ export function AdminPortfolioPage() {
                       className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-extrabold transition ${
                         it.isPublished ? "bg-emerald-600 text-white hover:bg-emerald-700" : "bg-slate-200 text-slate-900 hover:bg-slate-300"
                       }`}
+                      disabled={action.busy}
                       onClick={() => void togglePublish(it)}
                     >
                       {it.isPublished ? "Oui" : "Non"}
@@ -178,7 +179,7 @@ export function AdminPortfolioPage() {
                     <div className="max-w-[360px] truncate text-xs font-semibold text-water-800">{it.url ?? ""}</div>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button className="sdg-btn-danger" onClick={() => void remove(it.id)}>
+                    <button className="sdg-btn-danger" disabled={action.busy} onClick={() => void remove(it.id)}>
                       Supprimer
                     </button>
                   </td>

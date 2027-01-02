@@ -1,6 +1,7 @@
 import React from "react";
 import L from "leaflet";
 import { useLocale } from "../lib/locale";
+import { communeZone } from "../lib/communes";
 import "leaflet/dist/leaflet.css";
 
 export type MapEstablishment = {
@@ -26,8 +27,20 @@ export function EstablishmentsMap({ establishments, choosingId, actionLabel, onS
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const mapRef = React.useRef<L.Map | null>(null);
 
+  const hasData = establishments.length > 0;
+  const zones = React.useMemo(() => {
+    const byName = new Map<string, { name: string; center: [number, number]; count: number }>();
+    for (const lodging of establishments) {
+      const zone = communeZone(lodging.city);
+      if (!zone) continue;
+      const current = byName.get(zone.name);
+      byName.set(zone.name, { ...zone, count: (current?.count ?? 0) + 1 });
+    }
+    return [...byName.values()];
+  }, [establishments]);
+
   React.useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    if (!hasData || !containerRef.current || mapRef.current) return;
     const map = L.map(containerRef.current, {
       scrollWheelZoom: false,
       attributionControl: true
@@ -36,22 +49,52 @@ export function EstablishmentsMap({ establishments, choosingId, actionLabel, onS
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
     }).addTo(map);
-    L.circle(BALARUC, { radius: 1500, color: "#0e7490", weight: 2, fillOpacity: 0.08 }).addTo(map);
     L.circleMarker(THERMES, { radius: 7, color: "#b45309", fillColor: "#f59e0b", fillOpacity: 0.9 })
       .bindTooltip("Thermes de Balaruc-les-Bains")
       .addTo(map);
     mapRef.current = map;
     const onResize = () => map.invalidateSize();
     window.addEventListener("resize", onResize);
-    requestAnimationFrame(() => map.invalidateSize());
+    const frame = requestAnimationFrame(() => map.invalidateSize());
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("resize", onResize);
       map.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [hasData]);
 
-  if (establishments.length === 0) return null;
+  React.useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const layer = L.layerGroup().addTo(map);
+    for (const zone of zones) {
+      L.circle(zone.center, { radius: 1200, color: "#0e7490", weight: 2, fillOpacity: 0.12 }).addTo(layer);
+      const badge = document.createElement("div");
+      badge.setAttribute("data-zone", zone.name);
+      badge.textContent = String(zone.count);
+      badge.style.cssText =
+        "width:28px;height:28px;border-radius:9999px;background:#155e75;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;border:2px solid #fff";
+      const label = t("map.zone", { city: zone.name, count: zone.count });
+      L.marker(zone.center, {
+        title: label,
+        alt: label,
+        icon: L.divIcon({ html: badge, className: "", iconSize: [28, 28], iconAnchor: [14, 14] })
+      })
+        .bindTooltip(label)
+        .addTo(layer);
+    }
+    if (zones.length > 1) {
+      map.fitBounds(L.latLngBounds(zones.map((zone) => zone.center)), { padding: [40, 40], maxZoom: 12 });
+    } else {
+      map.setView(zones[0]?.center ?? BALARUC, 12);
+    }
+    return () => {
+      layer.remove();
+    };
+  }, [zones, t]);
+
+  if (!hasData) return null;
 
   return (
     <div className="mb-6 overflow-hidden rounded-2xl border border-water-200/70 shadow-sm">

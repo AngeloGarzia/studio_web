@@ -383,7 +383,8 @@ const fr = {
   "peek.imageMissing": "Image indisponible",
   "peek.slide": "{{n}} sur {{count}}",
   "map.open": "Ouverture…",
-  "map.aria": "Carte des établissements"
+  "map.aria": "Carte des établissements",
+  "map.zone": "{{city}} : {{count}} logement(s), zone approximative"
 } as const;
 
 export type MessageKey = keyof typeof fr;
@@ -766,7 +767,8 @@ const en: Record<MessageKey, string> = {
   "peek.imageMissing": "Image unavailable",
   "peek.slide": "{{n}} of {{count}}",
   "map.open": "Opening…",
-  "map.aria": "Map of the homes"
+  "map.aria": "Map of the homes",
+  "map.zone": "{{city}}: {{count}} home(s), approximate area"
 };
 
 export const catalogs: Record<Locale, Record<MessageKey, string>> = { fr, en };

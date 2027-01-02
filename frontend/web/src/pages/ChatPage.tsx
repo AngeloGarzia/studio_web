@@ -17,6 +17,11 @@ function AttentionMark({ className }: { className?: string }) {
   );
 }
 
+/** Le même message arrive par socket et par la réponse API : garder la première version reçue. */
+function appendMessage(prev: ChatMessage[], msg: ChatMessage): ChatMessage[] {
+  return prev.some((m) => m.id === msg.id) ? prev : [...prev, msg];
+}
+
 export function ChatPage() {
   const { state } = useAuth();
   const { locale, t } = useLocale();
@@ -63,7 +68,7 @@ export function ChatPage() {
     if (!activeConvId) return;
     void (async () => {
       const m = await api.chatMessages(activeConvId);
-      setMessages(m);
+      setMessages((prev) => prev.filter((p) => p.conversationId === activeConvId).reduce(appendMessage, m));
       if (me && isManagerRole(me.role)) await refreshAdminConvs();
     })();
   }, [activeConvId, me, refreshAdminConvs]);
@@ -93,7 +98,7 @@ export function ChatPage() {
 
     socket.on("chat:new_message", (payload: { conversationId?: string; message?: ChatMessage }) => {
       if (payload?.conversationId === activeConvId && payload.message) {
-        setMessages((prev) => [...prev, payload.message as ChatMessage]);
+        setMessages((prev) => appendMessage(prev, payload.message as ChatMessage));
       }
       if (isManagerRole(me.role)) void refreshAdminConvs();
     });
@@ -105,7 +110,7 @@ export function ChatPage() {
   const send = async () => {
     if (!activeConvId || !body.trim()) return;
     const msg = await api.chatSend(activeConvId, body.trim());
-    setMessages((prev) => [...prev, msg]);
+    setMessages((prev) => appendMessage(prev, msg));
     setBody("");
   };
 

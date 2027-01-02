@@ -1,4 +1,5 @@
 import React from "react";
+import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { EditEstablishmentModal, type EditableEstablishment } from "../../components/EditEstablishmentModal";
 import { api, apiUrl, type DirectoryAccount, type DirectoryOwner, type DirectoryPayload, type DirectoryTenant } from "../../lib/api";
 import { AdminCompliancePanel } from "./AdminCompliancePanel";
@@ -377,6 +378,7 @@ function SignatureEditor({
   };
 
   const remove = async () => {
+    if (!window.confirm("Supprimer définitivement cette signature ?")) return;
     setBusy(true);
     setError(null);
     try {
@@ -466,6 +468,7 @@ function OwnerTile({
   const [busy, setBusy] = React.useState(false);
   const [editingEstablishment, setEditingEstablishment] = React.useState<EditableEstablishment | null>(null);
   const [openingId, setOpeningId] = React.useState<string | null>(null);
+  const action = useAdminAction();
 
   React.useEffect(() => {
     setForm(owner);
@@ -650,7 +653,7 @@ function OwnerTile({
           type="button"
           className="sdg-btn-soft mt-4"
           disabled={busy}
-          onClick={() => void api.adminVerifyOwnerIdentity(owner.id).then(() => setError(null)).catch((e: unknown) => setError(messageOf(e)))}
+          onClick={() => void action.run(() => api.adminVerifyOwnerIdentity(owner.id), "Identité marquée comme vérifiée.", "Confirmez-vous avoir vérifié l’identité de ce propriétaire ?")}
         >
           Marquer l’identité comme vérifiée
         </button>
@@ -661,15 +664,20 @@ function OwnerTile({
           className="sdg-btn-soft mt-2"
           disabled={busy}
           onClick={() =>
-            void api
-              .adminMarkOwnerSubscriptionPaid(owner.id, owner.subscription?.year)
-              .then(() => api.adminDirectory().then(onSaved))
-              .catch((e: unknown) => setError(messageOf(e)))
+            void action.run(
+              async () => {
+                await api.adminMarkOwnerSubscriptionPaid(owner.id, owner.subscription?.year);
+                onSaved(await api.adminDirectory());
+              },
+              "Abonnement marqué comme payé.",
+              "Marquer cet abonnement comme payé ?"
+            )
           }
         >
           Marquer l’abonnement payé
         </button>
       ) : null}
+      <AdminFeedback feedback={action.feedback} />
       <button type="button" className="sdg-btn-primary mt-4" disabled={busy} onClick={() => void save()}>
         Enregistrer
       </button>
@@ -1063,7 +1071,7 @@ function ManagerPanel({
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
-    void api.adminEstablishments().then((rows) => setLodgings(rows.map((row) => ({ id: row.id, name: row.name }))));
+    void api.adminEstablishments().then((rows) => setLodgings(rows.map((row) => ({ id: row.id, name: row.name })))).catch((e: unknown) => setError(messageOf(e)));
   }, []);
 
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);

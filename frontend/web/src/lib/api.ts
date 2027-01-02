@@ -118,9 +118,13 @@ export type ClientBooking = {
   equipment: string | null;
   proposedPriceCents?: number | null;
   priceProposalStatus?: "NONE" | "PENDING" | "ACCEPTED" | "REFUSED" | null;
+  respondBy?: string | null;
+  everConfirmedAt?: string | null;
+  agreedTermsFrozenAt?: string | null;
 };
 
 export type AdminBooking = ClientBooking & {
+  rawStatus?: BookingStatus;
   platform?: string | null;
   platformImageType?: string | null;
   user?: { email: string; profileName: string | null; phone: string | null } | null;

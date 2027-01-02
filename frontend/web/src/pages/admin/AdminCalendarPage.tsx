@@ -1,4 +1,5 @@
 import React from "react";
+import { bookingActions, bookingStatusUi, effectiveStatus } from "../../lib/bookingStatus";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin, { type DateClickArg } from "@fullcalendar/interaction";
@@ -325,7 +326,7 @@ export function AdminCalendarPage() {
   const [bookingModalData, setBookingModalData] = React.useState<AdminBookingDetail | null>(null);
   const [bookingLoading, setBookingLoading] = React.useState(false);
   const [bookingSearch, setBookingSearch] = React.useState("");
-  const [bookingStatusFilter, setBookingStatusFilter] = React.useState<"ALL" | "CONFIRMED" | "PENDING" | "CANCELLED">("ALL");
+  const [bookingStatusFilter, setBookingStatusFilter] = React.useState<"ALL" | "CONFIRMED" | "PENDING" | "CANCELLED" | "EXPIRED">("ALL");
   const [mailSendingId, setMailSendingId] = React.useState<string | null>(null);
   const [mailStatusById, setMailStatusById] = React.useState<Record<string, string>>({});
   const [proposal, setProposal] = React.useState<{
@@ -501,11 +502,11 @@ export function AdminCalendarPage() {
       api.adminBookings()
     ]);
     setCal(c);
-    setBookings(b);
+    setBookings(b.map((row) => ({ ...row, status: effectiveStatus(row), rawStatus: row.status })));
   }, [visibleRange]);
 
   React.useEffect(() => {
-    void reload();
+    void reload().catch(() => setError("Le calendrier n’a pas pu être chargé. Rechargez la page."));
   }, [reload]);
 
   React.useEffect(() => {
@@ -532,7 +533,7 @@ export function AdminCalendarPage() {
       start: b.startDate,
       end: b.endDate,
       display: "background" as const,
-      backgroundColor: b.status === "CONFIRMED" ? "#c1121f" : "#f7b801"
+      backgroundColor: bookingStatusUi(b.status).color
     }));
     const blockEvents: EventInput[] = (cal?.blocks ?? []).map((blk, i) => ({
       id: `blk:${blk.startDate}:${blk.endDate}:${i}`,
@@ -847,7 +848,8 @@ export function AdminCalendarPage() {
     });
   }, [contiguousPeriodChunks, cal]);
 
-  const setStatus = async (id: string, status: "PENDING" | "CONFIRMED" | "CANCELLED") => {
+  const setStatus = async (id: string, status: "CONFIRMED" | "CANCELLED") => {
+    if (status === "CANCELLED" && !window.confirm("Annuler cette réservation ? Cette action est définitive.")) return;
     setError(null);
     try {
       await api.adminSetBookingStatus(id, status);
@@ -1182,6 +1184,7 @@ export function AdminCalendarPage() {
       if (s === "CONFIRMED") return "confirmé confirme confirmed";
       if (s === "PENDING") return "en attente pending attente";
       if (s === "CANCELLED") return "annulé annule cancelled canceled";
+      if (s === "EXPIRED") return "expiré expire expired";
       return s;
     };
     const haystack = (b: AdminBooking) => {
@@ -1725,7 +1728,8 @@ export function AdminCalendarPage() {
                   [
                     { key: "CONFIRMED" as const, label: "Confirmé" },
                     { key: "PENDING" as const, label: "En attente" },
-                    { key: "CANCELLED" as const, label: "Annulé" }
+                    { key: "CANCELLED" as const, label: "Annulé" },
+                    { key: "EXPIRED" as const, label: "Expiré" }
                   ] as const
                 ).map((opt) => {
                   const active = bookingStatusFilter === opt.key;
@@ -1765,7 +1769,8 @@ export function AdminCalendarPage() {
             </thead>
             <tbody>
               {filteredBookings.map((b) => {
-                const isConfirmed = b.status === "CONFIRMED";
+                const actions = bookingActions({ ...b, status: b.rawStatus ?? b.status });
+                const ui = bookingStatusUi(b.status);
                 return (
                 <tr
                   key={b.id}
@@ -1781,32 +1786,18 @@ export function AdminCalendarPage() {
                     {new Date(b.startDate).toLocaleDateString("fr-FR")} → {new Date(b.endDate).toLocaleDateString("fr-FR")}
                   </td>
                   <td className="px-4 py-3">
-                    <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-extrabold ${
-                        b.status === "CONFIRMED"
-                          ? "bg-rose-600 text-white"
-                          : b.status === "PENDING"
-                            ? "bg-sun-200 text-slate-900"
-                            : "bg-slate-200 text-slate-800"
-                      }`}
-                    >
-                      {b.status}
+                    <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-extrabold ${ui.badge}`}>
+                      {ui.label}
                     </span>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-col gap-2 sm:flex-row">
-                      <button
-                        type="button"
-                        className="sdg-btn-primary disabled:cursor-not-allowed disabled:opacity-40"
-                        disabled={isConfirmed}
-                        title={isConfirmed ? "Déjà confirmée" : undefined}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void setStatus(b.id, "CONFIRMED");
-                        }}
-                      >
+                      {actions.confirm ? (
+                      <button type="button" className="sdg-btn-primary" onClick={(e) => { e.stopPropagation(); void setStatus(b.id, "CONFIRMED"); }}>
                         Confirmer
                       </button>
+                      ) : null}
+                      {actions.propose ? (<>
                       <button
                         type="button"
                         className="sdg-btn-soft disabled:cursor-not-allowed disabled:opacity-40"
@@ -1846,38 +1837,17 @@ export function AdminCalendarPage() {
                       >
                         Ajuster le prix
                       </button>
-                      <button
-                        type="button"
-                        className="sdg-btn-soft disabled:cursor-not-allowed disabled:opacity-40"
-                        disabled={isConfirmed}
-                        title={isConfirmed ? "Déjà confirmée" : undefined}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void setStatus(b.id, "PENDING");
-                        }}
-                      >
-                        En attente
-                      </button>
-                      <button
-                        type="button"
-                        className="sdg-btn-danger"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void setStatus(b.id, "CANCELLED");
-                        }}
-                      >
+                      </>) : null}
+                      {actions.cancel ? (
+                      <button type="button" className="sdg-btn-danger" onClick={(e) => { e.stopPropagation(); void setStatus(b.id, "CANCELLED"); }}>
                         Annuler
                       </button>
-                      <button
-                        type="button"
-                        className="sdg-btn-danger"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void deleteBooking(b.id, b.status);
-                        }}
-                      >
+                      ) : null}
+                      {actions.remove ? (
+                      <button type="button" className="sdg-btn-danger" onClick={(e) => { e.stopPropagation(); void deleteBooking(b.id, b.status); }}>
                         Supprimer
                       </button>
+                      ) : null}
                       <button
                         type="button"
                         className="sdg-btn-soft disabled:cursor-not-allowed disabled:opacity-40"
@@ -2494,7 +2464,7 @@ export function AdminCalendarPage() {
                 <div className="mt-1 text-sm text-slate-600">BookingId: {bookingModalId}</div>
               </div>
               <div className="flex gap-2 self-end sm:self-auto">
-                {bookingModalData?.booking ? (
+                {bookingModalData?.booking && bookingActions(bookingModalData.booking).remove ? (
                   <button
                     type="button"
                     className="sdg-btn-danger"
@@ -2537,7 +2507,7 @@ export function AdminCalendarPage() {
                       <span className="font-semibold">au</span> {new Date(bookingModalData.booking.endDate).toLocaleDateString("fr-FR")}
                     </div>
                     <div className="mt-1">
-                      <span className="font-semibold">Statut:</span> {bookingModalData.booking.status}
+                      <span className="font-semibold">Statut:</span> {bookingStatusUi(effectiveStatus(bookingModalData.booking)).label}
                     </div>
                     {bookingModalData.booking.platform ? (
                       <div className="mt-1">

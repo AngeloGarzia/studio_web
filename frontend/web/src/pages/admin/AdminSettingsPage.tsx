@@ -319,6 +319,7 @@ export function AdminSettingsPage() {
   }, [reloadEstablishment]);
 
   const syncPublicOwnerName = async (owners: OwnerCard[]) => {
+    if (loadState !== "ready") return;
     const ownerName = owners
       .map((owner) => `${owner.firstName} ${owner.lastName}`.trim())
       .filter(Boolean)
@@ -377,16 +378,24 @@ export function AdminSettingsPage() {
     }
   };
 
-  React.useEffect(() => {
-    void (async () => {
-      const s = await api.adminGetSettings().catch(() => null);
-      if (s) {
-        setModel((prev) => formFromSettings(prev, s));
-      }
-    })();
+  const [loadState, setLoadState] = React.useState<"loading" | "ready" | "error">("loading");
+  const loadSettings = React.useCallback(async () => {
+    setLoadState("loading");
+    try {
+      const s = await api.adminGetSettings();
+      if (s) setModel((prev) => formFromSettings(prev, s));
+      setLoadState("ready");
+    } catch {
+      setLoadState("error");
+    }
   }, []);
 
+  React.useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
   const save = async () => {
+    if (loadState !== "ready") return;
     setStatus(null);
     const emailRaw = String(model.publicEmail ?? "").trim();
     const surfaceRaw = String(model.surfaceM2 ?? "").trim();
@@ -439,6 +448,12 @@ export function AdminSettingsPage() {
     <div className="sdg-container py-10">
       <h1 className="sdg-title">Admin — Paramètres</h1>
       <p className="sdg-subtitle mt-2">Informations publiques + règles de réservation.</p>
+      {loadState === "error" ? (
+        <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+          <p role="alert">Les paramètres n’ont pas pu être chargés. L’enregistrement est bloqué pour ne pas écraser vos réglages.</p>
+          <button type="button" className="sdg-btn-soft mt-2" onClick={() => void loadSettings()}>Réessayer</button>
+        </div>
+      ) : null}
 
       <div className="sdg-card mt-6 p-4 md:p-5">
         <h2 className="text-lg font-extrabold text-slate-900">{activeEstablishment?.name ?? "Établissement"}</h2>
@@ -691,7 +706,7 @@ export function AdminSettingsPage() {
         </div>
 
         <div className="mt-4">
-          <button className="sdg-btn-primary" onClick={() => void save()}>
+          <button className="sdg-btn-primary disabled:cursor-not-allowed disabled:opacity-50" disabled={loadState !== "ready"} onClick={() => void save()}>
             Enregistrer
           </button>
         </div>

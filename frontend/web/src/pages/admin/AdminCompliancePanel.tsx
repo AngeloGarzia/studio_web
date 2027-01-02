@@ -1,4 +1,5 @@
 import React from "react";
+import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { api } from "../../lib/api";
 
 export function AdminCompliancePanel() {
@@ -25,11 +26,14 @@ export function AdminCompliancePanel() {
     void reload().catch(() => setError("Les signalements n’ont pas pu être chargés."));
   }, [reload]);
 
+  const action = useAdminAction(reload);
+
   return (
     <section className="sdg-card mt-6 p-4">
       <h2 className="text-lg font-extrabold text-slate-900">Modération</h2>
       <p className="mt-1 text-sm text-slate-600">Avis, signalements et demandes de suppression de compte.</p>
-      {error ? <p className="mt-2 text-sm font-semibold text-rose-700">{error}</p> : null}
+      {error ? <p role="alert" className="mt-2 text-sm font-semibold text-rose-700">{error}</p> : null}
+      <AdminFeedback feedback={action.feedback} />
 
       <h3 className="mt-4 text-sm font-bold text-slate-800">Avis en attente</h3>
       {reviews.length === 0 ? <p className="mt-1 text-sm text-slate-600">Aucun avis en attente.</p> : null}
@@ -44,14 +48,16 @@ export function AdminCompliancePanel() {
               <button
                 type="button"
                 className="sdg-btn-primary"
-                onClick={() => void api.adminModerateReview(review.id, "PUBLISHED").then(reload)}
+                disabled={action.busy}
+                onClick={() => void action.run(() => api.adminModerateReview(review.id, "PUBLISHED"), "Avis publié.")}
               >
                 Publier
               </button>
               <button
                 type="button"
                 className="sdg-btn-soft"
-                onClick={() => void api.adminModerateReview(review.id, "REJECTED").then(reload)}
+                disabled={action.busy}
+                onClick={() => void action.run(() => api.adminModerateReview(review.id, "REJECTED"), "Avis refusé.", "Refuser cet avis ? Il ne sera pas publié.")}
               >
                 Refuser
               </button>
@@ -75,14 +81,16 @@ export function AdminCompliancePanel() {
               <button
                 type="button"
                 className="sdg-btn-soft"
-                onClick={() => void api.adminMarkListingContacted(report.id).then(reload)}
+                disabled={action.busy}
+                onClick={() => void action.run(() => api.adminMarkListingContacted(report.id), "Contact enregistré.")}
               >
                 Marquer le propriétaire comme contacté
               </button>
               <button
                 type="button"
                 className="sdg-btn-danger"
-                onClick={() => void api.adminHideReportedListing(report.id).then(reload).catch(() => setError("Le masquage exige un contact préalable."))}
+                disabled={action.busy}
+                onClick={() => void action.run(() => api.adminHideReportedListing(report.id), "Annonce masquée.", "Masquer cette annonce du catalogue public ?")}
               >
                 Masquer l’annonce
               </button>
@@ -102,8 +110,8 @@ export function AdminCompliancePanel() {
             <button
               type="button"
               className="sdg-btn-danger mt-2"
-              disabled={Boolean(report.reported.blockedAt)}
-              onClick={() => void api.adminBlockUser(report.reported.id).then(reload)}
+              disabled={action.busy || Boolean(report.reported.blockedAt)}
+              onClick={() => void action.run(() => api.adminBlockUser(report.reported.id), "Compte bloqué.", "Bloquer ce compte ? Cette personne ne pourra plus se connecter.")}
             >
               {report.reported.blockedAt ? "Compte bloqué" : "Bloquer le compte"}
             </button>
@@ -120,7 +128,8 @@ export function AdminCompliancePanel() {
             <button
               type="button"
               className="sdg-btn-danger mt-2"
-              onClick={() => void api.adminCompleteDeletion(row.id).then(reload)}
+              disabled={action.busy}
+              onClick={() => void action.run(() => api.adminCompleteDeletion(row.id), "Compte anonymisé.", "Anonymiser définitivement ce compte et ses données ? Cette action est irréversible.")}
             >
               Anonymiser le compte
             </button>

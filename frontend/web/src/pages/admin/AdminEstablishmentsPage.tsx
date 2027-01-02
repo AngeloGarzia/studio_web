@@ -1,4 +1,5 @@
 import React from "react";
+import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { EditEstablishmentModal } from "../../components/EditEstablishmentModal";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -1021,6 +1022,7 @@ function EstablishmentOwners({
   };
 
   const detach = async (id: string) => {
+    if (!window.confirm("Retirer ce propriétaire de l’établissement ?")) return;
     setBusy(true);
     setError(null);
     try {
@@ -1180,10 +1182,12 @@ function OwnerReviewReplies() {
   React.useEffect(() => {
     void api.adminPublishedReviews().then(setReviews).catch(() => setReviews([]));
   }, []);
+  const action = useAdminAction(async () => setReviews(await api.adminPublishedReviews()));
   if (reviews.length === 0) return null;
   return (
     <section className="sdg-card mt-6 p-4">
       <h2 className="text-lg font-extrabold text-slate-900">Avis publiés</h2>
+      <AdminFeedback feedback={action.feedback} />
       <ul className="mt-3 space-y-3">
         {reviews.map((review) => (
           <li key={review.id} className="text-sm text-slate-700">
@@ -1197,9 +1201,7 @@ function OwnerReviewReplies() {
               onClick={() => {
                 const reply = window.prompt("Réponse publique à cet avis");
                 if (!reply?.trim()) return;
-                void api.adminReplyReview(review.id, reply.trim()).then(() =>
-                  api.adminPublishedReviews().then(setReviews)
-                );
+                void action.run(() => api.adminReplyReview(review.id, reply.trim()), "Réponse publiée.");
               }}
             >
               Répondre
@@ -1291,6 +1293,7 @@ export function AdminEstablishmentsPage() {
     }
   };
 
+  const action = useAdminAction(reload);
   const active = rows.find((row) => row.active);
 
   return (
@@ -1333,6 +1336,10 @@ export function AdminEstablishmentsPage() {
 
       <OwnerDirectory owners={owners} onChanged={() => void reload()} />
 
+      <div className="sticky top-20 z-20 bg-white">
+        <AdminFeedback feedback={action.feedback} />
+      </div>
+
       <div className="mt-4 grid grid-cols-1 gap-3">
         {rows.map((row) => (
           <article key={row.id} className="sdg-card flex flex-col gap-3 p-4">
@@ -1354,16 +1361,16 @@ export function AdminEstablishmentsPage() {
               <button
                 type="button"
                 className="sdg-btn-soft"
-                disabled={busy}
-                onClick={() => void api.adminRequestPublication(row.id).then(() => reload())}
+                disabled={busy || action.busy}
+                onClick={() => void action.run(() => api.adminRequestPublication(row.id), "Demande de publication envoyée.")}
               >
                 Demander la publication
               </button>
               <button
                 type="button"
                 className="sdg-btn-soft"
-                disabled={busy}
-                onClick={() => void api.adminRequestWithdrawal(row.id).then(() => reload())}
+                disabled={busy || action.busy}
+                onClick={() => void action.run(() => api.adminRequestWithdrawal(row.id), "Demande de retrait envoyée.", `Demander le retrait de « ${row.name} » ?`)}
               >
                 Demander le retrait
               </button>
@@ -1372,16 +1379,16 @@ export function AdminEstablishmentsPage() {
                   <button
                     type="button"
                     className="sdg-btn-soft"
-                    disabled={busy}
-                    onClick={() => void api.adminPublishEstablishment(row.id).then(() => reload())}
+                    disabled={busy || action.busy}
+                    onClick={() => void action.run(() => api.adminPublishEstablishment(row.id), "Logement publié.")}
                   >
                     Publier
                   </button>
                   <button
                     type="button"
                     className="sdg-btn-soft"
-                    disabled={busy}
-                    onClick={() => void api.adminApproveWithdrawal(row.id).then(() => reload())}
+                    disabled={busy || action.busy}
+                    onClick={() => void action.run(() => api.adminApproveWithdrawal(row.id), "Logement retiré.", `Retirer « ${row.name} » du catalogue public ?`)}
                   >
                     Valider le retrait
                   </button>
