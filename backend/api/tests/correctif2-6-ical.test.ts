@@ -138,6 +138,20 @@ describe("6 : garde-fous iCal", () => {
     expect(await blocks()).toMatchObject([{ startDate: day(0), endDate: day(2) }]);
   });
 
+  it("un instantané devenu inexact est remplacé, puis confirmable", async () => {
+    const s = await setup();
+    remote.body = cal(["a", 0, 10]);
+    const { id } = await s.add();
+    remote.body = cal();
+    const first = (await s.sync(id)).release;
+    await prisma.calendarBlock.create({ data: { establishmentId: s.id, startDate: day(0), endDate: day(2) } });
+    expect((await s.sync(id, { acceptRelease: first.id })).error).toBe("ICAL_SNAPSHOT_CHANGED");
+    const next = (await s.agent.get("/api/admin/ical")).body.feeds[0].release;
+    expect(next.nights).toBe(8);
+    expect((await s.sync(id, { acceptRelease: next.id })).lastError).toBeNull();
+    expect(await blocks()).toHaveLength(0);
+  });
+
   it("suspension longue : alerte répétée chaque semaine, P2 ni relancée ni masquée", async () => {
     const s = await setup();
     const { id } = await s.add();

@@ -101,7 +101,7 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
               <p role="alert" className="mt-1 font-semibold text-amber-900">{WARNINGS[f.lastError]}</p>
             ) : f.lastError ? (
               <p role="alert" className="mt-1 font-semibold text-rose-700">
-                Échec de la synchronisation{f.lastAttemptAt ? ` du ${when(f.lastAttemptAt)}` : ""} : {ERRORS[f.lastError] ?? "erreur inconnue."} Les dates déjà importées restent bloquées.
+                Échec de la synchronisation{f.lastAttemptAt ? ` du ${when(f.lastAttemptAt)}` : ""} : {ERRORS[f.lastError] ?? "erreur inconnue."} {f.lastSyncAt ? "Les dates déjà importées restent bloquées." : "Aucune date n’a été importée."}
               </p>
             ) : null}
             {release ? (

@@ -166,6 +166,7 @@ export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), 
   const elsewhere = (await sharedElsewhere(feed)) || (await foreignExport(establishmentId, events));
   const today = parisDay(now);
   let held: { nights: number; since: number } | null = null;
+  let outdated = false;
   const fresh = await prisma.$transaction(
     async (tx) => {
       await lockLodging(tx, establishmentId);
@@ -206,14 +207,16 @@ export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), 
       const lostSpans = spans(lost);
       const suspicious = lost.size > 0 && (lost.size === before.size || (lost.size >= 3 && lost.size * 2 > before.size));
       const snapId = sha256(JSON.stringify([lostSpans, spans(after)]));
+      const seenSnap = state.heldSnapshot as Snapshot | null;
       if (acceptRelease) {
-        const snap = state.heldSnapshot as Snapshot | null;
-        if (snap?.id !== acceptRelease || (suspicious && snapId !== acceptRelease)) throw changed();
-      } else if (suspicious) {
+        if (seenSnap?.id !== acceptRelease) throw changed();
+        outdated = suspicious && snapId !== acceptRelease;
+      }
+      if (suspicious && (!acceptRelease || outdated)) {
         const since = state.heldSince ?? now;
         held = { nights: lost.size, since: +since };
         const snapshot: Snapshot = {
-          id: snapId, at: +now, nights: lost.size, lost: lostSpans, warnings: [...warnings],
+          id: snapId, at: outdated ? seenSnap!.at : +now, nights: lost.size, lost: lostSpans, warnings: [...warnings],
           events: events.map((e) => (e.source ? [e.uid, +e.start, +e.end, e.generic, e.source] : [e.uid, +e.start, +e.end, e.generic]))
         };
         await tx.icalFeed.update({ where: { id: feed.id }, data: { lastError: "ICAL_SUSPICIOUS", heldSince: since, heldSnapshot: snapshot as Prisma.InputJsonValue } });
@@ -274,6 +277,8 @@ export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), 
     },
     { timeout: 20_000 }
   );
+  // La liste a changé depuis l’affichage : la nouvelle est enregistrée pour être relue.
+  if (outdated) throw changed();
   const hold = held as { nights: number; since: number } | null;
   if (hold) {
     const period = Math.floor((+now - hold.since) / REALERT_MS);
