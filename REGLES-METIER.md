@@ -33,7 +33,7 @@ Cap général (31 décembre 2026) : la vitrine publique se concentre sur la loca
 
 ## 3. Tarification
 - **T1. Affichage des prix** : prix par nuit ou par semaine sur le catalogue et la fiche. Le détail complet du séjour est présenté au moment de la demande.
-- **T2. Frais annexes** : ménage, draps, taxe de séjour et caution sont détaillés au moment de la demande, pas sur la fiche.
+- **T2. Frais annexes** : caution affichée sur la fiche en transparence totale (décision du 2 janvier 2027) ; ménage, draps et taxe de séjour détaillés au moment de la demande.
 - **T3. Modèle économique** : gratuit pour les locataires. Abonnement pour les propriétaires, mais gratuit en 2027 uniquement.
 - **T4. Prix libres** : chaque propriétaire fixe ses prix et ses promos. La plateforme suggère des prix de marché à titre indicatif.
 - **T5. Ajustement du prix** : à la demande, le propriétaire peut ajuster son prix. Le locataire accepte ou refuse la proposition.
