@@ -56,9 +56,29 @@ type EstablishmentRow = {
   cancellationPolicyEn?: string;
   depositCents?: number | null;
   depositReturnDays?: number | null;
-  maxGuests: number;
+  maxGuests: number | null;
+  archivedAt?: string | null;
   active: boolean;
 };
+
+const PUBLICATION_LABELS: Record<string, string> = {
+  DRAFT: "Brouillon",
+  PENDING_REVIEW: "En attente de validation",
+  PUBLISHED: "Publié",
+  PENDING_WITHDRAWAL: "Retrait demandé",
+  HIDDEN: "Retiré"
+};
+
+async function publishAcknowledging(id: string) {
+  try {
+    return await api.adminPublishEstablishment(id);
+  } catch (e) {
+    const err = e as { error?: string; message?: string; fields?: string[] };
+    if (err?.error !== "LISTING_FIELDS_EMPTY" || !err.fields) throw e;
+    if (!window.confirm(`${err.message}\n\nPublier quand même ? Ces informations apparaîtront comme non renseignées.`)) throw e;
+    return api.adminPublishEstablishment(id, err.fields);
+  }
+}
 
 function euros(cents: number) {
   return (cents / 100).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -1270,7 +1290,7 @@ export function AdminEstablishmentsPage() {
 
   const remove = async (row: EstablishmentRow) => {
     const confirmed = window.confirm(
-      `Supprimer « ${row.name} » ? Les locataires, réservations, quittances et médias de cet établissement seront retirés.`
+      `Supprimer définitivement « ${row.name} » ? Ses photos et son calendrier seront effacés.`
     );
     if (!confirmed) return;
     setBusy(true);
@@ -1279,8 +1299,13 @@ export function AdminEstablishmentsPage() {
       await api.adminDeleteEstablishment(row.id);
       window.location.assign("/admin/etablissements");
     } catch (e: unknown) {
-      setError(messageOf(e));
       setBusy(false);
+      const err = e as { error?: string; message?: string };
+      if (err?.error === "ARCHIVE_REQUIRED") {
+        await action.run(() => api.adminArchiveEstablishment(row.id), "Logement archivé.", `${err.message ?? "Ce logement a un historique à conserver."}\n\nArchiver « ${row.name} » maintenant ?`);
+        return;
+      }
+      setError(err?.message || messageOf(e));
     }
   };
 
@@ -1353,7 +1378,7 @@ export function AdminEstablishmentsPage() {
               <p className="mt-1 text-sm font-semibold text-slate-800">{kindLabel(row.rentalKind)}</p>
               <p className={`mt-1 text-sm font-semibold ${row.isVisible ? "text-emerald-800" : "text-slate-500"}`}>
                 {row.isVisible ? "Visible sur l’accueil" : "Masqué sur l’accueil"}
-                {row.publicationStatus ? ` · ${row.publicationStatus}` : ""}
+                {row.archivedAt ? " · Archivé" : row.publicationStatus ? ` · ${PUBLICATION_LABELS[row.publicationStatus] ?? row.publicationStatus}` : ""}
               </p>
               {row.active ? <p className="mt-1 text-sm font-bold text-water-800">En cours</p> : null}
             </div>
@@ -1361,6 +1386,12 @@ export function AdminEstablishmentsPage() {
               <button type="button" className="sdg-btn-soft" disabled={busy} onClick={() => setEditing({ ...row, monthlyRentCents: row.monthlyRentCents ?? 0, monthlyChargesCents: row.monthlyChargesCents ?? 0 })}>
                 Modifier
               </button>
+              {row.archivedAt && isAdmin ? (
+                <button type="button" className="sdg-btn-soft" disabled={busy || action.busy} onClick={() => void action.run(() => api.adminUnarchiveEstablishment(row.id), "Logement désarchivé. Il reste retiré du catalogue.")}>
+                  Désarchiver
+                </button>
+              ) : null}
+              {row.archivedAt ? null : (<>
               <button
                 type="button"
                 className="sdg-btn-soft"
@@ -1383,7 +1414,7 @@ export function AdminEstablishmentsPage() {
                     type="button"
                     className="sdg-btn-soft"
                     disabled={busy || action.busy}
-                    onClick={() => void action.run(() => api.adminPublishEstablishment(row.id), "Logement publié.")}
+                    onClick={() => void action.run(() => publishAcknowledging(row.id), "Logement publié.")}
                   >
                     Publier
                   </button>
@@ -1397,12 +1428,13 @@ export function AdminEstablishmentsPage() {
                   </button>
                 </>
               ) : null}
+              </>)}
               {row.active ? null : (
                 <button type="button" className="sdg-btn-soft" disabled={busy} onClick={() => void activate(row.id)}>
                   Ouvrir
                 </button>
               )}
-              {isAdmin || (row.publicationStatus !== "PUBLISHED" && row.publicationStatus !== "PENDING_WITHDRAWAL") ? (
+              {!row.archivedAt && (isAdmin || (row.publicationStatus !== "PUBLISHED" && row.publicationStatus !== "PENDING_WITHDRAWAL")) ? (
               <button type="button" className="sdg-btn-danger" disabled={busy} onClick={() => void remove(row)}>
                 Supprimer
               </button>

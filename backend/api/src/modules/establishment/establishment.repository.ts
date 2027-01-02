@@ -1,3 +1,4 @@
+import { lockLodging } from "../../shared/lodgingLock.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { AppError } from "../../shared/http.js";
 import { allocateEstablishmentSlug } from "../../shared/establishmentSlug.js";
@@ -91,6 +92,7 @@ export class PrismaEstablishmentRepository {
           slug,
           mediaFolder: buildMediaFolder(name),
           rentalKind,
+          maxGuests: null,
           isDefault: false,
           isVisible: false,
           publicationStatus: "DRAFT",
@@ -138,7 +140,7 @@ export class PrismaEstablishmentRepository {
       cancellationPolicyEn?: string;
       coverMediaId?: string | null;
       isVisible?: boolean;
-      maxGuests?: number;
+      maxGuests?: number | null;
       publicationStatus?: "DRAFT" | "PENDING_REVIEW" | "PUBLISHED" | "PENDING_WITHDRAWAL" | "HIDDEN";
       tourismRegistrationNumber?: string | null;
       petsAllowed?: boolean | null;
@@ -166,6 +168,7 @@ export class PrismaEstablishmentRepository {
         descriptionEn: true,
         maxGuests: true,
         monthlyRentCents: true,
+        monthlyChargesCents: true,
         pmrAccessible: true,
         petsAllowed: true,
         smokingAllowed: true,
@@ -199,6 +202,7 @@ export class PrismaEstablishmentRepository {
         descriptionEn: true,
         maxGuests: true,
         monthlyRentCents: true,
+        monthlyChargesCents: true,
         pmrAccessible: true,
         petsAllowed: true,
         smokingAllowed: true,
@@ -252,14 +256,6 @@ export class PrismaEstablishmentRepository {
     return [...new Set([...bookings, ...blocks].map((row) => row.establishmentId))];
   }
 
-  minUpcomingNightPrices(fromDate: Date) {
-    return this.prisma.dayConfig.groupBy({
-      by: ["establishmentId"],
-      where: { date: { gte: fromDate }, priceCents: { gt: 0 }, establishment: PUBLIC_PUBLISHED_WHERE },
-      _min: { priceCents: true }
-    });
-  }
-
   findPublishedImage(establishmentId: string, mediaId: string) {
     return this.prisma.portfolioMedia.findFirst({
       where: { id: mediaId, establishmentId, isPublished: true, type: "image" },
@@ -301,8 +297,26 @@ export class PrismaEstablishmentRepository {
     });
   }
 
+  /** Traces qui interdisent une suppression définitive. */
+  async countTraces(establishmentId: string, db: Prisma.TransactionClient = this.prisma) {
+    const where = { establishmentId };
+    const counts = await Promise.all([
+      db.booking.count({ where }),
+      db.review.count({ where }),
+      db.quittance.count({ where }),
+      db.rentReceipt.count({ where }),
+      db.monthlyTenant.count({ where }),
+      db.chargeRegularization.count({ where }),
+      db.listingReport.count({ where }),
+      db.message.count({ where: { conversation: where } })
+    ]);
+    return counts.reduce((a, c) => a + c, 0);
+  }
+
   deleteEstablishment(establishmentId: string, replacementId: string, wasDefault: boolean) {
     return this.prisma.$transaction(async (tx) => {
+      await lockLodging(tx, establishmentId);
+      if ((await this.countTraces(establishmentId, tx)) > 0) throw new AppError("ARCHIVE_REQUIRED", 409);
       if (wasDefault) {
         await tx.establishment.update({ where: { id: replacementId }, data: { isDefault: true } });
       }

@@ -6,6 +6,7 @@ export const PUBLIC_PUBLICATION_STATUSES = ["PUBLISHED", "PENDING_WITHDRAWAL"] a
 /** Publié et visible. La commune L2 est contrôlée ensuite via resolveL2Commune, pour ne pas masquer « sete ». */
 export const PUBLIC_PUBLISHED_WHERE = {
   isVisible: true,
+  archivedAt: null,
   publicationStatus: { in: [...PUBLIC_PUBLICATION_STATUSES] }
 };
 

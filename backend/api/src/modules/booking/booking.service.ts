@@ -18,9 +18,16 @@ import { prisma } from "../../infra/db.js";
 import { currentEstablishmentId, runWithEstablishment } from "../../shared/establishmentContext.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { renderRentalContractPdf } from "../mail/rentalContractPdf.js";
-import type { PriceProposalBody, PriceProposalDecision } from "./booking.dto.js";
+import type { ExpectedProposal, PriceProposalBody, PriceProposalDecision } from "./booking.dto.js";
 import { parseUiLocale } from "../../shared/uiLocale.js";
 import { mailCopy } from "../mail/mailCopy.js";
+
+function assertExpected(expected: ExpectedProposal, priceCents: number | null, start: Date | null, end: Date | null) {
+  if (!expected) return;
+  if (expected.priceCents !== priceCents || !start || !end || expected.startDate !== utcYmd(start) || expected.endDate !== utcYmd(end)) {
+    throw new AppError("PROPOSAL_CHANGED", 409);
+  }
+}
 
 export class BookingService {
   constructor(
@@ -132,7 +139,8 @@ export class BookingService {
 
   private async assertCapacity(guestCount: number | undefined, overflow: boolean | undefined) {
     const lodging = await this.bookings.findLodgingCapacity();
-    const maxGuests = lodging?.maxGuests ?? 2;
+    const maxGuests = lodging?.maxGuests;
+    if (maxGuests == null) return { guestCount: guestCount ?? null, capacityOverflowRequested: false };
     const count = guestCount ?? maxGuests;
     if (count > maxGuests && !overflow) throw new AppError("CAPACITY_EXCEEDED", 409);
     return { guestCount: count, capacityOverflowRequested: Boolean(overflow && count > maxGuests) };
@@ -787,8 +795,9 @@ export class BookingService {
     return { user, created: true as const };
   }
 
-  listMine(userId: string) {
-    return this.bookings.findByUser(userId);
+  async listMine(userId: string) {
+    const rows = await this.bookings.findByUser(userId);
+    return rows.map(({ establishment, ...row }) => ({ ...row, lodgingName: establishment.name }));
   }
 
   async adminList(role: AppRole) {
@@ -860,7 +869,7 @@ export class BookingService {
         await this.assertRangeAndAvailability(bookings, existing.startDate, existing.endDate, id);
         if (
           existing.guestCount &&
-          existing.guestCount > ((await bookings.findLodgingCapacity())?.maxGuests ?? 2) &&
+          existing.guestCount > ((await bookings.findLodgingCapacity())?.maxGuests ?? Infinity) &&
           !existing.capacityOverflowRequested
         ) {
           throw new AppError("CAPACITY_EXCEEDED", 409);
@@ -1016,33 +1025,35 @@ export class BookingService {
     return { ok: true as const };
   }
 
-  private async applyPriceDecision(id: string, accept: boolean) {
+  private async applyPriceDecision(id: string, accept: boolean, expected?: ExpectedProposal) {
     const detail = await prisma.booking.findUnique({ where: { id } });
     if (!detail) throw new AppError("NOT_FOUND", 404);
     if (await this.expireIfDeadlinePassed(id, detail)) throw new AppError("BOOKING_EXPIRED", 409);
     this.assertOpenRequest(detail);
     if (detail.priceProposalStatus !== "PENDING") throw new AppError("NO_PRICE_PROPOSAL", 409);
-    await prisma.booking.update({
-      where: { id },
+    assertExpected(expected, detail.proposedPriceCents, detail.startDate, detail.endDate);
+    const done = await prisma.booking.updateMany({
+      where: { id, status: "PENDING", priceProposalStatus: "PENDING", proposedPriceCents: detail.proposedPriceCents, startDate: detail.startDate, endDate: detail.endDate },
       data: { priceProposalStatus: accept ? "ACCEPTED" : "REFUSED", priceDecisionTokenHash: null }
     });
+    if (!done.count) throw new AppError("PROPOSAL_CHANGED", 409);
     return { ok: true as const, priceProposalStatus: accept ? ("ACCEPTED" as const) : ("REFUSED" as const) };
   }
 
   async decidePrice(userId: string, id: string, body: PriceProposalDecision) {
     const detail = await prisma.booking.findFirst({ where: { id, userId } });
     if (!detail) throw new AppError("NOT_FOUND", 404);
-    return this.applyPriceDecision(id, body.accept);
+    return this.applyPriceDecision(id, body.accept, body.expected);
   }
 
-  async decidePriceWithToken(id: string, token: string, accept: boolean) {
+  async decidePriceWithToken(id: string, token: string, accept: boolean, expected?: ExpectedProposal) {
     const detail = await prisma.booking.findUnique({ where: { id } });
     if (!detail?.priceDecisionTokenHash) throw new AppError("NOT_FOUND", 404);
     if (detail.priceDecisionTokenHash !== hashSetupToken(token)) throw new AppError("FORBIDDEN", 403);
-    return this.applyPriceDecision(id, accept);
+    return this.applyPriceDecision(id, accept, expected);
   }
 
-  private async applyExtensionDecision(id: string, accept: boolean) {
+  private async applyExtensionDecision(id: string, accept: boolean, expected?: ExpectedProposal) {
     const detail = await prisma.booking.findUnique({ where: { id } });
     if (!detail) throw new AppError("NOT_FOUND", 404);
     if (detail.status !== "CONFIRMED" || detail.extensionStatus !== "PENDING") {
@@ -1055,6 +1066,7 @@ export class BookingService {
       });
       throw new AppError("EXTENSION_EXPIRED", 409);
     }
+    assertExpected(expected, detail.extensionPriceCents, detail.extensionStartDate, detail.extensionEndDate);
     if (!accept) {
       await prisma.booking.update({
         where: { id },
@@ -1076,6 +1088,7 @@ export class BookingService {
         await this.assertRangeAndAvailability(bookings, start, end, id);
         const current = await prisma.booking.findUniqueOrThrow({ where: { id } });
         if (current.extensionStatus !== "PENDING") throw new AppError("NO_EXTENSION_PROPOSAL", 409);
+        assertExpected({ priceCents: detail.extensionPriceCents, startDate: utcYmd(start), endDate: utcYmd(end) }, current.extensionPriceCents, current.extensionStartDate ?? current.startDate, current.extensionEndDate ?? current.endDate);
         await prisma.booking.update({
           where: { id },
           data: {
@@ -1101,14 +1114,49 @@ export class BookingService {
   async decideExtension(userId: string, id: string, body: PriceProposalDecision) {
     const detail = await prisma.booking.findFirst({ where: { id, userId } });
     if (!detail) throw new AppError("NOT_FOUND", 404);
-    return this.applyExtensionDecision(id, body.accept);
+    return this.applyExtensionDecision(id, body.accept, body.expected);
   }
 
-  async decideExtensionWithToken(id: string, token: string, accept: boolean) {
+  async decideExtensionWithToken(id: string, token: string, accept: boolean, expected?: ExpectedProposal) {
     const detail = await prisma.booking.findUnique({ where: { id } });
     if (!detail?.extensionTokenHash) throw new AppError("NOT_FOUND", 404);
     if (detail.extensionTokenHash !== hashSetupToken(token)) throw new AppError("FORBIDDEN", 403);
-    return this.applyExtensionDecision(id, accept);
+    return this.applyExtensionDecision(id, accept, expected);
+  }
+
+  /** T5/R9 : ce que le locataire s’apprête à accepter, sans coordonnées ni adresse. */
+  async decisionDetails(id: string, token: string, kind: "price" | "extension") {
+    const b = await prisma.booking.findUnique({ where: { id }, include: { establishment: { select: { name: true, depositCents: true } } } });
+    const hash = kind === "price" ? b?.priceDecisionTokenHash : b?.extensionTokenHash;
+    if (!b || !hash) throw new AppError("NOT_FOUND", 404);
+    if (hash !== hashSetupToken(token)) throw new AppError("FORBIDDEN", 403);
+    const common = {
+      lodgingName: b.establishment.name,
+      startDate: utcYmd(b.startDate),
+      endDate: utcYmd(b.endDate),
+      ancillaryTotalCents: b.ancillaryTotalCents
+    };
+    if (kind === "price") {
+      this.assertOpenRequest(b);
+      if (b.priceProposalStatus !== "PENDING") throw new AppError("NO_PRICE_PROPOSAL", 409);
+      return {
+        ...common,
+        proposedPriceCents: b.proposedPriceCents,
+        initialPriceCents: await this.stayPriceOnLodging(b.establishmentId, b.startDate, b.endDate),
+        depositCents: b.establishment.depositCents,
+        expiresAt: b.respondBy
+      };
+    }
+    if (b.status !== "CONFIRMED" || b.extensionStatus !== "PENDING") throw new AppError("NO_EXTENSION_PROPOSAL", 409);
+    if (b.extensionExpiresAt && b.extensionExpiresAt.getTime() <= Date.now()) throw new AppError("EXTENSION_EXPIRED", 409);
+    return {
+      ...common,
+      agreedPriceCents: b.agreedPriceCents,
+      extensionStartDate: utcYmd(b.extensionStartDate ?? b.startDate),
+      extensionEndDate: utcYmd(b.extensionEndDate ?? b.endDate),
+      extensionPriceCents: b.extensionPriceCents,
+      expiresAt: b.extensionExpiresAt
+    };
   }
 
   async readContract(userId: string, bookingId: string) {

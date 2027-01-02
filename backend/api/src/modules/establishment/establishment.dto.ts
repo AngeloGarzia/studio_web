@@ -89,7 +89,7 @@ export const UpdateEstablishmentBodySchema = z.object({
   coverMediaId: z.union([z.string().trim().min(1), z.null()]).optional(),
   rentalKind: RentalKindSchema.optional(),
   isVisible: z.boolean().optional(),
-  maxGuests: z.number().int().min(1).max(30).optional(),
+  maxGuests: z.number().int().min(1).max(30).nullable().optional(),
   tenantName: z.string().trim().max(200).nullable().optional(),
   tenantEmail: z.union([z.string().trim().email(), z.literal("")]).nullable().optional(),
   monthlyRentCents: z.number().int().nonnegative().max(100_000_000).optional(),
@@ -201,3 +201,7 @@ export const SendMonthlyQuittanceBodySchema = SendQuittanceBodySchema.and(
   path: ["rentCents"]
 });
 export type SendMonthlyQuittanceBody = z.infer<typeof SendMonthlyQuittanceBodySchema>;
+
+export const PublishBodySchema = z.object({
+  acceptEmpty: z.array(z.enum(["cancellation", "times", "houseRules", "capacity"])).max(4).default([])
+});

@@ -15,7 +15,7 @@ export type EditableEstablishment = {
   cancellationPolicyEn?: string;
   coverMediaId: string | null;
   isVisible: boolean;
-  maxGuests: number;
+  maxGuests: number | null;
   publicationStatus?: string;
   tourismRegistrationNumber?: string | null;
   petsAllowed?: boolean | null;
@@ -52,6 +52,19 @@ function messageOf(e: unknown) {
   return "Certaines informations n’ont pas pu être enregistrées.";
 }
 
+function RuleSelect({ label, value, onChange }: { label: string; value: boolean | null; onChange: (v: boolean | null) => void }) {
+  return (
+    <label className="text-sm font-semibold text-slate-700">
+      {label}
+      <select className="sdg-input mt-1" value={value == null ? "" : String(value)} onChange={(e) => onChange(e.target.value === "" ? null : e.target.value === "true")}>
+        <option value="">Non renseigné</option>
+        <option value="true">Oui</option>
+        <option value="false">Non</option>
+      </select>
+    </label>
+  );
+}
+
 export function EditEstablishmentModal({
   establishment,
   onClose,
@@ -69,11 +82,11 @@ export function EditEstablishmentModal({
   const [descriptionEn, setDescriptionEn] = React.useState(establishment.descriptionEn ?? "");
   const [cancellationPolicyEn, setCancellationPolicyEn] = React.useState(establishment.cancellationPolicyEn ?? "");
   const [coverMediaId, setCoverMediaId] = React.useState<string | null>(establishment.coverMediaId);
-  const [maxGuests, setMaxGuests] = React.useState(String(establishment.maxGuests || 2));
+  const [maxGuests, setMaxGuests] = React.useState(establishment.maxGuests ? String(establishment.maxGuests) : "");
   const [registration, setRegistration] = React.useState(establishment.tourismRegistrationNumber ?? "");
-  const [petsAllowed, setPetsAllowed] = React.useState(establishment.petsAllowed ?? false);
-  const [smokingAllowed, setSmokingAllowed] = React.useState(establishment.smokingAllowed ?? false);
-  const [partiesAllowed, setPartiesAllowed] = React.useState(establishment.partiesAllowed ?? false);
+  const [petsAllowed, setPetsAllowed] = React.useState<boolean | null>(establishment.petsAllowed ?? null);
+  const [smokingAllowed, setSmokingAllowed] = React.useState<boolean | null>(establishment.smokingAllowed ?? null);
+  const [partiesAllowed, setPartiesAllowed] = React.useState<boolean | null>(establishment.partiesAllowed ?? null);
   const [pmrAccessible, setPmrAccessible] = React.useState(Boolean(establishment.pmrAccessible));
   const [cancellationPolicy, setCancellationPolicy] = React.useState(establishment.cancellationPolicy ?? "");
   const [depositInput, setDepositInput] = React.useState(
@@ -97,11 +110,11 @@ export function EditEstablishmentModal({
     setDescriptionEn(establishment.descriptionEn ?? "");
     setCancellationPolicyEn(establishment.cancellationPolicyEn ?? "");
     setCoverMediaId(establishment.coverMediaId);
-    setMaxGuests(String(establishment.maxGuests || 2));
+    setMaxGuests(establishment.maxGuests ? String(establishment.maxGuests) : "");
     setRegistration(establishment.tourismRegistrationNumber ?? "");
-    setPetsAllowed(establishment.petsAllowed ?? false);
-    setSmokingAllowed(establishment.smokingAllowed ?? false);
-    setPartiesAllowed(establishment.partiesAllowed ?? false);
+    setPetsAllowed(establishment.petsAllowed ?? null);
+    setSmokingAllowed(establishment.smokingAllowed ?? null);
+    setPartiesAllowed(establishment.partiesAllowed ?? null);
     setPmrAccessible(Boolean(establishment.pmrAccessible));
     setCancellationPolicy(establishment.cancellationPolicy ?? "");
     setDepositInput(establishment.depositCents != null ? centsToInput(establishment.depositCents) : "");
@@ -123,8 +136,8 @@ export function EditEstablishmentModal({
     }
     const rentCents = parseEuroToCents(rentInput);
     const chargesCents = parseEuroToCents(chargesInput);
-    const guests = Number(maxGuests);
-    if (!Number.isInteger(guests) || guests < 1 || guests > 30) {
+    const guests = maxGuests.trim() ? Number(maxGuests) : null;
+    if (guests !== null && (!Number.isInteger(guests) || guests < 1 || guests > 30)) {
       setError("La capacité d’accueil doit être un nombre entre 1 et 30.");
       return;
     }
@@ -198,6 +211,7 @@ export function EditEstablishmentModal({
             <input
               className="sdg-input mt-1"
               inputMode="numeric"
+              placeholder="Nombre de voyageurs"
               value={maxGuests}
               onChange={(e) => setMaxGuests(e.target.value)}
             />
@@ -237,15 +251,9 @@ export function EditEstablishmentModal({
             Numéro d’enregistrement (facultatif)
             <input className="sdg-input mt-1" value={registration} maxLength={80} onChange={(e) => setRegistration(e.target.value)} />
           </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={petsAllowed} onChange={(e) => setPetsAllowed(e.target.checked)} /> Animaux acceptés
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={smokingAllowed} onChange={(e) => setSmokingAllowed(e.target.checked)} /> Fumeur autorisé
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={partiesAllowed} onChange={(e) => setPartiesAllowed(e.target.checked)} /> Fêtes autorisées
-          </label>
+          <RuleSelect label="Animaux acceptés" value={petsAllowed} onChange={setPetsAllowed} />
+          <RuleSelect label="Fumeur autorisé" value={smokingAllowed} onChange={setSmokingAllowed} />
+          <RuleSelect label="Fêtes autorisées" value={partiesAllowed} onChange={setPartiesAllowed} />
           <label className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" checked={pmrAccessible} onChange={(e) => setPmrAccessible(e.target.checked)} /> Accessible PMR
           </label>

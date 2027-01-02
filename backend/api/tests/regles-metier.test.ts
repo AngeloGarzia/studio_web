@@ -72,7 +72,7 @@ async function publishReadyLodging(establishmentId: string, ownerProfileId: stri
   });
   await prisma.establishment.update({
     where: { id: establishmentId },
-    data: { description: "Studio meublé avec vue." }
+    data: { description: "Studio meublé avec vue.", maxGuests: 2, cancellationPolicy: "Annulation libre.", petsAllowed: false, smokingAllowed: false, partiesAllowed: false }
   });
   await prisma.owner.update({
     where: { id: ownerProfileId },
@@ -80,7 +80,7 @@ async function publishReadyLodging(establishmentId: string, ownerProfileId: stri
   });
   await prisma.siteSettings.update({
     where: { establishmentId },
-    data: { city: "Balaruc-les-Bains" }
+    data: { city: "Balaruc-les-Bains", checkInTime: "15:00", checkOutTime: "11:00" }
   });
 }
 
@@ -814,7 +814,7 @@ describe("règles métier", () => {
     });
     const catalog = await httpClient().get("/api/public/establishments");
     const card = catalog.body.find((item: { id: string }) => item.id === lodging.id);
-    expect(card.priceFrom).toEqual({ amountCents: 63000, period: "WEEK" });
+    expect(card.priceFrom).toEqual({ amountCents: 9000, period: "NIGHT" });
   });
 
   it("T2 : les frais annexes n’apparaissent pas sur la fiche publique", async () => {

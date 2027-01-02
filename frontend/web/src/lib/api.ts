@@ -109,7 +109,32 @@ export type PublicCalendar = {
 
 export type BookingStatus = "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
 
-export type ClientBooking = {
+export type FromPrice = { amountCents: number; period: "NIGHT" | "WEEK" | "MONTH" };
+export type StayCheck = {
+  bookable: boolean;
+  reason: "MIN_NIGHTS" | "NO_PRICE" | "PAST_DATES" | "MAINTENANCE_MODE" | "ARRIVAL_NOT_ALLOWED" | "DEPARTURE_NOT_ALLOWED" | null;
+  nights: number;
+  totalCents: number | null;
+};
+export type ExpectedProposal = { priceCents: number | null; startDate: string; endDate: string };
+export type DecisionDetails = {
+  lodgingName?: string;
+  startDate: string;
+  endDate: string;
+  ancillaryTotalCents?: number;
+  proposedPriceCents?: number | null;
+  initialPriceCents?: number | null;
+  depositCents?: number | null;
+  agreedPriceCents?: number | null;
+  extensionStartDate?: string | null;
+  extensionEndDate?: string | null;
+  extensionPriceCents?: number | null;
+  expiresAt?: string | null;
+};
+
+export type ClientBooking = Omit<DecisionDetails, "expiresAt"> & {
+  extensionStatus?: "NONE" | "PENDING" | "ACCEPTED" | "REFUSED";
+  extensionExpiresAt?: string | null;
   id: string;
   startDate: string;
   endDate: string;
@@ -408,10 +433,14 @@ export const api = {
         city: string;
         distanceThermesKm: number | null;
         surfaceM2: number | null;
-        maxGuests: number;
+        maxGuests: number | null;
         pmrAccessible?: boolean;
         equipments: string[];
-        priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null;
+        priceFrom: FromPrice | null;
+        monthlyChargesCents?: number;
+        minNights?: number;
+        tourismRegistrationNumber?: string | null;
+        stay?: StayCheck;
         coverUrl: string | null;
         ringImages: string[];
       }>
@@ -430,9 +459,14 @@ export const api = {
         city: string;
         distanceThermesKm: number | null;
         surfaceM2: number | null;
-        maxGuests: number;
+        maxGuests: number | null;
         equipments: string[];
-        priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null;
+        pmrAccessible?: boolean;
+        priceFrom: FromPrice | null;
+        monthlyChargesCents?: number;
+        minNights?: number;
+        tourismRegistrationNumber?: string | null;
+        stay?: StayCheck;
         coverUrl: string | null;
         ringImages: string[];
       }>
@@ -450,7 +484,7 @@ export const api = {
       city: string;
       distanceThermesKm: number | null;
       surfaceM2: number | null;
-      maxGuests: number;
+      maxGuests: number | null;
       pmrAccessible?: boolean;
       petsAllowed?: boolean | null;
       smokingAllowed?: boolean | null;
@@ -458,13 +492,15 @@ export const api = {
       cancellationPolicy?: string;
       depositCents?: number | null;
       depositReturnDays?: number | null;
-      tourismRegistrationNumber?: string | null;
-      minNights?: number;
       checkInTime?: string | null;
       checkOutTime?: string | null;
       reviews?: Array<{ rating: number; body: string; ownerReply: string | null; createdAt: string }>;
       equipments: string[];
-      priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null;
+      priceFrom: FromPrice | null;
+        monthlyChargesCents?: number;
+        minNights?: number;
+        tourismRegistrationNumber?: string | null;
+        stay?: StayCheck;
       coverUrl: string | null;
       ringImages: string[];
     }>(`/public/establishments/by-slug/${encodeURIComponent(slug)}`),
@@ -519,6 +555,8 @@ export const api = {
       ancillaryFees: Array<{ id: string; label: string; labelEn?: string; priceCents: number }>;
       ancillaryTotalCents: number;
       grandTotalCents: number | null;
+      depositCents?: number | null;
+      depositReturnDays?: number | null;
     }>("/public/booking-pricing-preview", { method: "POST", body: JSON.stringify(payload) }),
   publicBookingRequest: (payload: { startDate: string; endDate: string; name?: string; email?: string; phone?: string; notes?: string; equipment?: string; guestCount?: number; capacityOverflowRequested?: boolean; locale?: "fr" | "en"; verificationCode?: string }) =>
     request<{ ok: true; verificationRequired?: boolean }>("/public/booking-request", { method: "POST", body: JSON.stringify(payload) }),
@@ -716,8 +754,9 @@ export const api = {
         cancellationPolicy?: string;
         depositCents?: number | null;
         depositReturnDays?: number | null;
-        maxGuests: number;
+        maxGuests: number | null;
         slug: string;
+        archivedAt?: string | null;
         active: boolean;
       }>
     >("/admin/establishments"),
@@ -738,7 +777,7 @@ export const api = {
       coverMediaId: string | null;
       rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
       isVisible: boolean;
-      maxGuests: number;
+      maxGuests: number | null;
       tenantName: string | null;
       tenantEmail: string | null;
       monthlyRentCents: number;
@@ -755,7 +794,10 @@ export const api = {
   ) => request(`/admin/establishments/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminRequestPublication: (id: string) =>
     request(`/admin/establishments/${id}/publication-request`, { method: "POST" }),
-  adminPublishEstablishment: (id: string) => request(`/admin/establishments/${id}/publish`, { method: "POST" }),
+  adminPublishEstablishment: (id: string, acceptEmpty: string[] = []) =>
+    request(`/admin/establishments/${id}/publish`, { method: "POST", body: JSON.stringify({ acceptEmpty }) }),
+  adminArchiveEstablishment: (id: string) => request(`/admin/establishments/${id}/archive`, { method: "POST" }),
+  adminUnarchiveEstablishment: (id: string) => request(`/admin/establishments/${id}/unarchive`, { method: "POST" }),
   adminRequestWithdrawal: (id: string) => request(`/admin/establishments/${id}/withdraw-request`, { method: "POST" }),
   adminApproveWithdrawal: (id: string) => request(`/admin/establishments/${id}/withdraw`, { method: "POST" }),
   adminVerifyOwnerIdentity: (ownerId: string) =>
@@ -764,20 +806,24 @@ export const api = {
   bookingContractUrl: (id: string) => apiUrl(`/bookings/${id}/contract`),
   createReview: (payload: { bookingId: string; rating: number; body: string }) =>
     request<{ id: string; status: string }>("/reviews", { method: "POST", body: JSON.stringify(payload) }),
-  decideBookingPrice: (id: string, accept: boolean) =>
+  publicDecisionDetails: (id: string, token: string, kind: "price" | "extension") =>
+    request<DecisionDetails>(`/public/bookings/${encodeURIComponent(id)}/decision-details`, { method: "POST", body: JSON.stringify({ token, kind }) }),
+  decideBookingExtension: (id: string, accept: boolean, expected?: ExpectedProposal) =>
+    request(`/bookings/${id}/extension-decision`, { method: "POST", body: JSON.stringify({ accept, expected }) }),
+  decideBookingPrice: (id: string, accept: boolean, expected?: ExpectedProposal) =>
     request<{ ok: true; priceProposalStatus: "ACCEPTED" | "REFUSED" }>(`/bookings/${id}/price-decision`, {
       method: "POST",
-      body: JSON.stringify({ accept })
+      body: JSON.stringify({ accept, expected })
     }),
-  decidePublicBookingPrice: (id: string, token: string, accept: boolean) =>
+  decidePublicBookingPrice: (id: string, token: string, accept: boolean, expected?: ExpectedProposal) =>
     request<{ ok: true; priceProposalStatus: "ACCEPTED" | "REFUSED" }>(`/public/bookings/${id}/price-decision`, {
       method: "POST",
-      body: JSON.stringify({ token, accept })
+      body: JSON.stringify({ token, accept, expected })
     }),
-  decidePublicBookingExtension: (id: string, token: string, accept: boolean) =>
+  decidePublicBookingExtension: (id: string, token: string, accept: boolean, expected?: ExpectedProposal) =>
     request<{ ok: true; extensionProposalStatus: "ACCEPTED" | "REFUSED" }>(`/public/bookings/${id}/extension-decision`, {
       method: "POST",
-      body: JSON.stringify({ token, accept })
+      body: JSON.stringify({ token, accept, expected })
     }),
   reportListing: (establishmentId: string, reason: string) =>
     request<{ id: string }>(`/public/establishments/${establishmentId}/report`, {

@@ -21,7 +21,8 @@ import {
   UpdateDirectoryTenantBodySchema,
   UpdateEstablishmentBodySchema,
   UpdateMonthlyTenantBodySchema,
-  PublicEstablishmentQuerySchema
+  PublicEstablishmentQuerySchema,
+  PublishBodySchema
 } from "./establishment.dto.js";
 import { joinTenantNames, renderQuittancePdf } from "../mail/quittancePdf.js";
 import type { EstablishmentService } from "./establishment.service.js";
@@ -211,7 +212,15 @@ export class EstablishmentController {
   });
 
   publish = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    return res.json(await this.establishments.publish(req.auth!.sub, req.auth!.role, routeParam(req, "id")));
+    return res.json(await this.establishments.publish(req.auth!.sub, req.auth!.role, routeParam(req, "id"), PublishBodySchema.parse(req.body ?? {}).acceptEmpty));
+  });
+
+  archive = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.setArchived(req.auth!.sub, req.auth!.role, routeParam(req, "id"), true));
+  });
+
+  unarchive = asyncHandler(async (req: AuthedRequest, res: Response) => {
+    return res.json(await this.establishments.setArchived(req.auth!.sub, req.auth!.role, routeParam(req, "id"), false));
   });
 
   requestWithdrawal = asyncHandler(async (req: AuthedRequest, res: Response) => {

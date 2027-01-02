@@ -520,6 +520,7 @@ function OwnerTile({
         return;
       }
       setEditingEstablishment({
+        ...row,
         id: row.id,
         name: row.name,
         rentalKind: row.rentalKind,

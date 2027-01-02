@@ -38,7 +38,7 @@ export interface BookingRepository {
   }): Promise<User>;
   updateUser(id: string, data: Record<string, unknown>): Promise<User>;
   findSettings(): Promise<{ bookingAutoConfirm: boolean; minNights: number; maintenanceMode: boolean } | null>;
-  findLodgingCapacity(): Promise<{ maxGuests: number } | null>;
+  findLodgingCapacity(): Promise<{ maxGuests: number | null } | null>;
   createBooking(data: {
     userId: string;
     startDate: Date;
@@ -70,7 +70,7 @@ export interface BookingRepository {
   touchConversation(id: string): Promise<void>;
   findPlatformImage(id: string): Promise<{ platformImage: Uint8Array | null; platformImageType: string | null } | null>;
   savePlatformImage(id: string, image: Uint8Array, contentType: string): Promise<void>;
-  findByUser(userId: string): Promise<BookingView[]>;
+  findByUser(userId: string): Promise<Array<Omit<BookingView, "priceDecisionTokenHash" | "extensionTokenHash"> & { establishment: { name: string } }>>;
   findAllWithUser(): Promise<
     Array<BookingView & { user: { email: string; profileName: string | null; phone: string | null } }>
   >;
@@ -330,9 +330,11 @@ export class PrismaBookingRepository implements BookingRepository {
 
   findByUser(userId: string) {
     return this.prisma.booking.findMany({
-      where: { userId, establishmentId: currentEstablishmentId() },
+      // Toutes les réservations du client, quel que soit le logement visité.
+      where: { userId },
       orderBy: { createdAt: "desc" },
-      omit: { platformImage: true }
+      omit: { platformImage: true, priceDecisionTokenHash: true, extensionTokenHash: true },
+      include: { establishment: { select: { name: true } } }
     });
   }
 

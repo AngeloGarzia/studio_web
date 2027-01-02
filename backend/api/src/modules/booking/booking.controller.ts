@@ -7,6 +7,7 @@ import {
   AdminCreateBookingBodySchema,
   AdminUpdateBookingBodySchema,
   CreateBookingBodySchema,
+  DecisionDetailsSchema,
   PriceProposalBodySchema,
   PriceProposalDecisionSchema,
   PublicPriceDecisionSchema,
@@ -99,6 +100,12 @@ export class BookingController {
     return res.json(await this.bookings.proposePrice(routeParam(req, "id"), body));
   });
 
+  decisionDetails = asyncHandler(async (req, res) => {
+    const body = DecisionDetailsSchema.parse(req.body);
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await this.bookings.decisionDetails(routeParam(req, "id"), body.token, body.kind));
+  });
+
   decidePrice = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = PriceProposalDecisionSchema.parse(req.body);
     return res.json(await this.bookings.decidePrice(req.auth!.sub, routeParam(req, "id"), body));
@@ -106,7 +113,7 @@ export class BookingController {
 
   publicDecidePrice = asyncHandler(async (req, res) => {
     const body = PublicPriceDecisionSchema.parse(req.body);
-    return res.json(await this.bookings.decidePriceWithToken(routeParam(req, "id"), body.token, body.accept));
+    return res.json(await this.bookings.decidePriceWithToken(routeParam(req, "id"), body.token, body.accept, body.expected));
   });
 
   decideExtension = asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -116,7 +123,7 @@ export class BookingController {
 
   publicDecideExtension = asyncHandler(async (req, res) => {
     const body = PublicPriceDecisionSchema.parse(req.body);
-    return res.json(await this.bookings.decideExtensionWithToken(routeParam(req, "id"), body.token, body.accept));
+    return res.json(await this.bookings.decideExtensionWithToken(routeParam(req, "id"), body.token, body.accept, body.expected));
   });
 
   contract = asyncHandler(async (req: AuthedRequest, res: Response) => {

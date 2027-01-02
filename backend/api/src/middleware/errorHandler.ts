@@ -9,6 +9,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
   if (err instanceof AppError) {
     return res.status(err.status).json({
+      ...err.details,
       error: err.code,
       ...(err.publicMessage ? { message: err.publicMessage } : {})
     });

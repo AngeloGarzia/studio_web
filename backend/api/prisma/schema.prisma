@@ -135,7 +135,7 @@ model Establishment {
    */
   slug      String   @unique
   /** Capacité d’accueil utilisée par la recherche voyageurs. */
-  maxGuests Int      @default(2)
+  maxGuests Int?
   /** Texte public. L’accueil anonyme en montre un résumé. */
   description String @default("")
   /**
@@ -175,6 +175,8 @@ model Establishment {
   calendarReminderAt DateTime?
   /** Masqué pour abonnement impayé (T7) : rétabli quand l’admin marque PAID. */
   hiddenForUnpaid Boolean @default(false)
+  /// Archivé : conservé pour ses traces, jamais public.
+  archivedAt DateTime?
 
   members            EstablishmentMember[]
   activeFor          User[]                 @relation("UserActiveEstablishment")

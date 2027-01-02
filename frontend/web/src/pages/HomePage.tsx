@@ -9,7 +9,7 @@ import { CatalogSearchBar } from "../components/CatalogSearchBar";
 import { EstablishmentsMap } from "../components/EstablishmentsMap";
 import { PeekCarousel } from "../components/PeekCarousel";
 import { RingCarousel } from "../components/RingCarousel";
-import { api, mediaUrl, readApiError, type PublicSettings } from "../lib/api";
+import { api, mediaUrl, readApiError, type FromPrice, type PublicSettings, type StayCheck } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import {
   catalogSearchQuery,
@@ -21,6 +21,7 @@ import {
 } from "../lib/catalogSearch";
 import { lodgingCanonical, resetPageMeta, setPageMeta } from "../lib/pageMeta";
 import { useLocale } from "../lib/locale";
+import { euros as formatEuros } from "../lib/money";
 import type { MessageKey, MessageVars } from "../lib/i18n";
 import { isManagerRole } from "../lib/roles";
 
@@ -178,27 +179,45 @@ function formatDdMmYyyyUtc(isoDateStr: string): string {
   return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
 }
 
-/** Affiche des centimes comme euros entiers (arrondi comme ailleurs sur le site). */
-function centsAsEuroIntegerStr(cents: number): string {
-  return (Math.round(cents) / 100).toFixed(0);
-}
+type CardFacts = {
+  surfaceM2?: number | null;
+  maxGuests?: number | null;
+  pmrAccessible?: boolean;
+  equipments?: string[];
+  tourismRegistrationNumber?: string | null;
+  priceFrom?: FromPrice | null;
+  monthlyChargesCents?: number;
+  minNights?: number;
+  stay?: StayCheck;
+};
 
-function catalogFacts(surfaceM2: number | null | undefined, equipments: string[] | undefined): string {
+function catalogFacts(t: Translate, c: CardFacts): string {
   const parts = [
-    surfaceM2 != null ? `${surfaceM2} m²` : null,
-    ...(equipments ?? []).slice(0, 3)
+    c.surfaceM2 != null ? `${c.surfaceM2} m²` : null,
+    c.maxGuests ? (c.maxGuests === 1 ? t("card.guest") : t("card.guests", { count: c.maxGuests })) : null,
+    c.pmrAccessible ? t("card.pmr") : null,
+    ...(c.equipments ?? []).slice(0, 3)
   ].filter((part): part is string => Boolean(part));
   return parts.join(" · ");
 }
 
-function catalogPriceLabel(
-  t: Translate,
-  priceFrom: { amountCents: number; period: "WEEK" | "MONTH" } | null | undefined
-): string {
+function catalogPriceLabel(t: Translate, locale: "fr" | "en", priceFrom: FromPrice | null | undefined): string {
   if (!priceFrom) return t("price.onRequest");
-  const euros = centsAsEuroIntegerStr(priceFrom.amountCents);
+  const euros = formatEuros(priceFrom.amountCents, locale);
   if (priceFrom.period === "WEEK") return t("price.fromWeek", { euros });
+  if (priceFrom.period === "NIGHT") return t("price.fromNight", { euros });
   return t("price.month", { euros });
+}
+
+function chargesLabel(t: Translate, locale: "fr" | "en", c: CardFacts): string | null {
+  if (c.priceFrom?.period !== "MONTH" || c.monthlyChargesCents == null) return null;
+  return c.monthlyChargesCents > 0 ? t("price.charges", { euros: formatEuros(c.monthlyChargesCents, locale) }) : t("price.noCharges");
+}
+
+function stayLabel(t: Translate, locale: "fr" | "en", c: CardFacts): string | null {
+  if (!c.stay) return null;
+  if (c.stay.reason) return t(`stay.${c.stay.reason}`, { count: c.minNights ?? 1 });
+  return c.stay.totalCents == null ? null : t("stay.total", { euros: formatEuros(c.stay.totalCents, locale), count: c.stay.nights });
 }
 
 function bookingRequestError(t: Translate, code: unknown): string {
@@ -221,6 +240,7 @@ function bookingRequestError(t: Translate, code: unknown): string {
 export function HomePage() {
   const { state, refresh } = useAuth();
   const { locale, t } = useLocale();
+  const centsAsEuroStr = (cents: number) => formatEuros(cents, locale);
   const location = useLocation();
   const navigate = useNavigate();
   const isManager = state.status === "authed" && isManagerRole(state.me.role);
@@ -266,8 +286,8 @@ export function HomePage() {
   const [listingReportReason, setListingReportReason] = React.useState("");
   const [listingReportNotice, setListingReportNotice] = React.useState<string | null>(null);
   const [monthlyCatalog, setMonthlyCatalog] = React.useState<typeof catalog>([]);
-  const [lodgingFacts, setLodgingFacts] = React.useState<{
-    maxGuests?: number;
+  const [lodgingFacts, setLodgingFacts] = React.useState<CardFacts & {
+    name: string;
     distanceThermesKm?: number | null;
     pmrAccessible?: boolean;
     petsAllowed?: boolean | null;
@@ -287,7 +307,7 @@ export function HomePage() {
   /** undefined : visite pas encore lue. null : accueil anonyme, choix du logement. */
   const [visitId, setVisitId] = React.useState<string | null | undefined>(undefined);
   const [catalog, setCatalog] = React.useState<
-    Array<{
+    Array<CardFacts & {
       id: string;
       slug: string;
       name: string;
@@ -297,10 +317,6 @@ export function HomePage() {
       descriptionEn?: string;
       city: string;
       distanceThermesKm: number | null;
-      surfaceM2?: number | null;
-      maxGuests?: number;
-      equipments?: string[];
-      priceFrom?: { amountCents: number; period: "WEEK" | "MONTH" } | null;
       coverUrl: string | null;
       ringImages: string[];
     }>
@@ -380,7 +396,14 @@ export function HomePage() {
             : english
               ? ""
               : lodging.cancellationPolicy;
+        if (lodging.maxGuests) setGuestCount((n) => (Number(n) > lodging.maxGuests! ? String(lodging.maxGuests) : n));
         setLodgingFacts({
+          name: lodging.name,
+          surfaceM2: lodging.surfaceM2,
+          tourismRegistrationNumber: lodging.tourismRegistrationNumber,
+          priceFrom: lodging.priceFrom,
+          monthlyChargesCents: lodging.monthlyChargesCents,
+          minNights: lodging.minNights,
           maxGuests: lodging.maxGuests,
           distanceThermesKm: lodging.distanceThermesKm,
           pmrAccessible: lodging.pmrAccessible,
@@ -1136,7 +1159,7 @@ export function HomePage() {
                 <div className="sdg-listing-card__body">
                   <div className="sdg-listing-card__top">
                     <h3 className="sdg-listing-card__title">{lodging.name}</h3>
-                    <p className="sdg-listing-card__price">{catalogPriceLabel(t, lodging.priceFrom)}</p>
+                    <p className="sdg-listing-card__price">{catalogPriceLabel(t, locale, lodging.priceFrom)}</p>
                   </div>
                   {lodging.city ? <p className="sdg-listing-card__city">{lodging.city}</p> : null}
                   {lodging.distanceThermesKm != null ? (
@@ -1154,8 +1177,10 @@ export function HomePage() {
                     }
                     return lodging.summary ? <p className="sdg-listing-card__summary">{lodging.summary}</p> : null;
                   })()}
-                  {catalogFacts(lodging.surfaceM2, lodging.equipments) ? (
-                    <p className="sdg-listing-card__facts">{catalogFacts(lodging.surfaceM2, lodging.equipments)}</p>
+                  {catalogFacts(t, lodging) ? <p className="sdg-listing-card__facts">{catalogFacts(t, lodging)}</p> : null}
+                  {lodging.tourismRegistrationNumber ? <p className="sdg-listing-card__city">{t("card.registration", { value: lodging.tourismRegistrationNumber })}</p> : null}
+                  {stayLabel(t, locale, lodging) ? (
+                    <p className={`mt-2 text-sm font-semibold ${lodging.stay?.bookable ? "text-emerald-800" : "text-amber-900"}`}>{stayLabel(t, locale, lodging)}</p>
                   ) : null}
                   <button
                     type="button"
@@ -1186,10 +1211,21 @@ export function HomePage() {
               <div className="sdg-catalog-grid mt-4">
                 {monthlyCatalog.map((lodging) => (
                   <article key={lodging.id} className="sdg-listing-card">
+                    {lodging.coverUrl ? (
+                      <div className="sdg-listing-card__media">
+                        <img src={mediaUrl(lodging.coverUrl)} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = "none"; }} />
+                      </div>
+                    ) : null}
                     <div className="sdg-listing-card__body">
                       <h3 className="sdg-listing-card__title">{lodging.name}</h3>
-                      <p className="sdg-listing-card__price">{catalogPriceLabel(t, lodging.priceFrom)}</p>
+                      <p className="sdg-listing-card__price">{catalogPriceLabel(t, locale, lodging.priceFrom)}</p>
+                      {chargesLabel(t, locale, lodging) ? <p className="sdg-listing-card__city">{chargesLabel(t, locale, lodging)}</p> : null}
+                      {lodging.city ? <p className="sdg-listing-card__city">{lodging.city}</p> : null}
                       <p className="sdg-listing-card__kind">{t("home.monthlyKind")}</p>
+                      {locale === "en" ? (
+                        lodging.summaryEn?.trim() || lodging.summary ? <p className="sdg-listing-card__summary">{lodging.summaryEn?.trim() || t("lodging.frenchOnly")}</p> : null
+                      ) : lodging.summary ? <p className="sdg-listing-card__summary">{lodging.summary}</p> : null}
+                      {catalogFacts(t, lodging) ? <p className="sdg-listing-card__facts">{catalogFacts(t, lodging)}</p> : null}
                       <button type="button" className="sdg-btn-primary mt-4" onClick={() => chooseLodging(lodging.id)}>
                         {t("home.seeLodging")}
                       </button>
@@ -1267,6 +1303,10 @@ export function HomePage() {
     );
   }
 
+  const seasonal = lodgingKind !== "UNFURNISHED_MONTHLY";
+  const unset = t("lodging.unset");
+  const minStay = Number(settings?.minNights ?? lodgingFacts?.minNights ?? 1);
+
   return (
     <>
       {submitting ? (
@@ -1288,7 +1328,7 @@ export function HomePage() {
         <div className="sdg-lodging-hero">
           <img src="/devi.svg" alt={t("lodging.mascot")} className="sdg-lodging-hero__mark" />
           {settings?.city?.trim() ? <p className="sdg-lodging-hero__city">{settings.city.trim()}</p> : null}
-          <h1 className="sdg-catalog-hero__title">{settings?.studioName ?? "Studio des Grenadiers"}</h1>
+          <h1 className="sdg-catalog-hero__title">{lodgingFacts?.name ?? settings?.studioName}</h1>
           <button type="button" className="sdg-btn-soft mt-3" onClick={() => void showAllLodgings()}>
             {t("lodging.all")}
           </button>
@@ -1307,21 +1347,26 @@ export function HomePage() {
         ) : null}
         {lodgingFacts ? (
           <div className="mt-4 max-w-3xl space-y-1 text-sm text-slate-700">
-            {lodgingFacts.maxGuests ? <p>{t("lodging.capacity", { count: lodgingFacts.maxGuests })}</p> : null}
+            <p className="text-base font-extrabold text-slate-900">{catalogPriceLabel(t, locale, lodgingFacts.priceFrom)}</p>
+            {chargesLabel(t, locale, lodgingFacts) ? <p>{chargesLabel(t, locale, lodgingFacts)}</p> : null}
+            {lodgingFacts.surfaceM2 != null ? <p>{t("lodging.surface", { value: lodgingFacts.surfaceM2 })}</p> : null}
+            {lodgingFacts.maxGuests ? (
+              <p>{t("lodging.capacity", { count: lodgingFacts.maxGuests })}</p>
+            ) : seasonal ? <p>{t("lodging.capacityUnset")}</p> : null}
             {lodgingFacts.distanceThermesKm != null ? <p>{t("lodging.distanceThermes", { km: lodgingFacts.distanceThermesKm })}</p> : null}
-            {lodgingFacts.pmrAccessible ? <p>{t("lodging.pmr")}</p> : null}
-            {lodgingFacts.petsAllowed != null ? (
-              <p>{t("lodging.pets", { value: lodgingFacts.petsAllowed ? t("lodging.accepted") : t("lodging.notAccepted") })}</p>
+            <p>{t(lodgingFacts.pmrAccessible ? "lodging.pmr" : "lodging.noPmr")}</p>
+            {seasonal ? (
+              <>
+                <p>{t("lodging.pets", { value: lodgingFacts.petsAllowed == null ? unset : t(lodgingFacts.petsAllowed ? "lodging.accepted" : "lodging.notAccepted") })}</p>
+                <p>{t("lodging.smoking", { value: lodgingFacts.smokingAllowed == null ? unset : t(lodgingFacts.smokingAllowed ? "lodging.allowed" : "lodging.notAllowed") })}</p>
+                <p>{t("lodging.parties", { value: lodgingFacts.partiesAllowed == null ? unset : t(lodgingFacts.partiesAllowed ? "lodging.partiesAllowed" : "lodging.partiesNot") })}</p>
+                <p>{t("lodging.checkIn", { time: lodgingFacts.checkInTime || unset })}</p>
+                <p>{t("lodging.checkOut", { time: lodgingFacts.checkOutTime || unset })}</p>
+                <p>{minStay > 1 ? t("lodging.minNights", { count: minStay }) : t("lodging.minNightOne")}</p>
+                {frenchCancellationNotice ? null : <p>{t("lodging.cancel", { text: lodgingFacts.cancellationPolicy?.trim() || unset })}</p>}
+                <p>{t("lodging.registration", { value: lodgingFacts.tourismRegistrationNumber?.trim() || unset })}</p>
+              </>
             ) : null}
-            {lodgingFacts.smokingAllowed != null ? (
-              <p>{t("lodging.smoking", { value: lodgingFacts.smokingAllowed ? t("lodging.allowed") : t("lodging.notAllowed") })}</p>
-            ) : null}
-            {lodgingFacts.partiesAllowed != null ? (
-              <p>{t("lodging.parties", { value: lodgingFacts.partiesAllowed ? t("lodging.partiesAllowed") : t("lodging.partiesNot") })}</p>
-            ) : null}
-            {lodgingFacts.checkInTime ? <p>{t("lodging.checkIn", { time: lodgingFacts.checkInTime })}</p> : null}
-            {lodgingFacts.checkOutTime ? <p>{t("lodging.checkOut", { time: lodgingFacts.checkOutTime })}</p> : null}
-            {lodgingFacts.cancellationPolicy?.trim() ? <p>{t("lodging.cancel", { text: lodgingFacts.cancellationPolicy.trim() })}</p> : null}
             {(lodgingFacts.reviews ?? []).map((review, index) => (
               <p key={`${review.rating}-${index}`}>
                 {t("lodging.review", { rating: review.rating, body: review.body })}
@@ -1376,10 +1421,6 @@ export function HomePage() {
             {t("lodging.maintenance")}
           </div>
         ) : null}
-        {Number(settings?.minNights) > 1 ? (
-          <p className="mt-3 text-sm text-slate-600">{t("lodging.minNights", { count: Number(settings?.minNights) })}</p>
-        ) : null}
-
         {stayPromos.length > 0 ? (
           <div className="sdg-card mt-6 border-emerald-200/70 bg-gradient-to-br from-emerald-50/90 via-white to-sun-50/40 p-4 md:p-5">
             <div className="sdg-promo-hero-title px-1">{t("lodging.promoTitle")}</div>
@@ -1577,7 +1618,7 @@ export function HomePage() {
                       title={strikeDeparturePrice ? t("lodging.strikePrice") : undefined}
                     >
                       <span className={strikeDeparturePrice ? "line-through decoration-2 decoration-slate-700" : undefined}>
-                        {(priceCents / 100).toFixed(0)}€
+                        {centsAsEuroStr(priceCents)}€
                       </span>
                     </div>
                   ) : null}
@@ -1677,6 +1718,20 @@ export function HomePage() {
                   </div>
                 ) : null}
 
+                {!pricingPreview.priceOnRequest && pricingPreview.nights.length > 0 ? (
+                  <details className="mt-3 text-sm text-slate-700" open={pricingPreview.nights.length <= 7}>
+                    <summary className="cursor-pointer font-semibold">{t("booking.nightsDetail")}</summary>
+                    <ul className="mt-1 space-y-0.5">
+                      {pricingPreview.nights.map((n) => (
+                        <li key={n.day} className="flex justify-between gap-2">
+                          <span>{formatDdMmYyyyUtc(n.day)}</span>
+                          <span className="tabular-nums">{centsAsEuroStr(n.priceCents)} €</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+
                 {!pricingPreview.priceOnRequest &&
                 ((pricingPreview.totalPromoCents ?? 0) > 0 ||
                   (pricingPreview.stayPromo && (pricingPreview.totalStayPromoCents ?? 0) > 0)) ? (
@@ -1687,7 +1742,7 @@ export function HomePage() {
                         <li className="flex justify-between gap-2">
                           <span>{t("booking.calendarPromos")}</span>
                           <span className="shrink-0 font-extrabold tabular-nums text-emerald-800">
-                            −{centsAsEuroIntegerStr(pricingPreview.totalPromoCents ?? 0)} €
+                            −{centsAsEuroStr(pricingPreview.totalPromoCents ?? 0)} €
                           </span>
                         </li>
                       ) : null}
@@ -1698,7 +1753,7 @@ export function HomePage() {
                             {pricingPreview.stayPromo.label ? ` · ${pricingPreview.stayPromo.label}` : ""}
                           </span>
                           <span className="shrink-0 font-extrabold tabular-nums text-emerald-800">
-                            −{centsAsEuroIntegerStr(pricingPreview.stayPromo.promoCents ?? 0)} €
+                            −{centsAsEuroStr(pricingPreview.stayPromo.promoCents ?? 0)} €
                           </span>
                         </li>
                       ) : null}
@@ -1721,7 +1776,7 @@ export function HomePage() {
                                 ? `${f.label} (${t("lodging.feeFrenchOnly")})`
                                 : f.label}
                           </span>
-                          <span className="shrink-0 font-semibold tabular-nums">+{centsAsEuroIntegerStr(f.priceCents)} €</span>
+                          <span className="shrink-0 font-semibold tabular-nums">+{centsAsEuroStr(f.priceCents)} €</span>
                         </li>
                       ))}
                     </ul>
@@ -1740,20 +1795,20 @@ export function HomePage() {
                         {pricingPreview.totalBeforePromoCents != null &&
                         pricingPreview.totalCents < pricingPreview.totalBeforePromoCents ? (
                           <span className="text-lg font-semibold tabular-nums text-slate-400 line-through decoration-slate-400">
-                            {centsAsEuroIntegerStr(pricingPreview.totalBeforePromoCents)} €
+                            {centsAsEuroStr(pricingPreview.totalBeforePromoCents)} €
                           </span>
                         ) : null}
                         <div>
                           <div className="text-[12px] font-extrabold uppercase tracking-wide text-slate-500">{t("booking.stayNights")}</div>
                           <div className="text-xl font-extrabold tabular-nums text-slate-900">
-                            {centsAsEuroIntegerStr(pricingPreview.totalCents)} €
+                            {centsAsEuroStr(pricingPreview.totalCents)} €
                           </div>
                         </div>
                       </div>
                       <div>
                         <div className="text-[12px] font-extrabold uppercase tracking-wide text-slate-500">{t("booking.totalFees")}</div>
                         <div className="text-2xl font-extrabold tabular-nums text-slate-900">
-                          {centsAsEuroIntegerStr(pricingPreview.grandTotalCents ?? pricingPreview.totalCents)} €
+                          {centsAsEuroStr(pricingPreview.grandTotalCents ?? pricingPreview.totalCents)} €
                         </div>
                       </div>
                     </div>
@@ -1762,18 +1817,26 @@ export function HomePage() {
                       {pricingPreview.totalBeforePromoCents != null &&
                       pricingPreview.totalCents < pricingPreview.totalBeforePromoCents ? (
                         <span className="text-xl font-semibold tabular-nums text-slate-400 line-through decoration-slate-400">
-                          {centsAsEuroIntegerStr(pricingPreview.totalBeforePromoCents)} €
+                          {centsAsEuroStr(pricingPreview.totalBeforePromoCents)} €
                         </span>
                       ) : null}
                       <div className="text-right">
                         <div className="text-[12px] font-extrabold uppercase tracking-wide text-slate-500">{t("booking.estimated")}</div>
                         <div className="text-2xl font-extrabold tabular-nums text-slate-900">
-                          {centsAsEuroIntegerStr(pricingPreview.totalCents)} €
+                          {centsAsEuroStr(pricingPreview.totalCents)} €
                         </div>
                       </div>
                     </>
                   )}
                 </div>
+                <p className="mt-3 text-sm text-slate-700">
+                  {pricingPreview.depositCents
+                    ? t("booking.deposit", { euros: centsAsEuroStr(pricingPreview.depositCents) })
+                    : t("booking.noDeposit")}
+                  {pricingPreview.depositCents && pricingPreview.depositReturnDays != null
+                    ? ` ${t("booking.depositReturn", { count: pricingPreview.depositReturnDays })}`
+                    : ""}
+                </p>
                 <p className="mt-3 text-center text-[12px] leading-snug text-slate-500">
                   {t("booking.estimateHint")}
                 </p>
@@ -1811,7 +1874,7 @@ export function HomePage() {
                 <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div>
                     <label className="sdg-label">{t("booking.guestCount")}</label>
-                    <input className="sdg-input" type="number" min={1} max={lodgingFacts?.maxGuests ?? 30} inputMode="numeric" value={guestCount} onChange={(e) => setGuestCount(e.target.value)} />
+                    <input className="sdg-input" type="number" min={1} max={capacityOverflowRequested ? 30 : (lodgingFacts?.maxGuests ?? 30)} inputMode="numeric" value={guestCount} onChange={(e) => setGuestCount(e.target.value)} />
                   </div>
                   <label className="flex items-center gap-2 text-sm text-slate-700">
                     <input

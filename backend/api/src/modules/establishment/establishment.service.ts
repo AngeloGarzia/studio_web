@@ -1,3 +1,6 @@
+import type { ObjectStorage } from "../../infra/s3.js";
+import { checkStays, fromPrices, type FromPrice, type StayCheck } from "../../shared/catalogPricing.js";
+import { isPublicPublicationStatus } from "../../shared/publicCatalog.js";
 import { checkImage, safeSharp } from "../../shared/imageCheck.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { joinTenantNames, signaturesForManager } from "../mail/quittancePdf.js";
@@ -90,16 +93,22 @@ function escapeXml(value: string): string {
 function publicPriceFrom(
   rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY",
   monthlyRentCents: number,
-  minNightCents: number | undefined
-): { amountCents: number; period: "WEEK" | "MONTH" } | null {
+  seasonal: FromPrice | null | undefined
+): FromPrice | null {
   if (rentalKind === "UNFURNISHED_MONTHLY") {
     return monthlyRentCents > 0 ? { amountCents: monthlyRentCents, period: "MONTH" } : null;
   }
-  if (typeof minNightCents === "number" && minNightCents > 0) {
-    return { amountCents: minNightCents * 7, period: "WEEK" };
-  }
-  return null;
+  return seasonal ?? null;
 }
+
+const EMPTY_FIELD_LABELS: Record<string, string> = {
+  cancellation: "conditions d’annulation",
+  times: "horaires d’arrivée et de départ",
+  houseRules: "règles du logement (animaux, fumeur, fêtes)",
+  capacity: "capacité d’accueil"
+};
+
+const archivedError = () => new AppError("ESTABLISHMENT_ARCHIVED", 409, "Ce logement est archivé. Désarchivez-le d’abord.");
 
 function accountView(user: { id: string; email: string; profileName: string | null; phone: string | null; role: AppRole } | null) {
   if (!user) return null;
@@ -110,7 +119,8 @@ export class EstablishmentService {
   constructor(
     private readonly establishments: PrismaEstablishmentRepository,
     private readonly mail: MailService,
-    private readonly sockets: SocketAccess = noopSocketAccess
+    private readonly sockets: SocketAccess = noopSocketAccess,
+    private readonly storage?: ObjectStorage
   ) {}
 
   async list(userId: string, role: AppRole) {
@@ -177,6 +187,7 @@ export class EstablishmentService {
       })(),
       isVisible: row.isVisible,
       publicationStatus: row.publicationStatus,
+      archivedAt: row.archivedAt,
       tourismRegistrationNumber: row.tourismRegistrationNumber,
       petsAllowed: row.petsAllowed,
       smokingAllowed: row.smokingAllowed,
@@ -193,9 +204,8 @@ export class EstablishmentService {
     const fromDate = new Date(`${parisTodayYmd()}T00:00:00.000Z`);
     const [rows, nightMins] = await Promise.all([
       this.establishments.listPublicCards(kind),
-      this.establishments.minUpcomingNightPrices(fromDate)
+      kind === "seasonal" ? fromPrices(prisma, fromDate) : new Map<string, FromPrice | null>()
     ]);
-    const minNightByEstablishment = new Map(nightMins.map((row) => [row.establishmentId, row._min.priceCents ?? undefined]));
     let filtered = rows.filter((row) => Boolean(resolveL2Commune(row.settings?.city)));
     const place = query.place?.trim();
     if (place) {
@@ -204,11 +214,12 @@ export class EstablishmentService {
     }
     if (query.travelers) {
       const guests = Number(query.travelers);
-      filtered = filtered.filter((row) => row.maxGuests >= guests);
+      filtered = filtered.filter((row) => (row.maxGuests ?? 0) >= guests);
     }
     if (query.pmr) {
       filtered = filtered.filter((row) => row.pmrAccessible);
     }
+    let stays: Map<string, StayCheck> | null = null;
     if (kind === "seasonal" && (query.arrival || query.departure)) {
       if (!query.arrival || !query.departure) throw new AppError("INVALID_RANGE", 400);
       const start = parseStayDate(query.arrival, "INVALID_START");
@@ -216,8 +227,10 @@ export class EstablishmentService {
       assertStayRange(start, end);
       const unavailable = new Set(await this.establishments.listUnavailableEstablishmentIds(start, end));
       filtered = filtered.filter((row) => !unavailable.has(row.id));
+      stays = await checkStays(prisma, filtered.map((row) => row.id), start, end);
     }
-    const cards = filtered.map((row) => this.toPublicCard(row, minNightByEstablishment.get(row.id)));
+    const cards = filtered.map((row) => ({ ...this.toPublicCard(row, nightMins.get(row.id)), ...(stays ? { stay: stays.get(row.id) } : {}) }));
+    cards.sort((a, b) => Number(b.stay?.bookable ?? true) - Number(a.stay?.bookable ?? true));
     if (query.nearThermes) {
       cards.sort((a, b) => (a.distanceThermesKm ?? Number.POSITIVE_INFINITY) - (b.distanceThermesKm ?? Number.POSITIVE_INFINITY));
     }
@@ -228,8 +241,7 @@ export class EstablishmentService {
     const row = await this.establishments.findPublicBySlug(slug);
     if (!row || !resolveL2Commune(row.settings?.city)) throw new AppError("NOT_FOUND", 404);
     const fromDate = new Date(`${parisTodayYmd()}T00:00:00.000Z`);
-    const nightMins = await this.establishments.minUpcomingNightPrices(fromDate);
-    const minNight = nightMins.find((item) => item.establishmentId === row.id)?._min.priceCents ?? undefined;
+    const minNight = (await fromPrices(prisma, fromDate, row.id)).get(row.id);
     return {
       ...this.toPublicCard(row, minNight),
       description: row.description,
@@ -276,8 +288,9 @@ export class EstablishmentService {
       name: string;
       rentalKind: "FURNISHED_TOURISM" | "UNFURNISHED_MONTHLY";
       description: string;
-      maxGuests: number;
+      maxGuests: number | null;
       monthlyRentCents: number;
+      monthlyChargesCents?: number;
       pmrAccessible?: boolean;
       petsAllowed?: boolean | null;
       smokingAllowed?: boolean | null;
@@ -302,7 +315,7 @@ export class EstablishmentService {
       coverMedia: { id: string; type: string; isPublished: boolean } | null;
       portfolioMedia: Array<{ id: string }>;
     },
-    minNightCents: number | undefined
+    minNightCents: FromPrice | null | undefined
   ) {
     const chosen = row.coverMedia?.isPublished && row.coverMedia.type === "image" ? row.coverMedia.id : null;
     const coverId = chosen ?? row.portfolioMedia[0]?.id ?? null;
@@ -337,6 +350,7 @@ export class EstablishmentService {
       checkOutTime: row.settings?.checkOutTime ?? null,
       equipments: publicEquipments(row.settings?.equipments),
       priceFrom: publicPriceFrom(row.rentalKind, row.monthlyRentCents, minNightCents),
+      ...(row.rentalKind === "UNFURNISHED_MONTHLY" ? { monthlyChargesCents: row.monthlyChargesCents ?? 0 } : {}),
       coverUrl: coverId ? `/api/public/media/${coverId}?variant=thumb` : null,
       ringImages: imageIds.map((id) => `/api/public/media/${id}?variant=thumb`)
     };
@@ -967,6 +981,7 @@ export class EstablishmentService {
       if (!image) throw new AppError("COVER_NOT_FOUND", 400);
     }
     if (body.isVisible !== undefined && role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    if (body.isVisible && existing.archivedAt) throw archivedError();
     if (
       body.isVisible === false &&
       (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL")
@@ -1049,6 +1064,7 @@ export class EstablishmentService {
   async requestPublication(userId: string, role: AppRole, establishmentId: string) {
     const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (existing.archivedAt) throw archivedError();
     if (existing.publicationStatus === "PUBLISHED") throw new AppError("ALREADY_PUBLISHED", 409);
     if (existing.publicationStatus === "PENDING_WITHDRAWAL") {
       throw new AppError(
@@ -1061,10 +1077,11 @@ export class EstablishmentService {
     return { ok: true as const, publicationStatus: "PENDING_REVIEW" as const };
   }
 
-  async publish(userId: string, role: AppRole, establishmentId: string) {
+  async publish(userId: string, role: AppRole, establishmentId: string, acceptEmpty: string[] = []) {
     this.assertAdmin(role);
     const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (existing.archivedAt) throw archivedError();
     const photos = await this.establishments.countPublishedPhotos(establishmentId);
     const priced =
       existing.rentalKind === "UNFURNISHED_MONTHLY"
@@ -1078,6 +1095,18 @@ export class EstablishmentService {
       await prisma.siteSettings.update({ where: { establishmentId }, data: { city: canonicalCity } });
     }
     if (!(await this.establishments.ownersIdentityReady(establishmentId))) throw new AppError("IDENTITY_NOT_VERIFIED", 409);
+    // L4 autorise à compléter plus tard : un champ vide doit seulement être assumé.
+    if (existing.rentalKind === "FURNISHED_TOURISM") {
+      const empty = [
+        !existing.cancellationPolicy.trim() && "cancellation",
+        (!settings?.checkInTime?.trim() || !settings?.checkOutTime?.trim()) && "times",
+        [existing.petsAllowed, existing.smokingAllowed, existing.partiesAllowed].includes(null) && "houseRules",
+        existing.maxGuests == null && "capacity"
+      ].filter((f): f is string => Boolean(f) && !acceptEmpty.includes(f as string));
+      if (empty.length) {
+        throw new AppError("LISTING_FIELDS_EMPTY", 409, `Champs non renseignés : ${empty.map((f) => EMPTY_FIELD_LABELS[f]).join(", ")}.`, { fields: empty });
+      }
+    }
     const updated = await this.establishments.updateForAdmin(establishmentId, {
       publicationStatus: "PUBLISHED",
       isVisible: true
@@ -1235,20 +1264,50 @@ export class EstablishmentService {
       if (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL") {
         throw new AppError("PUBLISHED_DELETE_FORBIDDEN", 403, "Un logement publié ne peut être supprimé qu’après validation du retrait par l’administrateur.");
       }
-      const [bookings, reviews, quittances] = await Promise.all([
-        prisma.booking.count({ where: { establishmentId } }),
-        prisma.review.count({ where: { establishmentId } }),
-        prisma.quittance.count({ where: { establishmentId } })
-      ]);
-      if (bookings + reviews + quittances > 0) {
-        throw new AppError("ADMIN_DELETE_REQUIRED", 403, "La suppression définitive de ce logement, avec ses réservations, avis ou quittances, relève d’une décision de l’administrateur.");
+      if ((await this.establishments.countTraces(establishmentId)) > 0) {
+        throw new AppError("ADMIN_DELETE_REQUIRED", 403, "Ce logement a un historique (réservations, avis, locataires, messages). Seul l’administrateur peut l’archiver.");
       }
+    }
+    if (isPublicPublicationStatus(existing.publicationStatus)) {
+      throw new AppError("WITHDRAWAL_REQUIRED", 409, "Validez d’abord le retrait de ce logement avant de le supprimer.");
+    }
+    if ((await this.establishments.countTraces(establishmentId)) > 0) {
+      throw new AppError("ARCHIVE_REQUIRED", 409, "Ce logement a un historique à conserver. Archivez-le au lieu de le supprimer.");
     }
     const count = await this.establishments.countEstablishments();
     if (count <= 1) throw new AppError("LAST_ESTABLISHMENT", 409);
     const replacement = await this.establishments.findReplacement(establishmentId);
     if (!replacement) throw new AppError("LAST_ESTABLISHMENT", 409);
+    const media = await prisma.portfolioMedia.findMany({ where: { establishmentId }, select: { s3Key: true, thumbS3Key: true } });
     await this.establishments.deleteEstablishment(establishmentId, replacement.id, existing.isDefault);
+    for (const key of media.flatMap((m) => [m.s3Key, m.thumbS3Key])) {
+      if (key) await this.storage?.deleteObject(key).catch(() => console.error("[storage] objet orphelin", key));
+    }
+    return { ok: true as const };
+  }
+
+  async setArchived(userId: string, role: AppRole, establishmentId: string, archived: boolean) {
+    this.assertAdmin(role);
+    const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
+    if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (!archived && !existing.archivedAt) return { ok: true as const };
+    if (archived) {
+      const now = new Date();
+      const active = await prisma.booking.count({
+        where: {
+          establishmentId,
+          OR: [
+            { status: "CONFIRMED", endDate: { gt: now } },
+            { status: "PENDING", OR: [{ respondBy: null }, { respondBy: { gt: now } }] }
+          ]
+        }
+      });
+      if (active) throw new AppError("ACTIVE_BOOKINGS", 409, "Traitez d’abord les demandes en cours et les séjours à venir avant d’archiver ce logement.");
+    }
+    await prisma.establishment.update({
+      where: { id: establishmentId },
+      data: { archivedAt: archived ? new Date() : null, publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: false }
+    });
     return { ok: true as const };
   }
 

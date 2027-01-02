@@ -136,7 +136,7 @@ export function createCompositionRoot(io: SocketServer): {
     chat: createChatRouter(new ChatController(chatService)),
     accessLog: createAccessLogRouter(new AccessLogController(accessLogService)),
     establishment: createEstablishmentRouter(
-      new EstablishmentController(new EstablishmentService(new PrismaEstablishmentRepository(db), mailService, socketAccess))
+      new EstablishmentController(new EstablishmentService(new PrismaEstablishmentRepository(db), mailService, socketAccess, storage))
     ),
     compliance: createComplianceRouter(complianceService)
   };

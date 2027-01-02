@@ -109,7 +109,7 @@ describe("recherche publique et fiches logement", () => {
     expect(created.status).toBe(201);
     const row = await prisma.establishment.findUniqueOrThrow({ where: { id: created.body.id } });
     expect(row.slug).toBe("villa-des-pins");
-    expect(row.maxGuests).toBe(2);
+    expect(row.maxGuests).toBeNull();
 
     const renamed = await agent.patch(`/api/admin/establishments/${row.id}`).send({ name: "Villa Renommée", maxGuests: 3 });
     expect(renamed.status).toBe(200);

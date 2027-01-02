@@ -16,6 +16,7 @@ export function createBookingRouter(controller: BookingController): Router {
   r.post("/public/booking-request", publicBookingLimit, controller.publicRequest);
   r.post("/public/bookings/:id/price-decision", publicBookingLimit, controller.publicDecidePrice);
   r.post("/public/bookings/:id/extension-decision", publicBookingLimit, controller.publicDecideExtension);
+  r.post("/public/bookings/:id/decision-details", publicBookingLimit, controller.decisionDetails);
   r.post("/bookings", requireAuth, controller.create);
   r.get("/bookings/me", requireAuth, controller.listMine);
   r.get("/bookings/:id/contract", requireAuth, controller.contract);
