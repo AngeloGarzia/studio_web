@@ -1,11 +1,8 @@
 import { bookingNightKeyUtc } from "../../shared/dates.js";
-import { MAX_STAY_NIGHTS, assertStayRange, parseStayDate } from "../../shared/stayDates.js";
+import { assertStayRange, parseStayDate } from "../../shared/stayDates.js";
 import { ancillarySnapshotFromFees, type AncillaryFeeService } from "../ancillaryFee/ancillaryFee.service.js";
 import type { PricingPreviewBody, StayPricingSummary, StayPromoRulePricing } from "./pricing.dto.js";
 import type { DayConfigPricingRow, PricingRepository } from "./pricing.repository.js";
-
-/** Plafond de l’aperçu public : une année de nuits, y compris année bissextile. */
-export const MAX_PREVIEW_NIGHTS = MAX_STAY_NIGHTS;
 
 function pickStayPromoRule(nightKeys: string[], rules: StayPromoRulePricing[]): StayPromoRulePricing | null {
   let best: StayPromoRulePricing | null = null;

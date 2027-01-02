@@ -28,15 +28,6 @@ export async function verifyPassword(password: string, passwordHash: string | nu
   return bcrypt.compare(password, hash);
 }
 
-/** Mot de passe temporaire envoyé à la création du compte (lettre + chiffre, 12 caractères). */
-export function makeTemporaryPassword(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-  const bytes = randomBytes(10);
-  let body = "";
-  for (const byte of bytes) body += alphabet[byte % alphabet.length];
-  return `Sd${body}7`;
-}
-
 export function makeSetupToken(): { token: string; hash: string } {
   const token = randomBytes(32).toString("hex");
   return { token, hash: hashSetupToken(token) };
