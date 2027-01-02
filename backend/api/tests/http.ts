@@ -22,7 +22,7 @@ function withAppOrigin<T extends ReturnType<typeof request> | Agent>(client: T):
         // Les e-mails passent par la file avant l’envoi : on les laisse partir avant de rendre la main au test.
         const end = req.end.bind(req) as (cb: (...a: unknown[]) => void) => unknown;
         (req as unknown as { end: unknown }).end = (cb: (...a: unknown[]) => void) =>
-          end((...a) => void settleDispatches(/\/auth\//.test(url) ? 5000 : 1000).then(() => cb(...a)));
+          end((...a) => void settleDispatches(/\/auth\/(register|forgot-password)/.test(url) ? 5000 : 1000).then(() => cb(...a)));
         return req;
       };
   }

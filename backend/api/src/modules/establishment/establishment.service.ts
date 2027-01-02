@@ -695,7 +695,8 @@ export class EstablishmentService {
 
   /** Envoie uniquement un lien d’activation à usage unique. Aucun mot de passe n’est transmis. */
   private async deliverAccountAccess(userId: string, email: string, name: string) {
-    const token = await issueSetupLink(userId, 72 * 60 * 60 * 1000, { extend: true });
+    // Renvoi demandé par un gestionnaire du compte : l’ancien lien est révoqué.
+    const token = await issueSetupLink(userId, 72 * 60 * 60 * 1000, { rotate: true });
     const setupUrl = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`;
     try {
       await this.mail.sendAccountConfirmation({ to: email, name, setupUrl, event: randomUUID() });

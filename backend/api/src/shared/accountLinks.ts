@@ -45,7 +45,7 @@ const derive = (userId: string, seed: string) => keyedHash("setup-link", `${user
  * Renvoie le lien encore valide s’il existe, sinon en crée un.
  * La base ne garde que la graine : sans la clé serveur, le jeton reste inconnu.
  */
-export async function issueSetupLink(userId: string, ttlMs: number, opts: { extend?: boolean } = {}): Promise<string> {
+export async function issueSetupLink(userId: string, ttlMs: number, opts: { extend?: boolean; rotate?: boolean } = {}): Promise<string> {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
     const u = await tx.user.findUniqueOrThrow({
@@ -54,7 +54,7 @@ export async function issueSetupLink(userId: string, ttlMs: number, opts: { exte
     });
     const now = Date.now();
     const expires = new Date(now + ttlMs);
-    if (u.passwordSetupSeed && u.passwordSetupExpires && u.passwordSetupExpires.getTime() - now > MIN_REMAINING_MS) {
+    if (!opts.rotate && u.passwordSetupSeed && u.passwordSetupExpires && u.passwordSetupExpires.getTime() - now > MIN_REMAINING_MS) {
       const token = derive(userId, u.passwordSetupSeed);
       if (hashSetupToken(token) === u.passwordSetupTokenHash) {
         if (opts.extend && expires > u.passwordSetupExpires) {

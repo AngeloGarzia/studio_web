@@ -314,12 +314,11 @@ export class IcalService {
     const query = {
       where: { establishmentId: row.establishmentId, endDate: { gt: new Date(parisDay(new Date())) } },
       orderBy: { startDate: "asc" as const },
-      take: 2000,
       select: { id: true, startDate: true, endDate: true }
     };
     const [bookings, manual] = await Promise.all([
-      prisma.booking.findMany({ ...query, where: { ...query.where, status: "CONFIRMED" } }),
-      prisma.calendarBlock.findMany({ ...query, where: { ...query.where, icalFeedId: null } })
+      prisma.booking.findMany({ ...query, take: 2000, where: { ...query.where, status: "CONFIRMED" } }),
+      prisma.calendarBlock.findMany({ ...query, take: 2000, where: { ...query.where, icalFeedId: null } })
     ]);
     return buildIcal([...bookings, ...manual].sort((a, b) => +a.startDate - +b.startDate));
   }
