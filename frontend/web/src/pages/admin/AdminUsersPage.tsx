@@ -48,6 +48,8 @@ function messageOf(error: unknown) {
   if (code === "MAIL_SEND_FAILED") return "L’e-mail n’a pas pu être envoyé.";
   if (code === "NOT_MONTHLY_RENTAL") return "Un locataire se rattache à un logement loué au mois.";
   if (code === "COMPANY_NAME_REQUIRED") return "Indiquez le nom de la SCI ou de la société.";
+  if (code === "LAST_VERIFIED_OWNER") return "Un logement publié doit garder au moins un propriétaire dont l’identité est vérifiée.";
+  if (code === "CO_OWNER_PROTECTED") return "Seuls ce co-propriétaire ou l’administrateur peuvent modifier ou retirer cette fiche.";
   if (code === "QUITTANCE_LINKED") return "Cette personne figure sur une quittance déjà envoyée.";
   if (code === "INVALID_SIGNATURE") return "La signature n’a pas pu être enregistrée. Dessinez-la de nouveau.";
   if (code === "VALIDATION_ERROR") return "Certaines informations ne sont pas valides.";

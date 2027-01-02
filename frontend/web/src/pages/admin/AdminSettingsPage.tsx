@@ -74,6 +74,8 @@ function settingsMessage(e: unknown) {
   }
   if (code === "HAS_TENANTS") return "Retirez les locataires avant de passer cet établissement en meublé de tourisme.";
   if (code === "LAST_OWNER") return "Un établissement doit garder au moins un propriétaire.";
+  if (code === "LAST_VERIFIED_OWNER") return "Un logement publié doit garder au moins un propriétaire dont l’identité est vérifiée.";
+  if (code === "CO_OWNER_PROTECTED") return "Seuls ce co-propriétaire ou l’administrateur peuvent modifier ou retirer cette fiche.";
   if (code === "QUITTANCE_LINKED") return "Cette personne figure sur une quittance déjà envoyée.";
   if (code === "ALREADY_OWNER") return "Ce propriétaire est déjà rattaché à cet établissement.";
   return code;

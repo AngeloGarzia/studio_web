@@ -159,8 +159,18 @@ export class ComplianceService {
         data: { notes: null, equipment: null }
       });
       await tx.establishmentMember.deleteMany({ where: { userId } });
-      const owners = await tx.owner.findMany({ where: { userId }, select: { id: true } });
+      const owners = await tx.owner.findMany({ where: { userId }, select: { id: true, identityVerifiedAt: true } });
       for (const owner of owners) {
+        if (owner.identityVerifiedAt) {
+          // P1 : un bien qui perd son dernier propriétaire vérifié quitte le catalogue.
+          await tx.establishment.updateMany({
+            where: {
+              publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
+              owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
+            },
+            data: { publicationStatus: "HIDDEN", isVisible: false }
+          });
+        }
         await tx.owner.update({
           where: { id: owner.id },
           data: {
@@ -331,9 +341,19 @@ export class ComplianceService {
             { firstName: { not: "" } }
           ]
         },
-        select: { id: true }
+        select: { id: true, identityVerifiedAt: true }
       });
       for (const owner of orphanOwners) {
+        if (owner.identityVerifiedAt) {
+          // P1 : un bien qui perd son dernier propriétaire vérifié quitte le catalogue.
+          await tx.establishment.updateMany({
+            where: {
+              publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
+              owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
+            },
+            data: { publicationStatus: "HIDDEN", isVisible: false }
+          });
+        }
         await tx.owner.update({
           where: { id: owner.id },
           data: {

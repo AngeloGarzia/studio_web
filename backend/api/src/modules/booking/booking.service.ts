@@ -523,14 +523,16 @@ export class BookingService {
   }
 
   /** Réservation confirmée posée sur le logement ouvert, pour un client existant ou un nouveau client. */
-  async createForClient(body: AdminCreateBookingBody) {
+  async createForClient(body: AdminCreateBookingBody, role: AppRole) {
     const start = new Date(`${body.startDate}T00:00:00.000Z`);
     const end = new Date(`${body.endDate}T00:00:00.000Z`);
     await this.assertRangeAndAvailability(this.bookings, start, end);
 
     const residenceProvided = body.residenceAddress !== undefined;
     const residenceAddress = body.residenceAddress?.trim() || null;
-    const resolved = body.clientId
+    const resolved = role !== "ADMIN"
+      ? await this.resolveScopedClient(role, body, residenceAddress)
+      : body.clientId
       ? await this.applyClientProfile(body.clientId, {
           residenceAddress: residenceProvided ? residenceAddress : undefined,
           firstName: body.firstName,
@@ -594,7 +596,7 @@ export class BookingService {
     return { booking, clientCreated: resolved.created };
   }
 
-  async updateForAdmin(id: string, body: AdminUpdateBookingBody) {
+  async updateForAdmin(id: string, body: AdminUpdateBookingBody, role: AppRole) {
     const existing = await this.bookings.findByIdWithUser(id);
     if (!existing) throw new AppError("NOT_FOUND", 404);
     if (existing.status === "EXPIRED" || existing.status === "CANCELLED") {
@@ -662,7 +664,8 @@ export class BookingService {
       return { ok: true as const, extensionProposalStatus: "PENDING" as const };
     }
     await this.assertRangeAndAvailability(this.bookings, start, end, id);
-    if (existing.user) {
+    // D3 : le profil global d’un client n’est modifiable que par l’admin.
+    if (existing.user && role === "ADMIN") {
       await this.applyClientProfile(existing.user.id, {
         residenceAddress: body.residenceAddress !== undefined ? body.residenceAddress.trim() || null : undefined,
         firstName: body.firstName,
@@ -684,6 +687,21 @@ export class BookingService {
       });
     });
     return { ok: true as const };
+  }
+
+  /** D2/D3 : hors admin, seuls les clients du logement sont utilisables et leur profil n’est jamais réécrit. */
+  private async resolveScopedClient(role: AppRole, body: AdminCreateBookingBody, residenceAddress: string | null) {
+    const scoped = await this.listClients(role);
+    if (body.clientId) {
+      if (!scoped.some((c) => c.id === body.clientId)) throw new AppError("CLIENT_NOT_FOUND", 404);
+      return { user: await this.requireClient(body.clientId), created: false as const };
+    }
+    const existing = await this.bookings.findUserByEmailInsensitive(normalizeEmail(body.client!.email));
+    if (existing) {
+      if (!scoped.some((c) => c.id === existing.id)) throw new AppError("CLIENT_OUT_OF_SCOPE", 409);
+      return { user: existing, created: false as const };
+    }
+    return this.findOrCreateClient({ ...body.client!, residenceAddress });
   }
 
   private async requireClient(clientId: string) {

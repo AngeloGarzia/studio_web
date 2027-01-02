@@ -490,6 +490,7 @@ export class PrismaEstablishmentRepository {
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       include: {
         establishments: {
+          where: establishmentIds ? { establishmentId: { in: establishmentIds } } : undefined,
           include: { establishment: { select: { id: true, name: true } } },
           orderBy: { createdAt: "asc" }
         }
@@ -552,6 +553,19 @@ export class PrismaEstablishmentRepository {
 
   detachOwner(establishmentId: string, ownerId: string) {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Establishment" WHERE id = ${establishmentId} FOR UPDATE`;
+      const links = await tx.establishmentOwner.findMany({
+        where: { establishmentId },
+        select: { ownerId: true, owner: { select: { identityVerifiedAt: true } }, establishment: { select: { publicationStatus: true } } }
+      });
+      const target = links.find((l) => l.ownerId === ownerId);
+      if (target) {
+        if (links.length <= 1) throw new AppError("LAST_OWNER", 409);
+        const live = ["PUBLISHED", "PENDING_WITHDRAWAL"].includes(target.establishment.publicationStatus);
+        if (live && target.owner.identityVerifiedAt && !links.some((l) => l.ownerId !== ownerId && l.owner.identityVerifiedAt)) {
+          throw new AppError("LAST_VERIFIED_OWNER", 409);
+        }
+      }
       const owner = await tx.owner.findUnique({ where: { id: ownerId }, select: { userId: true } });
       await tx.establishmentOwner.deleteMany({ where: { establishmentId, ownerId } });
       if (!owner?.userId) return;
@@ -604,6 +618,7 @@ export class PrismaEstablishmentRepository {
         include: {
           user: account,
           establishments: {
+            where: scoped ? { establishmentId: { in: ids } } : undefined,
             include: { establishment: { select: { id: true, name: true } } },
             orderBy: { createdAt: "asc" }
           }

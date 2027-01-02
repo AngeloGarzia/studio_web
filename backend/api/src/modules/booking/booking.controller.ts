@@ -47,14 +47,14 @@ export class BookingController {
     return res.json(await this.bookings.listClients(req.auth!.role));
   });
 
-  adminCreate = asyncHandler(async (req, res) => {
+  adminCreate = asyncHandler(async (req: AuthedRequest, res) => {
     const body = AdminCreateBookingBodySchema.parse(req.body);
-    return res.status(201).json(await this.bookings.createForClient(body));
+    return res.status(201).json(await this.bookings.createForClient(body, req.auth!.role));
   });
 
-  adminUpdate = asyncHandler(async (req, res) => {
+  adminUpdate = asyncHandler(async (req: AuthedRequest, res) => {
     const body = AdminUpdateBookingBodySchema.parse(req.body);
-    return res.json(await this.bookings.updateForAdmin(routeParam(req, "id"), body));
+    return res.json(await this.bookings.updateForAdmin(routeParam(req, "id"), body, req.auth!.role));
   });
 
   savePlatformImage = asyncHandler(async (req, res) => {

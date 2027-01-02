@@ -224,6 +224,7 @@ function addBookingError(code: string): string {
   if (code === "MAINTENANCE_MODE") return "Les réservations sont temporairement suspendues.";
   if (code === "ARRIVAL_NOT_ALLOWED") return "L’arrivée n’est pas autorisée ce jour.";
   if (code === "DEPARTURE_NOT_ALLOWED") return "Le départ n’est pas autorisé ce jour.";
+  if (code === "CLIENT_OUT_OF_SCOPE") return "Cet e-mail ne peut pas être utilisé ici. Invitez la personne à faire sa demande sur le site, ou contactez l’administrateur.";
   if (code === "CLIENT_NOT_FOUND") return "Ce client n’est plus en base.";
   if (code === "EMAIL_TAKEN") return "Cet email appartient déjà à un compte qui n’est pas un client.";
   if (code === "VALIDATION_ERROR") return "Vérifiez les dates et les informations du client.";
@@ -303,6 +304,10 @@ function NoEntryIcon({ title, className }: { title: string; className: string })
 }
 
 export function AdminCalendarPage() {
+  const [canEditClient, setCanEditClient] = React.useState(false);
+  React.useEffect(() => {
+    api.me().then((me) => setCanEditClient(me.role === "ADMIN")).catch(() => setCanEditClient(false));
+  }, []);
   const [wide, setWide] = React.useState<boolean>(() => (typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : false));
   const calRef = React.useRef<FullCalendar | null>(null);
   /** Évite que `dateClick` annule ou double-traitent juste après un `select` (glisser). */
@@ -919,9 +924,7 @@ export function AdminCalendarPage() {
         ...(addForm.mode === "existing"
           ? {
               clientId: addForm.clientId,
-              firstName: addForm.firstName.trim(),
-              lastName: addForm.lastName.trim(),
-              residenceAddress: addForm.residenceAddress.trim()
+              ...(canEditClient ? { firstName: addForm.firstName.trim(), lastName: addForm.lastName.trim(), residenceAddress: addForm.residenceAddress.trim() } : {})
             }
           : {
               client: {
@@ -1143,10 +1146,7 @@ export function AdminCalendarPage() {
         endDate: editForm.end,
         notes: editForm.notes.trim(),
         platform: editForm.platformEnabled ? editForm.platform : null,
-        residenceAddress: editForm.residenceAddress.trim(),
-        firstName: editForm.firstName.trim(),
-        lastName: editForm.lastName.trim(),
-        phone: editForm.phone.trim(),
+        ...(canEditClient ? { residenceAddress: editForm.residenceAddress.trim(), firstName: editForm.firstName.trim(), lastName: editForm.lastName.trim(), phone: editForm.phone.trim() } : {}),
         ...(extending ? { extensionPriceCents: Math.round(extensionEuros * 100) } : {})
       });
       if (editForm.platformEnabled && editFile) {
@@ -2077,6 +2077,8 @@ export function AdminCalendarPage() {
                 </div>
                 {addForm.clientId ? (
                   <>
+                    {canEditClient ? null : <p className="mt-3 text-xs text-slate-600">Les coordonnées d’un client existant ne sont modifiables que par l’administrateur.</p>}
+                    <fieldset disabled={!canEditClient} className="disabled:opacity-70">
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className="sdg-label" htmlFor="add-booking-firstname">
@@ -2113,6 +2115,7 @@ export function AdminCalendarPage() {
                         placeholder="Numéro, rue, code postal, ville"
                       />
                     </div>
+                    </fieldset>
                   </>
                 ) : null}
               </div>
@@ -2328,6 +2331,8 @@ export function AdminCalendarPage() {
                     />
                   </div>
                 ) : null}
+                {canEditClient ? null : <p className="mt-3 text-xs text-slate-600">Les coordonnées d’un client existant ne sont modifiables que par l’administrateur.</p>}
+                <fieldset disabled={!canEditClient} className="disabled:opacity-70">
                 <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="sdg-label" htmlFor="edit-booking-firstname">
@@ -2359,6 +2364,7 @@ export function AdminCalendarPage() {
                     onChange={(e) => setEditForm({ ...editForm, residenceAddress: e.target.value })}
                   />
                 </div>
+                </fieldset>
                 <div className="mt-4">
                   <label className="flex items-center gap-2 text-sm font-semibold text-slate-800">
                     <input

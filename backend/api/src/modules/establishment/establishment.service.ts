@@ -379,6 +379,19 @@ export class EstablishmentService {
     return owner;
   }
 
+  /** D3/P5 : chacun gère sa fiche ; une fiche tierce seulement sans compte, non vérifiée et limitée à son périmètre. */
+  private async assertCanManageOwner(
+    userId: string,
+    role: AppRole,
+    owner: { userId: string | null; identityVerifiedAt: Date | null; establishments: Array<{ establishmentId: string }> }
+  ) {
+    if (role === "ADMIN" || owner.userId === userId) return;
+    const ids = (await this.scopedEstablishmentIds(userId, role)) ?? [];
+    if (owner.userId || owner.identityVerifiedAt || owner.establishments.some((l) => !ids.includes(l.establishmentId))) {
+      throw new AppError("CO_OWNER_PROTECTED", 403);
+    }
+  }
+
   private async assertOwnSignature(userId: string, role: AppRole, ownerId: string) {
     const owner = await this.establishments.findOwner(ownerId);
     if (!owner) throw new AppError("NOT_FOUND", 404);
@@ -432,7 +445,7 @@ export class EstablishmentService {
 
   async updateOwner(userId: string, role: AppRole, ownerId: string, body: UpdateOwnerBody) {
     if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
-    await this.assertOwnerInScope(userId, role, ownerId);
+    await this.assertCanManageOwner(userId, role, await this.assertOwnerInScope(userId, role, ownerId));
     const owner = await this.establishments.updateOwner(ownerId, {
       firstName: body.firstName.trim(),
       lastName: body.lastName.trim(),
@@ -580,6 +593,7 @@ export class EstablishmentService {
     if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     const existing = await this.assertOwnerInScope(actorId, role, ownerId);
     this.assertNoAccountMutation(role, body.account, body.userId, existing.userId);
+    await this.assertCanManageOwner(actorId, role, existing);
     const userId = body.userId.trim() || null;
     if (userId) await this.assertUserLink(userId, "owner", ownerId);
     try {
@@ -854,11 +868,22 @@ export class EstablishmentService {
       if (owner.establishments.some((link) => !ids.includes(link.establishmentId))) {
         throw new AppError("FORBIDDEN", 403);
       }
+      await this.assertCanManageOwner(userId, role, owner);
     }
     if ((await this.establishments.countQuittancesForOwner(ownerId)) > 0) throw new AppError("QUITTANCE_LINKED", 409);
     for (const link of owner.establishments) {
       const count = await this.establishments.countOwners(link.establishmentId);
       if (count <= 1) throw new AppError("LAST_OWNER", 409);
+      if (owner.identityVerifiedAt) {
+        const orphaned = await prisma.establishment.count({
+          where: {
+            id: link.establishmentId,
+            publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
+            owners: { none: { ownerId: { not: ownerId }, owner: { identityVerifiedAt: { not: null } } } }
+          }
+        });
+        if (orphaned) throw new AppError("LAST_VERIFIED_OWNER", 409);
+      }
     }
     for (const link of owner.establishments) {
       await this.establishments.detachOwner(link.establishmentId, ownerId);
@@ -877,8 +902,8 @@ export class EstablishmentService {
     if (role !== "ADMIN") {
       const ids = (await this.scopedEstablishmentIds(userId, role)) ?? [];
       const linkedHere = owner.establishments.some((link) => ids.includes(link.establishmentId));
-      const unattached = owner.establishments.length === 0;
-      if (!linkedHere && !unattached) throw new AppError("NOT_FOUND", 404);
+      if (!linkedHere) throw new AppError("NOT_FOUND", 404);
+      await this.assertCanManageOwner(userId, role, owner);
     }
     const existing = await this.establishments.findOwnerLink(establishmentId, ownerId);
     if (existing) throw new AppError("ALREADY_OWNER", 409);
@@ -892,6 +917,8 @@ export class EstablishmentService {
     if (!establishment) throw new AppError("FORBIDDEN", 403);
     const existing = await this.establishments.findOwnerLink(establishmentId, ownerId);
     if (!existing) throw new AppError("NOT_FOUND", 404);
+    const target = await this.establishments.findOwner(ownerId);
+    if (target) await this.assertCanManageOwner(userId, role, target);
     const count = await this.establishments.countOwners(establishmentId);
     if (count <= 1) throw new AppError("LAST_OWNER", 409);
     await this.establishments.detachOwner(establishmentId, ownerId);

@@ -130,6 +130,8 @@ function messageOf(e: unknown) {
   if (code === "OWNERS_REQUIRED" || code === "QUITTANCE_PARTIES_REQUIRED") {
     return "Une quittance doit concerner au moins un propriétaire et un locataire.";
   }
+  if (code === "LAST_VERIFIED_OWNER") return "Un logement publié doit garder au moins un propriétaire dont l’identité est vérifiée.";
+  if (code === "CO_OWNER_PROTECTED") return "Seuls ce co-propriétaire ou l’administrateur peuvent modifier ou retirer cette fiche.";
   if (code === "QUITTANCE_LINKED") return "Cette personne figure sur une quittance déjà envoyée.";
   if (code === "MAIL_DISABLED") return "L’envoi d’e-mails n’est pas configuré.";
   if (code === "MAIL_SEND_FAILED") return "L’e-mail n’a pas pu être envoyé.";
