@@ -1,7 +1,8 @@
+import { logMailFailure } from "../mail/mailOutbox.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { signAuthToken } from "../../middleware/auth.js";
 import { AppError } from "../../shared/http.js";
-import { hashPassword, hashSetupToken, makeSetupToken, normalizeEmail, verifyPassword } from "../../shared/password.js";
+import { hashPassword, hashRandomGuestPassword, hashSetupToken, makeSetupToken, normalizeEmail, verifyPassword } from "../../shared/password.js";
 import type { AppRole } from "../../shared/roles.js";
 import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import type { MailService } from "../mail/mail.service.js";
@@ -25,7 +26,7 @@ export type AuthSessionResult = {
   token: string;
 };
 
-export type RegisterResult = AuthSessionResult | { ok: true };
+export type RegisterResult = { ok: true };
 
 function toView(user: {
   id: string;
@@ -87,32 +88,27 @@ export class AuthService {
 
   async register(body: RegisterBody, locale: UiLocale = "fr"): Promise<RegisterResult> {
     const email = normalizeEmail(body.email);
-    const existing = await this.users.findByEmailNormalized(email);
-
-    if (existing) {
-      if (existing.isGuest && existing.role === "CLIENT") {
-        await this.sendGuestClaimLink(existing, locale);
+    if (!this.mail.enabled) throw new AppError("MAIL_DISABLED", 503);
+    let user = await this.users.findByEmailNormalized(email);
+    if (!user) {
+      // Aucun accès avant preuve de l’adresse : le mot de passe se choisit via le lien reçu.
+      try {
+        user = await this.users.createClient({
+          email,
+          passwordHash: await hashRandomGuestPassword(),
+          profileName: body.profileName,
+          phone: body.phone,
+          isGuest: true,
+          preferredLocale: locale
+        });
+      } catch (e) {
+        if ((e as { code?: string }).code === "P2002") return { ok: true };
+        throw e;
       }
-      // Même réponse qu’un e-mail déjà pris : pas d’énumération, pas de session.
-      return { ok: true };
     }
-
-    const passwordHash = await hashPassword(body.password);
-    const user = await this.users.createClient({
-      email,
-      passwordHash,
-      profileName: body.profileName,
-      phone: body.phone,
-      isGuest: false,
-      preferredLocale: locale
-    });
-    const token = signAuthToken({
-      sub: user.id,
-      role: user.role,
-      email: user.email,
-      sessionVersion: user.sessionVersion
-    });
-    return { user: toView(user), token };
+    if (user.isGuest && user.role === "CLIENT") await this.sendGuestClaimLink(user, locale);
+    // Même réponse dans tous les cas : pas d’énumération, pas de session.
+    return { ok: true };
   }
 
   async setupPassword(body: SetupPasswordBody): Promise<AuthSessionResult> {
@@ -138,6 +134,7 @@ export class AuthService {
    */
   async forgotPassword(body: ForgotPasswordBody, locale: UiLocale = "fr"): Promise<{ ok: true }> {
     const email = normalizeEmail(body.email);
+    if (!this.mail.enabled) throw new AppError("MAIL_DISABLED", 503);
     const user = await this.users.findByEmailNormalized(email);
     if (user) {
       const mailLocale = parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : user.preferredLocale);
@@ -162,9 +159,7 @@ export class AuthService {
           });
         }
       } catch (e) {
-        if (e instanceof Error && e.name === "MAIL_DISABLED") throw new AppError("MAIL_DISABLED", 503);
-        console.error("[auth] forgot-password mail failed", e);
-        throw new AppError("MAIL_SEND_FAILED", 502);
+        logMailFailure("forgot-password", e);
       }
     }
     return { ok: true };
@@ -187,7 +182,7 @@ export class AuthService {
       });
     } catch (e) {
       // Réponse identique à un e-mail déjà pris, même si l’envoi échoue.
-      console.error("[auth] guest claim mail failed", e);
+      logMailFailure("guest-claim", e);
     }
   }
 

@@ -23,12 +23,7 @@ export class AuthController {
 
   register = asyncHandler(async (req, res) => {
     const body = RegisterBodySchema.parse(req.body);
-    const result = await this.auth.register(body, localeFromRequest(req));
-    if ("token" in result) {
-      setAuthCookie(res, result.token);
-      return res.json(result.user);
-    }
-    return res.json(result);
+    return res.json(await this.auth.register(body, localeFromRequest(req)));
   });
 
   setupPassword = asyncHandler(async (req, res) => {

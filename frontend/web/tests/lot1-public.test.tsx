@@ -170,6 +170,25 @@ describe("lot1.3 erreurs calendrier", () => {
     });
   }
 
+  it("lot3.1 R1 : la demande sans compte attend le code reçu par e-mail", async () => {
+    await show("fr");
+    const send = vi.spyOn(api, "publicBookingRequest").mockResolvedValueOnce({ ok: true, verificationRequired: true }).mockResolvedValueOnce({ ok: true });
+    fireEvent.click(screen.getByText("2030-06-10"));
+    fireEvent.click(screen.getByText("2030-06-12"));
+    const fill = (k: "booking.name" | "booking.email" | "booking.phone", v: string) =>
+      fireEvent.change(screen.getByText(t(k, "fr"), { selector: "label" }).nextElementSibling!, { target: { value: v } });
+    fill("booking.name", "Ana");
+    fill("booking.email", "ana@x.fr");
+    fill("booking.phone", "0601020304");
+    fireEvent.click(screen.getByText(t("booking.send", "fr")));
+    const code = await screen.findByLabelText(t("booking.code", "fr"));
+    expect(screen.queryByText(t("booking.sentGuest", "fr"))).toBeNull();
+    fireEvent.change(code, { target: { value: "123456" } });
+    fireEvent.click(screen.getByText(t("booking.send", "fr")));
+    await screen.findByText(t("booking.sentGuest", "fr"));
+    expect(send.mock.calls[1]![0].verificationCode).toBe("123456");
+  });
+
   it("une date passée avec sélection active et un départ ajusté restent visibles", async () => {
     const box = await show("fr");
     fireEvent.click(screen.getByText("2030-06-10"));

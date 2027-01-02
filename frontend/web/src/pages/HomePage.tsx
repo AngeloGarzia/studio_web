@@ -204,6 +204,8 @@ function catalogPriceLabel(
 function bookingRequestError(t: Translate, code: unknown): string {
   if (code === "ACCOUNT_EXISTS_LOGIN_REQUIRED") return t("booking.error.account");
   if (code === "RATE_LIMITED") return t("booking.error.rate");
+  if (code === "EMAIL_CODE_INVALID") return t("booking.error.code");
+  if (code === "MAIL_DISABLED" || code === "MAIL_SEND_FAILED") return t("booking.error.mail");
   if (code === "CAPACITY_EXCEEDED") return t("booking.error.capacity");
   if (code === "DATES_UNAVAILABLE") return t("booking.error.unavailable");
   if (code === "PAST_DATES") return t("booking.error.past");
@@ -255,6 +257,9 @@ export function HomePage() {
   const [equipment, setEquipment] = React.useState("");
   const [guestName, setGuestName] = React.useState("");
   const [guestEmail, setGuestEmail] = React.useState("");
+  const [codeSentTo, setCodeSentTo] = React.useState("");
+  const [emailCode, setEmailCode] = React.useState("");
+  const awaitingCode = codeSentTo !== "" && codeSentTo === guestEmail.trim();
   const [guestPhone, setGuestPhone] = React.useState("");
   const [guestCount, setGuestCount] = React.useState("2");
   const [capacityOverflowRequested, setCapacityOverflowRequested] = React.useState(false);
@@ -824,7 +829,7 @@ export function HomePage() {
     setClickStart(null);
   };
 
-  const submit = async () => {
+  const submit = async (resendCode = false) => {
     if (!select) return;
     setCalNotice(null);
     const bookedNights = eachNightBetween(select.start, select.end);
@@ -870,7 +875,13 @@ export function HomePage() {
         });
         setOk(t("booking.sentClient"));
       } else {
-        await api.publicBookingRequest({
+        const withCode = awaitingCode && !resendCode;
+        if (withCode && !/^\d{6}$/.test(emailCode.trim())) {
+          setError(t("booking.error.code"));
+          return;
+        }
+        const sent = await api.publicBookingRequest({
+          verificationCode: withCode ? emailCode.trim() : undefined,
           startDate: select.start,
           endDate: select.end,
           name: guestName.trim(),
@@ -882,6 +893,12 @@ export function HomePage() {
           capacityOverflowRequested,
           locale
         });
+        setEmailCode("");
+        if (sent.verificationRequired) {
+          setCodeSentTo(guestEmail.trim());
+          return;
+        }
+        setCodeSentTo("");
         setOk(t("booking.sentGuest"));
       }
       setSelect(null);
@@ -1781,6 +1798,14 @@ export function HomePage() {
                       <label className="sdg-label">{t("booking.phone")}</label>
                       <input className="sdg-input" value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} />
                     </div>
+                    {awaitingCode ? (
+                      <div className="md:col-span-3">
+                        <p role="status" className="mb-2 text-sm font-semibold text-slate-700">{t("booking.codeSent")}</p>
+                        <label className="sdg-label" htmlFor="booking-code">{t("booking.code")}</label>
+                        <input id="booking-code" className="sdg-input max-w-xs" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={emailCode} onChange={(e) => setEmailCode(e.target.value)} />
+                        <button type="button" className="sdg-btn-soft mt-2" disabled={submitting} onClick={() => void submit(true)}>{t("booking.codeResend")}</button>
+                      </div>
+                    ) : null}
                   </div>
                 )}
                 <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">

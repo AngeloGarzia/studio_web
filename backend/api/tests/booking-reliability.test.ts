@@ -1,3 +1,4 @@
+import { verifiedRequest } from "./verifiedRequest.js";
 import { describe, expect, it } from "vitest";
 import { prisma } from "../src/infra/db.js";
 import { createAdmin, createClient, seedVisibleEstablishment } from "./factories.js";
@@ -24,8 +25,8 @@ describe("fiabilité des réservations", () => {
     await seedStayWorld();
 
     const [first, second] = await Promise.all([
-      httpClient().post("/api/public/booking-request").send(publicBody("race-a@test.local")),
-      httpClient().post("/api/public/booking-request").send(publicBody("race-b@test.local"))
+      verifiedRequest(publicBody("race-a@test.local")),
+      verifiedRequest(publicBody("race-b@test.local"))
     ]);
 
     const statuses = [first.status, second.status].sort();
@@ -37,7 +38,7 @@ describe("fiabilité des réservations", () => {
     await seedStayWorld();
     const past = { startDate: "2026-01-10", endDate: "2026-01-12" };
 
-    const anonymous = await httpClient().post("/api/public/booking-request").send(publicBody("past-anon@test.local", past));
+    const anonymous = await verifiedRequest(publicBody("past-anon@test.local", past));
     expect(anonymous.status).toBe(400);
     expect(anonymous.body).toEqual({ error: "PAST_DATES" });
 
@@ -55,9 +56,7 @@ describe("fiabilité des réservations", () => {
       data: { minNights: 3 }
     });
 
-    const res = await httpClient()
-      .post("/api/public/booking-request")
-      .send(publicBody("min-nights@test.local", { startDate: "2027-09-10", endDate: "2027-09-12" }));
+    const res = await verifiedRequest(publicBody("min-nights@test.local", { startDate: "2027-09-10", endDate: "2027-09-12" }));
     expect(res.status).toBe(409);
     expect(res.body).toEqual({ error: "MIN_NIGHTS" });
   });
@@ -69,7 +68,7 @@ describe("fiabilité des réservations", () => {
       data: { maintenanceMode: true }
     });
 
-    const anonymous = await httpClient().post("/api/public/booking-request").send(publicBody("maint-anon@test.local"));
+    const anonymous = await verifiedRequest(publicBody("maint-anon@test.local"));
     expect(anonymous.status).toBe(409);
     expect(anonymous.body).toEqual({ error: "MAINTENANCE_MODE" });
 
@@ -101,23 +100,17 @@ describe("fiabilité des réservations", () => {
 
   it("un départ le jour d’une arrivée reste permis", async () => {
     await seedStayWorld();
-    const first = await httpClient()
-      .post("/api/public/booking-request")
-      .send(publicBody("turn-a@test.local", { startDate: "2027-09-10", endDate: "2027-09-13" }));
+    const first = await verifiedRequest(publicBody("turn-a@test.local", { startDate: "2027-09-10", endDate: "2027-09-13" }));
     expect(first.status).toBe(200);
 
-    const second = await httpClient()
-      .post("/api/public/booking-request")
-      .send(publicBody("turn-b@test.local", { startDate: "2027-09-13", endDate: "2027-09-15" }));
+    const second = await verifiedRequest(publicBody("turn-b@test.local", { startDate: "2027-09-13", endDate: "2027-09-15" }));
     expect(second.status).toBe(200);
     expect(await prisma.booking.count()).toBe(2);
   });
 
   it("un changement de statut vers CONFIRMED refuse un chevauchement", async () => {
     await seedStayWorld();
-    const first = await httpClient()
-      .post("/api/public/booking-request")
-      .send(publicBody("status-a@test.local"));
+    const first = await verifiedRequest(publicBody("status-a@test.local"));
     expect(first.status).toBe(200);
 
     const booking = await prisma.booking.findFirstOrThrow();

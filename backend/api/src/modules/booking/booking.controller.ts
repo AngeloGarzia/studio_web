@@ -22,6 +22,7 @@ export class BookingController {
   publicRequest = asyncHandler(async (req, res) => {
     const body = PublicBookingRequestBodySchema.parse(req.body);
     const result = await this.bookings.createPublicRequest(body);
+    if ("verificationRequired" in result) return res.json(result);
     return res.json({
       ok: result.ok,
       bookingId: result.bookingId,

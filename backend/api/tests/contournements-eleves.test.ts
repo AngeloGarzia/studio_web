@@ -1,3 +1,4 @@
+import { verifiedRequest } from "./verifiedRequest.js";
 import { createServer, type Server as HttpServer } from "node:http";
 import { Server } from "socket.io";
 import { io as ioc, type Socket } from "socket.io-client";
@@ -37,7 +38,7 @@ async function confirmedBooking() {
       priceCents: 8000
     }))
   });
-  const asked = await httpClient().post("/api/public/booking-request").send({
+  const asked = await verifiedRequest({
     startDate: "2027-09-01",
     endDate: "2027-09-04",
     name: "Locataire Secret",

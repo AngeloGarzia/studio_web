@@ -1,3 +1,4 @@
+import { verifiedRequest } from "./verifiedRequest.js";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
@@ -194,7 +195,7 @@ describe("règles métier", () => {
   it("L8 : un dépassement de capacité doit être demandé, puis accepté à la confirmation", async () => {
     const lodging = await seedVisibleEstablishment("Logement L8");
     await prisma.establishment.update({ where: { id: lodging.id }, data: { maxGuests: 2 } });
-    const refused = await httpClient().post("/api/public/booking-request").send({
+    const refused = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité",
@@ -205,7 +206,7 @@ describe("règles métier", () => {
     expect(refused.status).toBe(409);
     expect(refused.body).toEqual({ error: "CAPACITY_EXCEEDED" });
 
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité",
@@ -249,7 +250,7 @@ describe("règles métier", () => {
 
   it("R1 : la demande publique crée un compte invité, activé à la confirmation", async () => {
     await seedVisibleEstablishment("Logement R1");
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R1",
@@ -267,7 +268,7 @@ describe("règles métier", () => {
 
   it("R2 : une demande sans réponse expire après 24 heures", async () => {
     await seedVisibleEstablishment("Logement R2");
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R2",
@@ -291,7 +292,7 @@ describe("règles métier", () => {
       where: { id: owner.lodging.id },
       data: { isDefault: true, isVisible: true, publicationStatus: "PUBLISHED" }
     });
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R4",
@@ -333,7 +334,7 @@ describe("règles métier", () => {
   it("R6 : la durée minimale reste contrôlée", async () => {
     const lodging = await seedVisibleEstablishment("Logement R6");
     await prisma.siteSettings.update({ where: { establishmentId: lodging.id }, data: { minNights: 3 } });
-    const res = await httpClient().post("/api/public/booking-request").send({
+    const res = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-03",
       name: "Invité R6",
@@ -346,7 +347,7 @@ describe("règles métier", () => {
 
   it("R7 : une demande PENDING ne retire pas le logement de la recherche datée (non bloquante)", async () => {
     const lodging = await seedVisibleEstablishment("Logement R7");
-    await httpClient().post("/api/public/booking-request").send({
+    await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R7",
@@ -751,7 +752,7 @@ describe("règles métier", () => {
     await seedVisibleEstablishment("Logement R7b");
     const admin = await createAdmin("admin-r7b@test.local");
     const agent = await loginCookieClient(admin);
-    const first = await httpClient().post("/api/public/booking-request").send({
+    const first = await verifiedRequest({
       startDate: "2027-09-10",
       endDate: "2027-09-14",
       name: "Invité A",
@@ -759,7 +760,7 @@ describe("règles métier", () => {
       phone: "0601020304"
     });
     await agent.post(`/api/admin/bookings/${first.body.bookingId}/status`).send({ status: "CONFIRMED" });
-    const second = await httpClient().post("/api/public/booking-request").send({
+    const second = await verifiedRequest({
       startDate: "2027-09-11",
       endDate: "2027-09-13",
       name: "Invité B",
@@ -990,7 +991,7 @@ describe("règles métier", () => {
       where: { id: owner.lodging.id },
       data: { isDefault: true }
     });
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R4b",
@@ -1030,7 +1031,7 @@ describe("règles métier", () => {
     expect(row.isVisible).toBe(true);
     const catalog = await httpClient().get("/api/public/establishments");
     expect(catalog.body.some((item: { id: string }) => item.id === owner.lodging.id)).toBe(true);
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité retrait",
@@ -1055,13 +1056,13 @@ describe("règles métier", () => {
     });
     const visitor = cookieClient();
     await visitor.post(`/api/public/establishments/${monthly.id}/choose`);
-    const asked = await visitor.post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité mensuel",
       email: "mensuel@test.local",
       phone: "0601020304"
-    });
+    }, visitor);
     expect(asked.status).toBe(409);
     expect(asked.body.error).toBe("MONTHLY_NO_SEASONAL_BOOKING");
     const calendar = await visitor.get("/api/public/calendar");
@@ -1159,7 +1160,7 @@ describe("règles métier", () => {
 
   it("R2 : une confirmation après 24 h est refusée", async () => {
     await seedVisibleEstablishment("Logement R2b");
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R2b",
@@ -1180,7 +1181,7 @@ describe("règles métier", () => {
 
   it("R2/E2 : le propriétaire est averti dès la demande", async () => {
     const owner = await createOwnerA();
-    await httpClient().post("/api/public/booking-request").send({
+    await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité E2b",
@@ -1193,7 +1194,7 @@ describe("règles métier", () => {
 
   it("T5 : le locataire sans compte accepte un prix ajusté par jeton", async () => {
     const owner = await createOwnerA();
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité T5b",
@@ -1296,7 +1297,7 @@ describe("règles métier", () => {
       where: { establishmentId: lodging.id },
       data: { bookingAutoConfirm: true }
     });
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité auto",
@@ -1321,7 +1322,7 @@ describe("règles métier", () => {
     expect(row.isVisible).toBe(true);
     const catalog = await httpClient().get("/api/public/establishments");
     expect(catalog.body.some((item: { id: string }) => item.id === owner.lodging.id)).toBe(true);
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité P6 séquence",
@@ -1379,7 +1380,7 @@ describe("règles métier", () => {
 
   it("R2 : chaque transition interdite est refusée avant et après l’échéance", async () => {
     await seedVisibleEstablishment("Logement R2 séquence");
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R2 séquence",
@@ -1399,7 +1400,7 @@ describe("règles métier", () => {
     expect(confirmRefused.status).toBe(409);
     expect((await prisma.booking.findUniqueOrThrow({ where: { id } })).status).toBe("CANCELLED");
 
-    const second = await httpClient().post("/api/public/booking-request").send({
+    const second = await verifiedRequest({
       startDate: "2027-09-10",
       endDate: "2027-09-13",
       name: "Invité R2 tardif",
@@ -1456,7 +1457,7 @@ describe("règles métier", () => {
         { establishmentId: owner.lodging.id, date: new Date("2027-09-05T00:00:00.000Z"), priceCents: 8000 }
       ]
     });
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R4 prix",
@@ -1728,7 +1729,7 @@ describe("règles métier", () => {
         { establishmentId: owner.lodging.id, date: new Date("2027-10-04T00:00:00.000Z"), priceCents: 0 }
       ]
     });
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-10-01",
       endDate: "2027-10-04",
       name: "Invité R4 zéro",
@@ -1948,7 +1949,7 @@ describe("règles métier", () => {
 
   it("R2 : une demande en attente ne se supprime pas, un prix accepté est verrouillé, l’expiration n’écrase pas une confirmation", async () => {
     await seedVisibleEstablishment("Logement R2 garde");
-    const asked = await httpClient().post("/api/public/booking-request").send({
+    const asked = await verifiedRequest({
       startDate: "2027-09-01",
       endDate: "2027-09-04",
       name: "Invité R2 garde",
@@ -1964,7 +1965,7 @@ describe("règles métier", () => {
     expect(refusedPending.status).toBe("CANCELLED");
     const { getTestMailOutbox } = await import("./testMail.js");
     expect(getTestMailOutbox().some((item) => item.to.some((to) => to.email === "r2-garde@test.local"))).toBe(true);
-    const second = await httpClient().post("/api/public/booking-request").send({
+    const second = await verifiedRequest({
       startDate: "2027-09-10",
       endDate: "2027-09-13",
       name: "Invité R2 prix",
@@ -2000,7 +2001,7 @@ describe("règles métier", () => {
     await runComplianceJobs(mail(), new Date());
     const afterJob = await prisma.booking.findUniqueOrThrow({ where: { id: second.body.bookingId } });
     expect(afterJob.status).toBe("CONFIRMED");
-    const raced = await httpClient().post("/api/public/booking-request").send({
+    const raced = await verifiedRequest({
       startDate: "2027-09-20",
       endDate: "2027-09-23",
       name: "Invité R2 course",

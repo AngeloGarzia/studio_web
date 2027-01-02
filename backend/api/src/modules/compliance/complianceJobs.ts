@@ -39,6 +39,7 @@ export async function runComplianceJobs(mail: MailService, now = new Date()): Pr
   const holder = randomUUID();
   if (!(await acquireLock(holder))) return;
   try {
+    await isolated("codes e-mail", () => prisma.emailProof.deleteMany({ where: { windowStart: { lt: new Date(now.getTime() - HOUR_MS) } } }));
     await isolated("réservations", () => expireBookings(mail, now));
     await isolated("calendriers", () => remindCalendars(mail, now));
     await isolated("abonnements", () => remindSubscriptions(mail, now));

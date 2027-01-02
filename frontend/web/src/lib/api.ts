@@ -373,7 +373,7 @@ export const api = {
   forgotPassword: (email: string) =>
     request<{ ok: true }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
   logout: () => request("/auth/logout", { method: "POST" }),
-  register: (payload: { email: string; password: string; profileName?: string; phone?: string }) =>
+  register: (payload: { email: string; profileName?: string; phone?: string }) =>
     request<{ id: string; email: string; role: AppRole } | { ok: true }>("/auth/register", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -520,8 +520,8 @@ export const api = {
       ancillaryTotalCents: number;
       grandTotalCents: number | null;
     }>("/public/booking-pricing-preview", { method: "POST", body: JSON.stringify(payload) }),
-  publicBookingRequest: (payload: { startDate: string; endDate: string; name?: string; email?: string; phone?: string; notes?: string; equipment?: string; guestCount?: number; capacityOverflowRequested?: boolean; locale?: "fr" | "en" }) =>
-    request("/public/booking-request", { method: "POST", body: JSON.stringify(payload) }),
+  publicBookingRequest: (payload: { startDate: string; endDate: string; name?: string; email?: string; phone?: string; notes?: string; equipment?: string; guestCount?: number; capacityOverflowRequested?: boolean; locale?: "fr" | "en"; verificationCode?: string }) =>
+    request<{ ok: true; verificationRequired?: boolean }>("/public/booking-request", { method: "POST", body: JSON.stringify(payload) }),
   publicCalendar: (from?: string, to?: string) => {
     const q = new URLSearchParams();
     if (from) q.set("from", from);

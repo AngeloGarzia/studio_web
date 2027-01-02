@@ -1,3 +1,4 @@
+import { consumeEmailCode, issueEmailCode } from "../../shared/emailProof.js";
 import { logMailFailure } from "../mail/mailOutbox.js";
 import type { ChatEmitter } from "../../infra/socket.js";
 import { AppError } from "../../shared/http.js";
@@ -292,6 +293,23 @@ export class BookingService {
     await this.assertGuestStayRules(start, end);
     await this.assertRangeAndAvailability(this.bookings, start, end);
 
+    const capacity = await this.assertCapacity(body.guestCount, body.capacityOverflowRequested);
+
+    // Preuve de l’adresse avant toute lecture de compte : rien n’est révélé ni écrit sans elle.
+    if (!body.verificationCode) {
+      if (!this.mail.enabled) throw new AppError("MAIL_DISABLED", 503);
+      const code = await issueEmailCode(emailClean);
+      const copy = mailCopy(locale);
+      try {
+        await this.mail.sendNotice({ to: emailClean, subject: copy.codeSubject, text: copy.codeText(code), locale });
+      } catch (e) {
+        logMailFailure("email-code", e);
+        throw new AppError("MAIL_SEND_FAILED", 502);
+      }
+      return { ok: true as const, verificationRequired: true as const };
+    }
+    await consumeEmailCode(emailClean, body.verificationCode);
+
     // Ne jamais rattacher une demande anonyme à un compte réel (anti-takeover).
     // Match email uniquement ; pas de match téléphone → compte existant.
     const existingByEmail = await this.bookings.findUserByEmailInsensitive(emailClean);
@@ -315,7 +333,6 @@ export class BookingService {
       await this.bookings.updateUser(client.id, { preferredLocale: locale });
     }
     await this.assertNotBlocked(client.id);
-    const capacity = await this.assertCapacity(body.guestCount, body.capacityOverflowRequested);
 
     const feeRows = await this.ancillaryFees.loadActiveOrdered();
     const { ancillaryTotalCents, ancillarySnapshot } = ancillarySnapshotFromFees(feeRows);

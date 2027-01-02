@@ -704,3 +704,15 @@ model JobAlert {
   key       String   @id
   createdAt DateTime @default(now())
 }
+
+/// Code de preuve d’adresse e-mail avant une demande sans compte.
+model EmailProof {
+  email       String   @id
+  codeHash    String
+  attempts    Int      @default(0)
+  sends       Int      @default(1)
+  windowStart DateTime
+  expiresAt   DateTime
+
+  @@index([windowStart])
+}

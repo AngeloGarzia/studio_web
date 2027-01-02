@@ -9,7 +9,8 @@ export type LoginBody = z.infer<typeof LoginBodySchema>;
 
 export const RegisterBodySchema = z.object({
   email: z.string().email().max(320),
-  password: PasswordSchema,
+  /** Ignoré : le mot de passe se choisit via le lien reçu par e-mail. */
+  password: PasswordSchema.optional(),
   profileName: z.string().min(1).max(120).optional(),
   phone: z.string().min(3).max(40).optional()
 });
