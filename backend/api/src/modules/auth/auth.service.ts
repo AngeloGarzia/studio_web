@@ -1,6 +1,6 @@
 import { logMailFailure } from "../mail/mailOutbox.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
-import { signAuthToken } from "../../middleware/auth.js";
+import { revokeToken, signAuthToken } from "../../middleware/auth.js";
 import { AppError } from "../../shared/http.js";
 import { hashPassword, hashRandomGuestPassword, hashSetupToken, makeSetupToken, normalizeEmail, verifyPassword } from "../../shared/password.js";
 import type { AppRole } from "../../shared/roles.js";
@@ -64,19 +64,15 @@ export class AuthService {
 
     if (!user || !ok || user.isGuest || user.mustSetPassword || user.blockedAt) {
       if (user && !user.isGuest && !user.mustSetPassword) {
-        const attempts = user.failedLoginAttempts + 1;
-        const lockedUntil =
-          attempts >= MAX_FAILED_ATTEMPTS
-            ? new Date(Date.now() + LOCK_MINUTES * 60_000)
-            : null;
-        await this.users.recordFailedLogin(user.id, attempts >= MAX_FAILED_ATTEMPTS ? 0 : attempts, lockedUntil);
-        if (lockedUntil) throw new AppError("ACCOUNT_LOCKED", 423);
+        if (await this.users.recordFailedLogin(user.id, MAX_FAILED_ATTEMPTS, LOCK_MINUTES * 60_000)) {
+          throw new AppError("ACCOUNT_LOCKED", 423);
+        }
       }
       // Compte guest : même message que credentials invalides (pas d’énumération).
       throw new AppError("INVALID_CREDENTIALS", 401);
     }
 
-    await this.users.clearLoginFailures(user.id);
+    if (!(await this.users.clearLoginFailures(user.id))) throw new AppError("ACCOUNT_LOCKED", 423);
     const token = signAuthToken({
       sub: user.id,
       role: user.role,
@@ -84,6 +80,11 @@ export class AuthService {
       sessionVersion: user.sessionVersion
     });
     return { user: toView(user), token };
+  }
+
+  async logout(token: string | undefined): Promise<void> {
+    const userId = await revokeToken(token);
+    if (userId) await this.sockets.refreshUser(userId);
   }
 
   async register(body: RegisterBody, locale: UiLocale = "fr"): Promise<RegisterResult> {

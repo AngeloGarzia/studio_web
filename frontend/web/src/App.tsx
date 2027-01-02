@@ -15,6 +15,7 @@ import { ChoosePasswordPage } from "./pages/ChoosePasswordPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ClientBookingsPage } from "./pages/ClientBookingsPage";
 import { PriceDecisionPage } from "./pages/PriceDecisionPage";
+import { installFocusTrap } from "./lib/focusTrap";
 
 const ChatPage = React.lazy(() => import("./pages/ChatPage").then((mod) => ({ default: mod.ChatPage })));
 const AdminCalendarPage = React.lazy(() =>
@@ -411,7 +412,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const showBurgerAttention =
     burgerChatUnread && state.status === "authed" && isManagerRole(state.me.role) && !open;
 
-  const burgerAttentionTitle = burgerChatUnread ? "Attention — message client non lu" : "";
+  const burgerAttentionTitle = burgerChatUnread ? (publicUi ? t("nav.unread") : "Attention — message client non lu") : "";
 
   const burgerAria = open
     ? publicUi
@@ -969,18 +970,22 @@ function AuthActions({
   );
 }
 
+function ToLogin() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to="/connexion" replace state={{ next: pathname + search + hash }} />;
+}
+
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { state } = useAuth();
-  const location = useLocation();
   if (state.status === "loading") return <PageFallback />;
-  if (state.status === "anon") return <Navigate to="/connexion" replace state={{ from: location.pathname }} />;
+  if (state.status === "anon") return <ToLogin />;
   return <>{children}</>;
 }
 
 function RequireAdmin({ children }: { children: React.ReactNode }) {
   const { state } = useAuth();
   if (state.status === "loading") return <PageFallback />;
-  if (state.status !== "authed") return <Navigate to="/connexion" replace />;
+  if (state.status !== "authed") return <ToLogin />;
   if (!isManagerRole(state.me.role)) return <Navigate to="/" replace />;
   return <React.Suspense fallback={<PageFallback />}>{children}</React.Suspense>;
 }
@@ -988,7 +993,7 @@ function RequireAdmin({ children }: { children: React.ReactNode }) {
 function RequireSuperAdmin({ children }: { children: React.ReactNode }) {
   const { state } = useAuth();
   if (state.status === "loading") return <PageFallback />;
-  if (state.status !== "authed") return <Navigate to="/connexion" replace />;
+  if (state.status !== "authed") return <ToLogin />;
   if (!isAdminRole(state.me.role)) return <Navigate to="/" replace />;
   return <React.Suspense fallback={<PageFallback />}>{children}</React.Suspense>;
 }
@@ -996,12 +1001,13 @@ function RequireSuperAdmin({ children }: { children: React.ReactNode }) {
 function RequireMonthlyBackoffice({ children }: { children: React.ReactNode }) {
   const { state } = useAuth();
   if (state.status === "loading") return <PageFallback />;
-  if (state.status !== "authed") return <Navigate to="/connexion" replace />;
+  if (state.status !== "authed") return <ToLogin />;
   if (!isMonthlyBackofficeRole(state.me.role)) return <Navigate to="/" replace />;
   return <React.Suspense fallback={<PageFallback />}>{children}</React.Suspense>;
 }
 
 export function App() {
+  React.useEffect(() => installFocusTrap(), []);
   return (
     <AuthProvider>
       <Shell>

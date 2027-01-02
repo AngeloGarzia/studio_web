@@ -38,7 +38,7 @@
     @apply inline-flex items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold transition;
   }
   .sdg-btn-primary {
-    @apply sdg-btn bg-water-600 text-white hover:bg-water-700;
+    @apply sdg-btn bg-water-700 text-white hover:bg-water-800;
   }
   .sdg-btn-soft {
     @apply sdg-btn bg-white/70 hover:bg-white;
@@ -1262,7 +1262,7 @@
   }
   .fc .fc-button-primary:not(:disabled).fc-button-active,
   .fc .fc-button-primary:not(:disabled):active {
-    @apply bg-water-600 text-white;
+    @apply bg-water-700 text-white;
   }
   .fc .fc-daygrid-day-number {
     @apply text-xs font-semibold text-slate-700;
@@ -1589,7 +1589,7 @@
   }
 
   .sdg-path-card--owner .sdg-path-card__btn {
-    background: #ea580c;
+    background: #c2410c;
     color: #ffffff;
   }
 
@@ -1778,3 +1778,31 @@
   }
 }
 
+
+/* Accessibilité : focus clavier, cibles tactiles, pas de zoom iOS à la saisie. */
+.sdg-cal-day:focus-visible {
+  outline: 3px solid #155e75;
+  outline-offset: -3px;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .sdg-btn,
+  .sdg-input,
+  .sdg-nav-burger,
+  .sdg-site-propose,
+  .fc .fc-button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* Largeur laissée libre pour ne pas écraser le logo de l’en-tête. */
+  .sdg-lang button {
+    min-height: 44px;
+  }
+}

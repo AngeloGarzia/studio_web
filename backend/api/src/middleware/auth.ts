@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import { createHash, randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { getEnv } from "../config/env.js";
 import { prisma } from "../infra/db.js";
@@ -28,7 +29,7 @@ function cookieOptions() {
 
 export function signAuthToken(payload: AuthTokenPayload): string {
   const env = getEnv();
-  return jwt.sign(payload, env.JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign(payload, env.JWT_SECRET, { expiresIn: "7d", jwtid: randomUUID() });
 }
 
 export function setAuthCookie(res: Response, token: string) {
@@ -73,12 +74,30 @@ async function loadSessionUser(payload: AuthTokenPayload): Promise<AuthTokenPayl
   return { sub: user.id, role: user.role, email: user.email, sessionVersion: user.sessionVersion };
 }
 
+const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/** Révoque cette session seulement. Renvoie l’utilisateur concerné. */
+export async function revokeToken(token: string | undefined): Promise<string | null> {
+  const session = await authenticateToken(token);
+  if (!token || !session) return null;
+  const { exp } = jwt.decode(token) as { exp?: number };
+  await prisma.revokedSession.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+  await prisma.revokedSession.createMany({
+    data: [{ tokenHash: tokenHash(token), expiresAt: new Date(exp ? exp * 1000 : Date.now() + AUTH_COOKIE_MAX_AGE_MS) }],
+    skipDuplicates: true
+  });
+  return session.sub;
+}
+
 /** Vérifie le JWT puis recharge l’utilisateur (invité / verrouillé / inconnu / session périmée refusés). */
 export async function authenticateToken(token: string | undefined): Promise<AuthTokenPayload | null> {
   if (!token) return null;
   try {
     const payload = jwt.verify(token, getEnv().JWT_SECRET) as AuthTokenPayload;
-    return loadSessionUser(payload);
+    const session = await loadSessionUser(payload);
+    if (!session) return null;
+    const revoked = await prisma.revokedSession.findUnique({ where: { tokenHash: tokenHash(token) }, select: { tokenHash: true } });
+    return revoked ? null : session;
   } catch {
     return null;
   }

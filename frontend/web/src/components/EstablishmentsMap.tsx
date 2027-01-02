@@ -43,15 +43,13 @@ export function EstablishmentsMap({ establishments, choosingId, actionLabel, onS
     if (!hasData || !containerRef.current || mapRef.current) return;
     const map = L.map(containerRef.current, {
       scrollWheelZoom: false,
+      zoomControl: false,
       attributionControl: true
     }).setView(BALARUC, 12);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
     }).addTo(map);
-    L.circleMarker(THERMES, { radius: 7, color: "#b45309", fillColor: "#f59e0b", fillOpacity: 0.9 })
-      .bindTooltip("Thermes de Balaruc-les-Bains")
-      .addTo(map);
     mapRef.current = map;
     const onResize = () => map.invalidateSize();
     window.addEventListener("resize", onResize);
@@ -67,7 +65,11 @@ export function EstablishmentsMap({ establishments, choosingId, actionLabel, onS
   React.useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    const zoom = L.control.zoom({ zoomInTitle: t("map.zoomIn"), zoomOutTitle: t("map.zoomOut") }).addTo(map);
     const layer = L.layerGroup().addTo(map);
+    L.circleMarker(THERMES, { radius: 7, color: "#b45309", fillColor: "#f59e0b", fillOpacity: 0.9 })
+      .bindTooltip(t("map.thermes"))
+      .addTo(layer);
     for (const zone of zones) {
       L.circle(zone.center, { radius: 1200, color: "#0e7490", weight: 2, fillOpacity: 0.12 }).addTo(layer);
       const badge = document.createElement("div");
@@ -91,6 +93,7 @@ export function EstablishmentsMap({ establishments, choosingId, actionLabel, onS
     }
     return () => {
       layer.remove();
+      zoom.remove();
     };
   }, [zones, t]);
 

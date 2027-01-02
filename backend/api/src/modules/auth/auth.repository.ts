@@ -28,8 +28,10 @@ export interface AuthRepository {
     isGuest?: boolean;
     preferredLocale?: "fr" | "en";
   }): Promise<AuthUserRow>;
-  recordFailedLogin(id: string, failedLoginAttempts: number, lockedUntil: Date | null): Promise<void>;
-  clearLoginFailures(id: string): Promise<void>;
+  /** Renvoie true si le compte est verrouillé. */
+  recordFailedLogin(id: string, maxAttempts: number, lockMs: number): Promise<boolean>;
+  /** Renvoie false si un verrou a été posé entre-temps. */
+  clearLoginFailures(id: string): Promise<boolean>;
   findByPasswordSetupHash(hash: string): Promise<(AuthUserRow & { passwordSetupExpires: Date | null }) | null>;
   setPasswordSetup(id: string, tokenHash: string, expires: Date): Promise<void>;
   completePasswordSetup(id: string, tokenHash: string, passwordHash: string): Promise<AuthUserRow | null>;
@@ -91,18 +93,28 @@ export class PrismaAuthRepository implements AuthRepository {
     });
   }
 
-  async recordFailedLogin(id: string, failedLoginAttempts: number, lockedUntil: Date | null) {
-    await this.prisma.user.update({
-      where: { id },
-      data: { failedLoginAttempts, lockedUntil }
+  async recordFailedLogin(id: string, maxAttempts: number, lockMs: number) {
+    return this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      // L’incrément pose un verrou de ligne : les échecs simultanés sont comptés un par un.
+      const { count } = await tx.user.updateMany({
+        where: { id, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
+        data: { failedLoginAttempts: { increment: 1 }, lockedUntil: null }
+      });
+      if (count === 0) return true;
+      const row = await tx.user.findUniqueOrThrow({ where: { id }, select: { failedLoginAttempts: true } });
+      if (row.failedLoginAttempts < maxAttempts) return false;
+      await tx.user.update({ where: { id }, data: { failedLoginAttempts: 0, lockedUntil: new Date(now.getTime() + lockMs) } });
+      return true;
     });
   }
 
   async clearLoginFailures(id: string) {
-    await this.prisma.user.update({
-      where: { id },
+    const { count } = await this.prisma.user.updateMany({
+      where: { id, OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }] },
       data: { failedLoginAttempts: 0, lockedUntil: null }
     });
+    return count > 0;
   }
 
   findByPasswordSetupHash(hash: string) {

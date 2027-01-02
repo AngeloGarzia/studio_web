@@ -55,8 +55,8 @@ export function ChoosePasswordPage() {
       <div className="sdg-card mx-auto mt-6 max-w-md p-5">
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <div>
-            <label className="sdg-label">{t("password.new")}</label>
-            <input
+            <label htmlFor="f-choosepasswordpage-58" className="sdg-label">{t("password.new")}</label>
+            <input id="f-choosepasswordpage-58"
               className="sdg-input"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -66,8 +66,8 @@ export function ChoosePasswordPage() {
             />
           </div>
           <div>
-            <label className="sdg-label">{t("password.confirm")}</label>
-            <input
+            <label htmlFor="f-choosepasswordpage-69" className="sdg-label">{t("password.confirm")}</label>
+            <input id="f-choosepasswordpage-69"
               className="sdg-input"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}

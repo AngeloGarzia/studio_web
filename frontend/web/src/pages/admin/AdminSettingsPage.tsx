@@ -215,20 +215,20 @@ function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: 
     <div className="rounded-2xl border border-slate-200 bg-white/70 p-3 md:p-4">
       <div className="grid grid-cols-1 gap-2 md:grid-cols-12 md:items-end">
         <div className="md:col-span-5">
-          <label className="sdg-label">Libellé</label>
-          <input className="sdg-input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex. Ménage fin de séjour" />
+          <label htmlFor="f-adminsettingspage-218" className="sdg-label">Libellé</label>
+          <input id="f-adminsettingspage-218" className="sdg-input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex. Ménage fin de séjour" />
         </div>
         <div className="md:col-span-5">
-          <label className="sdg-label">Libellé anglais</label>
-          <input className="sdg-input" value={labelEn} onChange={(e) => setLabelEn(e.target.value)} placeholder="Ex. End-of-stay cleaning" />
+          <label htmlFor="f-adminsettingspage-222" className="sdg-label">Libellé anglais</label>
+          <input id="f-adminsettingspage-222" className="sdg-input" value={labelEn} onChange={(e) => setLabelEn(e.target.value)} placeholder="Ex. End-of-stay cleaning" />
         </div>
         <div className="md:col-span-2">
-          <label className="sdg-label">Montant (€)</label>
-          <input className="sdg-input" value={euros} onChange={(e) => setEuros(e.target.value)} inputMode="decimal" />
+          <label htmlFor="f-adminsettingspage-226" className="sdg-label">Montant (€)</label>
+          <input id="f-adminsettingspage-226" className="sdg-input" value={euros} onChange={(e) => setEuros(e.target.value)} inputMode="decimal" />
         </div>
         <div className="md:col-span-2">
-          <label className="sdg-label">Ordre</label>
-          <input className="sdg-input" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} inputMode="numeric" />
+          <label htmlFor="f-adminsettingspage-230" className="sdg-label">Ordre</label>
+          <input id="f-adminsettingspage-230" className="sdg-input" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} inputMode="numeric" />
         </div>
         <label className="flex items-center gap-2 md:col-span-1">
           <input type="checkbox" className="h-4 w-4 accent-water-600" checked={active} onChange={(e) => setActive(e.target.checked)} />
@@ -462,8 +462,8 @@ export function AdminSettingsPage() {
         <p className="mt-1 text-sm text-slate-600">Propriétaire et mode de location de l’établissement ouvert.</p>
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="md:col-span-6">
-            <label className="sdg-label">Nom du studio</label>
-            <input className="sdg-input" value={model.studioName ?? ""} onChange={(e) => setModel({ ...model, studioName: e.target.value })} />
+            <label htmlFor="f-adminsettingspage-465" className="sdg-label">Nom du studio</label>
+            <input id="f-adminsettingspage-465" className="sdg-input" value={model.studioName ?? ""} onChange={(e) => setModel({ ...model, studioName: e.target.value })} />
           </div>
           <div className="md:col-span-12">
             <label className="sdg-label" htmlFor="settings-hero-points">
@@ -490,8 +490,8 @@ export function AdminSettingsPage() {
             <p className="mt-1 text-xs text-slate-500">Même liste, affichée lorsque le visiteur choisit l’anglais.</p>
           </div>
           <div className="md:col-span-6">
-            <label className="sdg-label">Email public</label>
-            <input className="sdg-input" value={model.publicEmail ?? ""} onChange={(e) => setModel({ ...model, publicEmail: e.target.value })} />
+            <label htmlFor="f-adminsettingspage-493" className="sdg-label">Email public</label>
+            <input id="f-adminsettingspage-493" className="sdg-input" value={model.publicEmail ?? ""} onChange={(e) => setModel({ ...model, publicEmail: e.target.value })} />
           </div>
           <div className="md:col-span-12">
             <label className="sdg-label" htmlFor="settings-rental-kind">
@@ -556,8 +556,8 @@ export function AdminSettingsPage() {
             {ownerStatus ? <p className="mt-2 text-sm font-semibold text-rose-700">{ownerStatus}</p> : null}
           </div>
           <div className="md:col-span-6">
-            <label className="sdg-label">Ville</label>
-            <select className="sdg-input" value={model.city ?? ""} onChange={(e) => setModel({ ...model, city: e.target.value })}>
+            <label htmlFor="f-adminsettingspage-559" className="sdg-label">Ville</label>
+            <select id="f-adminsettingspage-559" className="sdg-input" value={model.city ?? ""} onChange={(e) => setModel({ ...model, city: e.target.value })}>
               <option value="">Choisissez une commune</option>
               {L2_COMMUNES.map((name) => (
                 <option key={name} value={name}>{name}</option>
@@ -565,24 +565,24 @@ export function AdminSettingsPage() {
             </select>
           </div>
           <div className="md:col-span-12">
-            <label className="sdg-label">Adresse</label>
-            <input className="sdg-input" value={model.address ?? ""} onChange={(e) => setModel({ ...model, address: e.target.value })} />
+            <label htmlFor="f-adminsettingspage-568" className="sdg-label">Adresse</label>
+            <input id="f-adminsettingspage-568" className="sdg-input" value={model.address ?? ""} onChange={(e) => setModel({ ...model, address: e.target.value })} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Téléphone</label>
-            <input className="sdg-input" value={model.phone ?? ""} onChange={(e) => setModel({ ...model, phone: e.target.value })} />
+            <label htmlFor="f-adminsettingspage-572" className="sdg-label">Téléphone</label>
+            <input id="f-adminsettingspage-572" className="sdg-input" value={model.phone ?? ""} onChange={(e) => setModel({ ...model, phone: e.target.value })} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Type de logement</label>
-            <input className="sdg-input" value={model.lodgingType ?? ""} onChange={(e) => setModel({ ...model, lodgingType: e.target.value })} placeholder="Studio / Appartement / Maison..." />
+            <label htmlFor="f-adminsettingspage-576" className="sdg-label">Type de logement</label>
+            <input id="f-adminsettingspage-576" className="sdg-input" value={model.lodgingType ?? ""} onChange={(e) => setModel({ ...model, lodgingType: e.target.value })} placeholder="Studio / Appartement / Maison..." />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Surface (m²)</label>
-            <input className="sdg-input" value={model.surfaceM2 ?? ""} onChange={(e) => setModel({ ...model, surfaceM2: e.target.value })} type="number" min={0} />
+            <label htmlFor="f-adminsettingspage-580" className="sdg-label">Surface (m²)</label>
+            <input id="f-adminsettingspage-580" className="sdg-input" value={model.surfaceM2 ?? ""} onChange={(e) => setModel({ ...model, surfaceM2: e.target.value })} type="number" min={0} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Minimum nuits</label>
-            <input
+            <label htmlFor="f-adminsettingspage-584" className="sdg-label">Minimum nuits</label>
+            <input id="f-adminsettingspage-584"
               className="sdg-input"
               value={model.minNights ?? 1}
               onChange={(e) => setModel({ ...model, minNights: e.target.value })}
@@ -591,12 +591,12 @@ export function AdminSettingsPage() {
             />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Check-in</label>
-            <input className="sdg-input" value={model.checkInTime ?? ""} onChange={(e) => setModel({ ...model, checkInTime: e.target.value })} placeholder="15:00" />
+            <label htmlFor="f-adminsettingspage-594" className="sdg-label">Check-in</label>
+            <input id="f-adminsettingspage-594" className="sdg-input" value={model.checkInTime ?? ""} onChange={(e) => setModel({ ...model, checkInTime: e.target.value })} placeholder="15:00" />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Check-out</label>
-            <input className="sdg-input" value={model.checkOutTime ?? ""} onChange={(e) => setModel({ ...model, checkOutTime: e.target.value })} placeholder="11:00" />
+            <label htmlFor="f-adminsettingspage-598" className="sdg-label">Check-out</label>
+            <input id="f-adminsettingspage-598" className="sdg-input" value={model.checkOutTime ?? ""} onChange={(e) => setModel({ ...model, checkOutTime: e.target.value })} placeholder="11:00" />
           </div>
 
           <div className="md:col-span-12 rounded-2xl border border-water-200/80 bg-water-50/40 p-3 text-sm text-slate-700">
@@ -611,7 +611,7 @@ export function AdminSettingsPage() {
                 className="sdg-input"
                 value={equipInput}
                 onChange={(e) => setEquipInput(e.target.value)}
-                placeholder="Ex: Clim, Chauffage, Terrasse, Parking..."
+                aria-label="Nouvel équipement" placeholder="Ex: Clim, Chauffage, Terrasse, Parking..."
               />
               <button
                 className="sdg-btn-primary"
@@ -649,10 +649,10 @@ export function AdminSettingsPage() {
             <div className="text-sm font-extrabold tracking-tight text-slate-900">Liens / Réseaux sociaux</div>
             <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-12">
               <div className="sm:col-span-4">
-                <input className="sdg-input" value={socialLabel} onChange={(e) => setSocialLabel(e.target.value)} placeholder="Label (Instagram, Facebook...)" />
+                <input className="sdg-input" value={socialLabel} onChange={(e) => setSocialLabel(e.target.value)} aria-label="Nom du réseau social" placeholder="Label (Instagram, Facebook...)" />
               </div>
               <div className="sm:col-span-6">
-                <input className="sdg-input" value={socialUrl} onChange={(e) => setSocialUrl(e.target.value)} placeholder="URL" />
+                <input className="sdg-input" value={socialUrl} onChange={(e) => setSocialUrl(e.target.value)} aria-label="Adresse du réseau social" placeholder="URL" />
               </div>
               <div className="sm:col-span-2">
                 <button
@@ -734,8 +734,8 @@ export function AdminSettingsPage() {
           <div className="text-sm font-extrabold text-slate-900">Nouveau frais</div>
           <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-12 md:items-end">
             <div className="md:col-span-6">
-              <label className="sdg-label">Libellé</label>
-              <input
+              <label htmlFor="f-adminsettingspage-737" className="sdg-label">Libellé</label>
+              <input id="f-adminsettingspage-737"
                 className="sdg-input"
                 value={newAncLabel}
                 onChange={(e) => setNewAncLabel(e.target.value)}
@@ -743,8 +743,8 @@ export function AdminSettingsPage() {
               />
             </div>
             <div className="md:col-span-6">
-              <label className="sdg-label">Libellé anglais</label>
-              <input
+              <label htmlFor="f-adminsettingspage-746" className="sdg-label">Libellé anglais</label>
+              <input id="f-adminsettingspage-746"
                 className="sdg-input"
                 value={newAncLabelEn}
                 onChange={(e) => setNewAncLabelEn(e.target.value)}
@@ -752,12 +752,12 @@ export function AdminSettingsPage() {
               />
             </div>
             <div className="md:col-span-3">
-              <label className="sdg-label">Montant (€)</label>
-              <input className="sdg-input" value={newAncEuro} onChange={(e) => setNewAncEuro(e.target.value)} inputMode="decimal" placeholder="50" />
+              <label htmlFor="f-adminsettingspage-755" className="sdg-label">Montant (€)</label>
+              <input id="f-adminsettingspage-755" className="sdg-input" value={newAncEuro} onChange={(e) => setNewAncEuro(e.target.value)} inputMode="decimal" placeholder="50" />
             </div>
             <div className="md:col-span-2">
-              <label className="sdg-label">Ordre</label>
-              <input className="sdg-input" value={newAncSort} onChange={(e) => setNewAncSort(e.target.value)} inputMode="numeric" />
+              <label htmlFor="f-adminsettingspage-759" className="sdg-label">Ordre</label>
+              <input id="f-adminsettingspage-759" className="sdg-input" value={newAncSort} onChange={(e) => setNewAncSort(e.target.value)} inputMode="numeric" />
             </div>
             <div className="md:col-span-1">
               <button

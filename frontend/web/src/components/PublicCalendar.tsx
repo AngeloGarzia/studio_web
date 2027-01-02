@@ -3,6 +3,7 @@ import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import multiMonthPlugin from "@fullcalendar/multimonth";
+import frLocale from "@fullcalendar/core/locales/fr";
 
 const PLUGINS = [dayGridPlugin, interactionPlugin, multiMonthPlugin];
 
@@ -11,5 +12,5 @@ type Props = Omit<ComponentProps<typeof FullCalendar>, "plugins" | "ref"> & { re
 
 /** Chargé à la demande : FullCalendar ne pèse pas sur le catalogue. */
 export default function PublicCalendar(props: Props) {
-  return <FullCalendar {...props} plugins={PLUGINS} />;
+  return <FullCalendar {...props} locales={[frLocale]} plugins={PLUGINS} />;
 }

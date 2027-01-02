@@ -6,6 +6,14 @@ export const LOCALE_STORAGE_KEY = "sdg_locale";
 export type MessageVars = Record<string, string | number>;
 
 const fr = {
+  "cal.dayUnavailable": "indisponible",
+  "cal.prev": "Mois précédent",
+  "cal.next": "Mois suivant",
+  "map.thermes": "Thermes de Balaruc-les-Bains",
+  "map.zoomIn": "Zoomer",
+  "map.zoomOut": "Dézoomer",
+  "nav.unread": "Attention — message client non lu",
+  "home.monthlyEmpty": "Aucune location au mois n’est proposée pour le moment.",
   "price.fromNight": "dès {{euros}} € / nuit",
   "price.charges": "hors charges, + {{euros}} € de charges",
   "price.noCharges": "hors charges, aucune charge indiquée",
@@ -441,6 +449,14 @@ const fr = {
 export type MessageKey = keyof typeof fr;
 
 const en: Record<MessageKey, string> = {
+  "cal.dayUnavailable": "unavailable",
+  "cal.prev": "Previous month",
+  "cal.next": "Next month",
+  "map.thermes": "Balaruc-les-Bains thermal baths",
+  "map.zoomIn": "Zoom in",
+  "map.zoomOut": "Zoom out",
+  "nav.unread": "Attention — unread client message",
+  "home.monthlyEmpty": "No monthly rentals are available at the moment.",
   "price.fromNight": "from €{{euros}} / night",
   "price.charges": "excluding charges, + €{{euros}} charges",
   "price.noCharges": "excluding charges, no charges stated",
@@ -894,8 +910,21 @@ export function persistLocale(locale: Locale): void {
   localStorage.setItem(LOCALE_STORAGE_KEY, locale);
 }
 
+/** Choix mémorisé, sinon première langue du navigateur prise en charge. */
 export function detectLocale(): Locale {
-  return readStoredLocale();
+  try {
+    const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(LOCALE_STORAGE_KEY);
+    if (isLocale(stored)) return stored;
+  } catch {
+    /* stockage indisponible */
+  }
+  if (typeof navigator === "undefined") return DEFAULT_LOCALE;
+  const wanted = navigator.languages?.length ? navigator.languages : [navigator.language];
+  for (const tag of wanted) {
+    const lang = tag?.toLowerCase().split("-")[0];
+    if (isLocale(lang)) return lang;
+  }
+  return DEFAULT_LOCALE;
 }
 
 function applyVars(template: string, vars?: MessageVars): string {

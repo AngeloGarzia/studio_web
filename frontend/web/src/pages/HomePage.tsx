@@ -4,6 +4,7 @@ import type { DateClickArg } from "@fullcalendar/interaction";
 
 import { CatalogSearchBar } from "../components/CatalogSearchBar";
 import type { PublicCalendarHandle } from "../components/PublicCalendar";
+import { handleDayKey } from "../lib/calendarKeys";
 import { PublicReviews } from "../components/PublicReviews";
 import { PeekCarousel } from "../components/PeekCarousel";
 import { RingCarousel } from "../components/RingCarousel";
@@ -288,6 +289,7 @@ export function HomePage() {
   const [capacityOverflowRequested, setCapacityOverflowRequested] = React.useState(false);
   const [listingReportReason, setListingReportReason] = React.useState("");
   const [listingReportNotice, setListingReportNotice] = React.useState<string | null>(null);
+  const [monthlyLoaded, setMonthlyLoaded] = React.useState(false);
   const [monthlyCatalog, setMonthlyCatalog] = React.useState<typeof catalog>([]);
   const [lodgingFacts, setLodgingFacts] = React.useState<CardFacts & {
     name: string;
@@ -350,8 +352,8 @@ export function HomePage() {
     if ([...searchParams.keys()].length > 0) return;
     const stored = readCatalogSearchPreferringUrl(searchParams);
     if (!hasCatalogSearch(stored)) return;
-    navigate(`/${catalogSearchQuery(stored)}`, { replace: true });
-  }, [slug, searchParams, navigate]);
+    navigate(`/${catalogSearchQuery(stored)}${location.hash}`, { replace: true });
+  }, [slug, searchParams, navigate, location.hash]);
 
   React.useEffect(() => {
     if (state.status === "loading") return;
@@ -458,7 +460,7 @@ export function HomePage() {
     if (!node) return;
     const timer = window.setTimeout(() => node.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     return () => window.clearTimeout(timer);
-  }, [location.hash, visitId, catalog.length, monthlyCatalog.length]);
+  }, [location.hash, visitId, catalog.length, monthlyCatalog.length, monthlyLoaded]);
 
   React.useEffect(() => {
     if (slug || visitId !== null) return;
@@ -484,7 +486,8 @@ export function HomePage() {
     void api
       .publicMonthlyEstablishments()
       .then((rows) => setMonthlyCatalog(rows))
-      .catch(() => setMonthlyCatalog([]));
+      .catch(() => setMonthlyCatalog([]))
+      .finally(() => setMonthlyLoaded(true));
   }, [slug, visitId]);
 
   const chooseLodging = (id: string) => {
@@ -728,7 +731,7 @@ export function HomePage() {
   /** Un seul mode de sélection : 1er clic = arrivée, 2e clic = départ (toutes largeurs ; pas de glisser). */
   const [clickStart, setClickStart] = React.useState<string | null>(null); // YYYY-MM-DD (calendrier local FC)
   const [calNotice, setCalNotice] = React.useState<{ kind: "error" | "info"; key: MessageKey } | null>(null);
-  const onDateClick = (arg: DateClickArg) => {
+  const onDateClick = (arg: Pick<DateClickArg, "dateStr" | "date">) => {
     if (!arg.dateStr) return;
     setOk(null);
     setError(null);
@@ -1243,6 +1246,13 @@ export function HomePage() {
                 ))}
               </div>
             </section>
+          ) : monthlyLoaded && location.hash === "#sdg-monthly-title" ? (
+            <section className="mt-10" aria-labelledby="sdg-monthly-title">
+              <h2 id="sdg-monthly-title" className="sdg-catalog-heading">
+                {t("home.monthlyTitle")}
+              </h2>
+              <p className="mt-2 text-sm text-slate-600">{t("home.monthlyEmpty")}</p>
+            </section>
           ) : null}
           {catalog.length === 0 && !catalogError ? (
             <div className="mt-6">
@@ -1384,8 +1394,8 @@ export function HomePage() {
             />
             {typeof visitId === "string" ? (
               <div className="mt-3">
-                <label className="sdg-label">{t("lodging.report")}</label>
-                <textarea
+                <label htmlFor="f-homepage-1397" className="sdg-label">{t("lodging.report")}</label>
+                <textarea id="f-homepage-1397"
                   className="sdg-input mt-1"
                   value={listingReportReason}
                   onChange={(e) => setListingReportReason(e.target.value)}
@@ -1534,6 +1544,7 @@ export function HomePage() {
             multiMonthMaxColumns={wide ? 2 : 1}
             multiMonthMinWidth={320}
             locale={locale}
+            buttonHints={{ prev: t("cal.prev"), next: t("cal.next") }}
             headerToolbar={{
               start: "title",
               center: "",
@@ -1605,7 +1616,24 @@ export function HomePage() {
               const showDeparture = departureYmd ? cellMatchesLabelYmd(arg, departureYmd) : false;
               const strikeDeparturePrice = showDeparture && typeof priceCents === "number";
               return (
-                <div className="flex min-h-[40px] w-full flex-col items-end gap-0.5">
+                <div
+                  className="sdg-cal-day flex min-h-[40px] w-full flex-col items-end gap-0.5"
+                  role="button"
+                  tabIndex={0}
+                  data-cal-day={cellYmd}
+                  aria-label={[
+                    arg.date.toLocaleDateString(locale === "en" ? "en-GB" : "fr-FR", { dateStyle: "full" }),
+                    typeof priceCents === "number" ? `${centsAsEuroStr(priceCents)} €` : isCheckoutBoundary ? "" : t("cal.dayUnavailable"),
+                    isCheckoutBoundary ? t("lodging.checkoutOk") : "",
+                    showNoArrivalIcon ? t("lodging.noArrivalDay") : "",
+                    showNoDepartureIcon ? t("lodging.noDepartureDay") : "",
+                    showArrival ? t("lodging.arrivalMark") : "",
+                    showDeparture ? t("lodging.departureMark") : ""
+                  ].filter(Boolean).join(", ")}
+                  onKeyDown={(e) => {
+                    if (handleDayKey(e, e.currentTarget)) onDateClick({ dateStr: cellYmd, date: arg.date });
+                  }}
+                >
                   <div className="flex w-full items-start justify-between gap-1">
                     <div className="text-xs font-extrabold text-slate-900">{arg.dayNumberText}</div>
                     {(showNoArrivalIcon || showNoDepartureIcon) && (
@@ -1860,16 +1888,16 @@ export function HomePage() {
                 {state.status !== "authed" && (
                   <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
                     <div>
-                      <label className="sdg-label">{t("booking.name")}</label>
-                      <input className="sdg-input" value={guestName} onChange={(e) => setGuestName(e.target.value)} />
+                      <label htmlFor="f-homepage-1891" className="sdg-label">{t("booking.name")}</label>
+                      <input id="f-homepage-1891" className="sdg-input" value={guestName} onChange={(e) => setGuestName(e.target.value)} />
                     </div>
                     <div>
-                      <label className="sdg-label">{t("booking.email")}</label>
-                      <input className="sdg-input" value={guestEmail} onChange={(e) => setGuestEmail(e.target.value)} type="email" />
+                      <label htmlFor="f-homepage-1895" className="sdg-label">{t("booking.email")}</label>
+                      <input id="f-homepage-1895" className="sdg-input" value={guestEmail} onChange={(e) => setGuestEmail(e.target.value)} type="email" />
                     </div>
                     <div>
-                      <label className="sdg-label">{t("booking.phone")}</label>
-                      <input className="sdg-input" value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} />
+                      <label htmlFor="f-homepage-1899" className="sdg-label">{t("booking.phone")}</label>
+                      <input id="f-homepage-1899" className="sdg-input" value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} />
                     </div>
                     {awaitingCode ? (
                       <div className="md:col-span-3">
@@ -1883,8 +1911,8 @@ export function HomePage() {
                 )}
                 <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div>
-                    <label className="sdg-label">{t("booking.guestCount")}</label>
-                    <input className="sdg-input" type="number" min={1} max={capacityOverflowRequested ? 30 : (lodgingFacts?.maxGuests ?? 30)} inputMode="numeric" value={guestCount} onChange={(e) => setGuestCount(e.target.value)} />
+                    <label htmlFor="f-homepage-1914" className="sdg-label">{t("booking.guestCount")}</label>
+                    <input id="f-homepage-1914" className="sdg-input" type="number" min={1} max={capacityOverflowRequested ? 30 : (lodgingFacts?.maxGuests ?? 30)} inputMode="numeric" value={guestCount} onChange={(e) => setGuestCount(e.target.value)} />
                   </div>
                   <label className="flex items-center gap-2 text-sm text-slate-700">
                     <input
@@ -1897,12 +1925,12 @@ export function HomePage() {
                 </div>
                 <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div>
-                    <label className="sdg-label">{t("booking.message")}</label>
-                    <textarea className="sdg-input min-h-[100px]" value={notes} onChange={(e) => setNotes(e.target.value)} />
+                    <label htmlFor="f-homepage-1928" className="sdg-label">{t("booking.message")}</label>
+                    <textarea id="f-homepage-1928" className="sdg-input min-h-[100px]" value={notes} onChange={(e) => setNotes(e.target.value)} />
                   </div>
                   <div>
-                    <label className="sdg-label">{t("booking.equipment")}</label>
-                    <textarea className="sdg-input min-h-[100px]" value={equipment} onChange={(e) => setEquipment(e.target.value)} />
+                    <label htmlFor="f-homepage-1932" className="sdg-label">{t("booking.equipment")}</label>
+                    <textarea id="f-homepage-1932" className="sdg-input min-h-[100px]" value={equipment} onChange={(e) => setEquipment(e.target.value)} />
                   </div>
                 </div>
                 {error && (

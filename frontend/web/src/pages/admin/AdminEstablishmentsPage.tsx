@@ -961,8 +961,8 @@ function MonthlyTenants({
       </ul>
       <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-4">
         <input className="sdg-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du locataire" />
-        <input className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail" type="email" />
-        <input className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Téléphone" />
+        <input className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="E-mail" placeholder="E-mail" type="email" />
+        <input className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} aria-label="Téléphone" placeholder="Téléphone" />
         <button type="button" className="sdg-btn-primary" disabled={busy} onClick={() => void add()}>
           Ajouter
         </button>
@@ -1187,10 +1187,10 @@ function OwnerDirectory({
         {owners.length === 0 ? <li className="text-sm text-slate-600">Aucun propriétaire.</li> : null}
       </ul>
       <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-5">
-        <input className="sdg-input" value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="Prénom" />
-        <input className="sdg-input" value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Nom" />
-        <input className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail" type="email" />
-        <input className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Téléphone" />
+        <input className="sdg-input" value={firstName} onChange={(e) => setFirstName(e.target.value)} aria-label="Prénom" placeholder="Prénom" />
+        <input className="sdg-input" value={lastName} onChange={(e) => setLastName(e.target.value)} aria-label="Nom" placeholder="Nom" />
+        <input className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="E-mail" placeholder="E-mail" type="email" />
+        <input className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} aria-label="Téléphone" placeholder="Téléphone" />
         <button type="button" className="sdg-btn-primary" disabled={busy} onClick={() => void add()}>
           Ajouter
         </button>

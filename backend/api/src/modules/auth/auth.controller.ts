@@ -1,5 +1,5 @@
 import type { Response } from "express";
-import { clearAuthCookie, setAuthCookie, type AuthedRequest } from "../../middleware/auth.js";
+import { clearAuthCookie, getTokenFromReq, setAuthCookie, type AuthedRequest } from "../../middleware/auth.js";
 import { asyncHandler } from "../../shared/http.js";
 import { ForgotPasswordBodySchema, LoginBodySchema, RegisterBodySchema, SetupPasswordBodySchema } from "./auth.dto.js";
 import type { AuthService } from "./auth.service.js";
@@ -16,7 +16,8 @@ export class AuthController {
     return res.json(result.user);
   });
 
-  logout = asyncHandler(async (_req, res) => {
+  logout = asyncHandler(async (req, res) => {
+    await this.auth.logout(getTokenFromReq(req));
     clearAuthCookie(res);
     return res.json({ ok: true });
   });

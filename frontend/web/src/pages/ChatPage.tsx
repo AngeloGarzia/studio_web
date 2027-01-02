@@ -212,10 +212,10 @@ export function ChatPage() {
                   <div key={m.id} className={`mb-2 flex ${mine ? "justify-end" : "justify-start"}`}>
                     <div
                       className={`max-w-[min(520px,85vw)] rounded-2xl px-3 py-2 text-sm shadow-sm ${
-                        mine ? "bg-water-600 text-white" : "bg-white text-slate-900"
+                        mine ? "bg-water-700 text-white" : "bg-white text-slate-900"
                       }`}
                     >
-                      <div className={`text-[12px] font-semibold ${mine ? "text-white/80" : "text-slate-500"}`}>
+                      <div className={`text-[12px] font-semibold ${mine ? "text-white" : "text-slate-500"}`}>
                         {new Date(m.createdAt).toLocaleString(dateLocale)}
                       </div>
                       <div className="mt-1 whitespace-pre-wrap">{m.body}</div>
@@ -231,6 +231,7 @@ export function ChatPage() {
                 className="sdg-input"
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
+                aria-label={managerView ? "Écrire un message" : t("chat.placeholder")}
                 placeholder={managerView ? "Écrire un message…" : t("chat.placeholder")}
               />
               <button className="sdg-btn-primary sm:w-32" onClick={() => void send()}>

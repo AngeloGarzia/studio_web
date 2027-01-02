@@ -1,4 +1,5 @@
 import React from "react";
+import { handleDayKey } from "../../lib/calendarKeys";
 import { bookingActions, bookingStatusUi, effectiveStatus } from "../../lib/bookingStatus";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
@@ -749,7 +750,7 @@ export function AdminCalendarPage() {
     }
   };
 
-  const onPeriodDayToggle = (arg: DateClickArg) => {
+  const onPeriodDayToggle = (arg: Pick<DateClickArg, "dateStr" | "date"> & { jsEvent?: MouseEvent }) => {
     const api = calRef.current?.getApi();
     if (Date.now() < suppressDateClickUntilRef.current) {
       try {
@@ -1239,24 +1240,24 @@ export function AdminCalendarPage() {
 
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="md:col-span-3">
-            <label className="sdg-label">Période du (1re nuit)</label>
-            <DateField className="sdg-input" value={spValidFrom} onChange={setSpValidFrom} />
+            <label htmlFor="f-admincalendarpage-1243" className="sdg-label">Période du (1re nuit)</label>
+            <DateField id="f-admincalendarpage-1243" className="sdg-input" value={spValidFrom} onChange={setSpValidFrom} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Au (dernière nuit incluse)</label>
-            <DateField className="sdg-input" value={spValidTo} onChange={setSpValidTo} />
+            <label htmlFor="f-admincalendarpage-1247" className="sdg-label">Au (dernière nuit incluse)</label>
+            <DateField id="f-admincalendarpage-1247" className="sdg-input" value={spValidTo} onChange={setSpValidTo} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Nuits min.</label>
-            <input className="sdg-input" value={spMinNights} onChange={(e) => setSpMinNights(e.target.value)} inputMode="numeric" />
+            <label htmlFor="f-admincalendarpage-1251" className="sdg-label">Nuits min.</label>
+            <input id="f-admincalendarpage-1251" className="sdg-input" value={spMinNights} onChange={(e) => setSpMinNights(e.target.value)} inputMode="numeric" />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Réduction %</label>
-            <input className="sdg-input" value={spPromoPct} onChange={(e) => setSpPromoPct(e.target.value)} inputMode="numeric" />
+            <label htmlFor="f-admincalendarpage-1255" className="sdg-label">Réduction %</label>
+            <input id="f-admincalendarpage-1255" className="sdg-input" value={spPromoPct} onChange={(e) => setSpPromoPct(e.target.value)} inputMode="numeric" />
           </div>
           <div className="md:col-span-8">
-            <label className="sdg-label">Libellé (optionnel)</label>
-            <input className="sdg-input" value={spLabel} onChange={(e) => setSpLabel(e.target.value)} placeholder="Ex. Été curistes — long séjour" />
+            <label htmlFor="f-admincalendarpage-1259" className="sdg-label">Libellé (optionnel)</label>
+            <input id="f-admincalendarpage-1259" className="sdg-input" value={spLabel} onChange={(e) => setSpLabel(e.target.value)} placeholder="Ex. Été curistes — long séjour" />
           </div>
           <label className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white/60 p-3 md:col-span-4 md:self-end">
             <input className="mt-1 h-4 w-4 accent-water-600" type="checkbox" checked={spActive} onChange={(e) => setSpActive(e.target.checked)} />
@@ -1338,7 +1339,17 @@ export function AdminCalendarPage() {
         <div className="text-sm text-slate-600">
           Prix / promo / arrivée-départ : un enregistrement par groupe de jours consécutifs. Blocage / déblocage : même principe.
         </div>
-        <div className="mt-3">
+        <p className="mt-3 text-xs text-slate-600">Au clavier : Espace pour sélectionner un jour, Entrée pour l’ouvrir, flèches pour vous déplacer.</p>
+        <div
+          className="mt-3"
+          onKeyDown={(e) => {
+            const el = e.target as HTMLElement;
+            const ymd = el.dataset?.calDay;
+            if (!ymd || !handleDayKey(e, el)) return;
+            if (e.key === "Enter") openDayModal(ymd);
+            else onPeriodDayToggle({ dateStr: ymd, date: new Date(`${ymd}T00:00:00`) });
+          }}
+        >
           <FullCalendar
             ref={calRef}
             plugins={[dayGridPlugin, interactionPlugin, multiMonthPlugin]}
@@ -1388,6 +1399,11 @@ export function AdminCalendarPage() {
               const el = arg.el as ElAug | undefined | null;
               if (!el) return;
               const cellYmd = fcCellYmd(arg);
+              if (!arg.isDisabled) {
+                el.tabIndex = 0;
+                el.dataset.calDay = cellYmd;
+                el.classList.add("sdg-cal-day");
+              }
               const handler: EventListener = (e: Event) => {
                 const ev = e as MouseEvent;
                 ev.preventDefault();
@@ -1528,16 +1544,16 @@ export function AdminCalendarPage() {
           <>
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
               <div className="md:col-span-3">
-                <label className="sdg-label">Prix / nuit (€)</label>
-                <input className="sdg-input" value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
+                <label htmlFor="f-admincalendarpage-1547" className="sdg-label">Prix / nuit (€)</label>
+                <input id="f-admincalendarpage-1547" className="sdg-input" value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
               </div>
               <div className="md:col-span-3">
-                <label className="sdg-label">Promo % (optionnel)</label>
-                <input className="sdg-input" value={promoPercent} onChange={(e) => setPromoPercent(e.target.value)} inputMode="numeric" />
+                <label htmlFor="f-admincalendarpage-1551" className="sdg-label">Promo % (optionnel)</label>
+                <input id="f-admincalendarpage-1551" className="sdg-input" value={promoPercent} onChange={(e) => setPromoPercent(e.target.value)} inputMode="numeric" />
               </div>
               <div className="md:col-span-6">
-                <label className="sdg-label">Libellé promo (optionnel)</label>
-                <input className="sdg-input" value={promoLabel} onChange={(e) => setPromoLabel(e.target.value)} placeholder="Ex: -10% curistes" />
+                <label htmlFor="f-admincalendarpage-1555" className="sdg-label">Libellé promo (optionnel)</label>
+                <input id="f-admincalendarpage-1555" className="sdg-input" value={promoLabel} onChange={(e) => setPromoLabel(e.target.value)} placeholder="Ex: -10% curistes" />
               </div>
             </div>
 
@@ -1559,8 +1575,8 @@ export function AdminCalendarPage() {
             </div>
 
             <div className="mt-4">
-              <label className="sdg-label">Raison du blocage (optionnel)</label>
-              <input className="sdg-input" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder="Ex: travaux, maintenance..." />
+              <label htmlFor="f-admincalendarpage-1578" className="sdg-label">Raison du blocage (optionnel)</label>
+              <input id="f-admincalendarpage-1578" className="sdg-input" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder="Ex: travaux, maintenance..." />
             </div>
 
             <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
@@ -1617,16 +1633,16 @@ export function AdminCalendarPage() {
 
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
               <div className="md:col-span-3">
-                <label className="sdg-label">Prix / nuit (€)</label>
-                <input className="sdg-input" value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
+                <label htmlFor="f-admincalendarpage-1636" className="sdg-label">Prix / nuit (€)</label>
+                <input id="f-admincalendarpage-1636" className="sdg-input" value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
               </div>
               <div className="md:col-span-3">
-                <label className="sdg-label">Promo %</label>
-                <input className="sdg-input" value={promoPercent} onChange={(e) => setPromoPercent(e.target.value)} inputMode="numeric" />
+                <label htmlFor="f-admincalendarpage-1640" className="sdg-label">Promo %</label>
+                <input id="f-admincalendarpage-1640" className="sdg-input" value={promoPercent} onChange={(e) => setPromoPercent(e.target.value)} inputMode="numeric" />
               </div>
               <div className="md:col-span-6">
-                <label className="sdg-label">Libellé promo</label>
-                <input className="sdg-input" value={promoLabel} onChange={(e) => setPromoLabel(e.target.value)} />
+                <label htmlFor="f-admincalendarpage-1644" className="sdg-label">Libellé promo</label>
+                <input id="f-admincalendarpage-1644" className="sdg-input" value={promoLabel} onChange={(e) => setPromoLabel(e.target.value)} />
               </div>
             </div>
 
@@ -1648,14 +1664,14 @@ export function AdminCalendarPage() {
             </div>
 
             <div className="mt-4">
-              <label className="sdg-label">Blocage (optionnel)</label>
+              <label htmlFor="f-admincalendarpage-1667" className="sdg-label">Blocage (optionnel)</label>
               {dayWho && !dayBlocked ? (
                 <p className="text-sm font-semibold text-slate-700">
                   Ce jour a une réservation demandée ou confirmée. Le blocage n’est pas disponible ici : passe par les réservations.
                 </p>
               ) : (
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <input className="sdg-input sm:max-w-[420px]" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder="Raison (si blocage)" />
+                  <input id="f-admincalendarpage-1667" className="sdg-input sm:max-w-[420px]" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder="Raison (si blocage)" />
                   <button className={dayBlocked ? "sdg-btn-soft" : "sdg-btn-danger"} onClick={() => void toggleDayBlock()}>
                     {dayBlocked ? "Débloquer ce jour" : "Bloquer ce jour"}
                   </button>

@@ -40,18 +40,18 @@ export function RegisterPage() {
         ) : (
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <div>
-            <label className="sdg-label">{t("register.name")}</label>
-            <input className="sdg-input" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
+            <label htmlFor="f-registerpage-43" className="sdg-label">{t("register.name")}</label>
+            <input id="f-registerpage-43" className="sdg-input" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
           </div>
 
           <div>
-            <label className="sdg-label">{t("register.phone")}</label>
-            <input className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <label htmlFor="f-registerpage-48" className="sdg-label">{t("register.phone")}</label>
+            <input id="f-registerpage-48" className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
 
           <div>
-            <label className="sdg-label">{t("login.email")}</label>
-            <input className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} type="email" required />
+            <label htmlFor="f-registerpage-53" className="sdg-label">{t("login.email")}</label>
+            <input id="f-registerpage-53" className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} type="email" required />
           </div>
 
           {error && <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div>}

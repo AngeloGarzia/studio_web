@@ -63,7 +63,7 @@ export function LoginPage() {
         location.state && typeof location.state === "object" && "next" in location.state
           ? String((location.state as { next?: unknown }).next ?? "")
           : "";
-      nav(next.startsWith("/") ? next : "/");
+      nav(/^\/(?![/\\])/.test(next) ? next : "/", { replace: true });
     } catch (err: unknown) {
       setPassword("");
       const code = readApiError(err).code;
@@ -107,8 +107,8 @@ export function LoginPage() {
       <div className="sdg-card mx-auto mt-6 max-w-md p-5">
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
           <div>
-            <label className="sdg-label">{t("login.email")}</label>
-            <input
+            <label htmlFor="f-loginpage-110" className="sdg-label">{t("login.email")}</label>
+            <input id="f-loginpage-110"
               className="sdg-input"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -120,7 +120,7 @@ export function LoginPage() {
 
           <div>
             <div className="flex items-center justify-between gap-3">
-              <label className="sdg-label mb-0">{t("login.password")}</label>
+              <label htmlFor="login-password" className="sdg-label mb-0">{t("login.password")}</label>
               <button
                 type="button"
                 className="text-sm font-semibold text-water-800 underline-offset-2 hover:underline"
@@ -135,6 +135,7 @@ export function LoginPage() {
               </button>
             </div>
             <input
+              id="login-password"
               className="sdg-input mt-1"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -185,8 +186,8 @@ export function LoginPage() {
             <p className="mt-1 text-sm text-slate-600">{t("login.forgotHelp")}</p>
             <form onSubmit={(e) => void submitForgot(e)} className="mt-4 space-y-4">
               <div>
-                <label className="sdg-label">{t("login.email")}</label>
-                <input
+                <label htmlFor="f-loginpage-189" className="sdg-label">{t("login.email")}</label>
+                <input id="f-loginpage-189"
                   className="sdg-input"
                   type="email"
                   required

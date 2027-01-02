@@ -727,3 +727,11 @@ model EmailProof {
 
   @@index([windowStart])
 }
+
+/** Jeton de session révoqué à la déconnexion, gardé jusqu’à son expiration. */
+model RevokedSession {
+  tokenHash String   @id
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}

@@ -96,12 +96,12 @@ export function AdminPortfolioPage() {
         <div className="text-sm font-extrabold tracking-tight text-slate-900">Ajouter un média</div>
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="md:col-span-5">
-            <label className="sdg-label">Titre</label>
-            <input className="sdg-input" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <label htmlFor="f-adminportfoliopage-99" className="sdg-label">Titre</label>
+            <input id="f-adminportfoliopage-99" className="sdg-input" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
           <div className="md:col-span-3">
-            <label className="sdg-label">Type</label>
-            <select
+            <label htmlFor="f-adminportfoliopage-103" className="sdg-label">Type</label>
+            <select id="f-adminportfoliopage-103"
               className="sdg-input"
               value={type}
               onChange={(e) => setType(e.target.value === "video" ? "video" : "image")}
@@ -111,8 +111,8 @@ export function AdminPortfolioPage() {
             </select>
           </div>
           <div className="md:col-span-4">
-            <label className="sdg-label">Fichier</label>
-            <input
+            <label htmlFor="f-adminportfoliopage-114" className="sdg-label">Fichier</label>
+            <input id="f-adminportfoliopage-114"
               className="sdg-input p-2"
               type="file"
               accept={type === "video" ? "video/*" : "image/*"}
