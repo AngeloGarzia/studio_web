@@ -7,6 +7,8 @@ import { asyncHandler, routeParam } from "../../shared/http.js";
 import {
   AdminCreateBookingBodySchema,
   AdminUpdateBookingBodySchema,
+  ClientInvitationDecisionSchema,
+  ClientInvitationDetailsSchema,
   CreateBookingBodySchema,
   DecisionDetailsSchema,
   PriceProposalBodySchema,
@@ -49,6 +51,22 @@ export class BookingController {
 
   adminClients = asyncHandler(async (req: AuthedRequest, res) => {
     return res.json(await this.bookings.listClients(req.auth!.role));
+  });
+
+  adminClientInvitations = asyncHandler(async (_req: AuthedRequest, res) => {
+    return res.json(await this.bookings.listClientInvitations());
+  });
+
+  invitationDetails = asyncHandler(async (req, res) => {
+    const body = ClientInvitationDetailsSchema.parse(req.body);
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await this.bookings.clientInvitationDetails(routeParam(req, "id"), body.token));
+  });
+
+  invitationDecision = asyncHandler(async (req, res) => {
+    const body = ClientInvitationDecisionSchema.parse(req.body);
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await this.bookings.decideClientInvitation(routeParam(req, "id"), body.token, body.accept, body));
   });
 
   adminCreate = asyncHandler(async (req: AuthedRequest, res) => {

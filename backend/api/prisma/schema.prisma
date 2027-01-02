@@ -26,6 +26,13 @@ enum BookingStatus {
   EXPIRED
 }
 
+enum ClientInvitationStatus {
+  PENDING_ACCEPTANCE
+  ACCEPTED
+  REFUSED
+  EXPIRED
+}
+
 enum PublicationStatus {
   DRAFT
   PENDING_REVIEW
@@ -193,6 +200,7 @@ model Establishment {
   activeFor          User[]                 @relation("UserActiveEstablishment")
   settings           SiteSettings?
   bookings           Booking[]
+  clientInvitations  ClientInvitation[]
   icalFeeds          IcalFeed[]
   icalExport         IcalExport?
   ancillaryFees      AncillaryFee[]
@@ -443,6 +451,38 @@ model Booking {
 
   @@index([userId, createdAt])
   @@index([status, respondBy])
+}
+
+/// Invitation d’un client par un propriétaire ou gestionnaire (D3) : aucune
+/// réservation ni aucun compte ne sont créés avant l’acceptation explicite du
+/// titulaire de l’adresse. Les dates ne sont pas bloquées pendant l’attente
+/// (PENDING non bloquante, R7 : seules les confirmées bloquent).
+model ClientInvitation {
+  id          String                 @id @default(cuid())
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  status      ClientInvitationStatus @default(PENDING_ACCEPTANCE)
+  email       String
+  /// Boîte canonique hachée, pour le plafond d’envoi seulement.
+  mailboxKey  String
+  firstName   String
+  lastName    String
+  phone       String
+  residenceAddress String?
+  startDate   DateTime
+  endDate     DateTime
+  notes       String?
+  platform    String?
+  tokenHash   String?
+  expiresAt   DateTime
+  decidedAt   DateTime?
+  bookingId   String?
+  mailSentAt  DateTime?
+  establishmentId String
+  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+
+  @@index([establishmentId, status, createdAt])
+  @@index([mailboxKey, createdAt])
 }
 
 /** Frais annexes configurables par l’admin (ajoutés à chaque demande de réservation). */

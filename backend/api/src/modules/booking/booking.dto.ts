@@ -152,3 +152,12 @@ export const SendQuittanceBodySchema = z
     path: ["periodTo"]
   });
 export type SendQuittanceBody = z.infer<typeof SendQuittanceBodySchema>;
+
+export const ClientInvitationDetailsSchema = z.object({ token: z.string().trim().min(16).max(200) });
+export const ClientInvitationDecisionSchema = z.object({
+  token: z.string().trim().min(16).max(200),
+  accept: z.boolean(),
+  firstName: z.string().trim().min(1).max(80).optional(),
+  lastName: z.string().trim().min(1).max(80).optional(),
+  phone: z.string().trim().min(6).max(40).optional()
+});

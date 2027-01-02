@@ -117,6 +117,19 @@ export type StayCheck = {
   totalCents: number | null;
 };
 export type ExpectedProposal = { priceCents: number | null; startDate: string; endDate: string; depositCents: number | null; ancillaryTotalCents: number };
+export type ClientInvitationDetails = {
+  status: string;
+  lodgingName: string;
+  startDate: string;
+  endDate: string;
+  notes: string | null;
+  platform: string | null;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  expiresAt: string;
+};
+
 export type DecisionDetails = {
   lodgingName?: string;
   startDate: string;
@@ -682,7 +695,12 @@ export const api = {
     lastName?: string;
     clientId?: string;
     client?: { firstName: string; lastName: string; email: string; phone: string };
-  }) => request<{ booking: { id: string }; clientCreated: boolean }>("/admin/bookings", { method: "POST", body: JSON.stringify(payload) }),
+  }) =>
+    request<{
+      booking: { id: string } | null;
+      clientCreated: boolean;
+      invitation?: { id: string; status: string; startDate: string; endDate: string; expiresAt: string };
+    }>("/admin/bookings", { method: "POST", body: JSON.stringify(payload) }),
   adminUploadBookingPlatformImage: async (id: string, file: File) => {
     const res = await fetch(`${API_BASE}${API_PREFIX}/admin/bookings/${id}/platform-image`, {
       method: "PUT",
@@ -875,6 +893,15 @@ export const api = {
   bookingContractUrl: (id: string) => apiUrl(`/bookings/${id}/contract`),
   createReview: (payload: { bookingId: string; rating: number; body: string }) =>
     request<{ id: string; status: string }>("/reviews", { method: "POST", body: JSON.stringify(payload) }),
+  clientInvitationDetails: (id: string, token: string) =>
+    request<ClientInvitationDetails>(`/public/client-invitations/${encodeURIComponent(id)}/details`, { method: "POST", body: JSON.stringify({ token }) }),
+  decideClientInvitation: (id: string, token: string, accept: boolean, confirmed?: { firstName: string; lastName: string; phone: string }) =>
+    request<{ ok: true; status: "ACCEPTED" | "REFUSED"; bookingId?: string }>(`/public/client-invitations/${encodeURIComponent(id)}/decision`, {
+      method: "POST",
+      body: JSON.stringify({ token, accept, ...(accept ? confirmed : {}) })
+    }),
+  adminClientInvitations: () =>
+    request<Array<{ id: string; status: string; email: string; firstName: string; lastName: string; startDate: string; endDate: string; expiresAt: string }>>("/admin/client-invitations"),
   publicDecisionDetails: (id: string, token: string, kind: "price" | "extension") =>
     request<DecisionDetails>(`/public/bookings/${encodeURIComponent(id)}/decision-details`, { method: "POST", body: JSON.stringify({ token, kind }) }),
   decideBookingExtension: (id: string, accept: boolean, expected: ExpectedProposal) =>

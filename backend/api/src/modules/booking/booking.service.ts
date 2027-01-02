@@ -3,7 +3,8 @@ import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { checkImage } from "../../shared/imageCheck.js";
 import { sha256 } from "../../shared/secretBox.js";
 import { consumeEmailCode, issueEmailCode } from "../../shared/emailProof.js";
-import { issueSetupLink } from "../../shared/accountLinks.js";
+import { canonicalMailbox, issueSetupLink } from "../../shared/accountLinks.js";
+import { keyedHash } from "../../shared/secretBox.js";
 import { assertMailQueueRoom, logMailFailure } from "../mail/mailOutbox.js";
 import type { ChatEmitter } from "../../infra/socket.js";
 import { AppError } from "../../shared/http.js";
@@ -587,9 +588,12 @@ export class BookingService {
 
     const residenceProvided = body.residenceAddress !== undefined;
     const residenceAddress = body.residenceAddress?.trim() || null;
-    const resolved = role !== "ADMIN"
-      ? await this.resolveScopedClient(role, body, residenceAddress)
-      : body.clientId
+    // D3 (décision du 2 janvier 2027) : propriétaire et gestionnaire n’attachent
+    // jamais un client directement. Invitation, acceptation explicite du
+    // titulaire, réponse identique que le compte existe ou non. L’admin,
+    // qui voit tout, garde la création directe.
+    if (role !== "ADMIN") return this.createClientInvitation(body, residenceAddress);
+    const resolved = body.clientId
       ? await this.applyClientProfile(body.clientId, {
           residenceAddress: residenceProvided ? residenceAddress : undefined,
           firstName: body.firstName,
@@ -750,19 +754,220 @@ export class BookingService {
     return { ok: true as const };
   }
 
-  /** D2/D3 : hors admin, seuls les clients du logement sont utilisables et leur profil n’est jamais réécrit. */
-  private async resolveScopedClient(role: AppRole, body: AdminCreateBookingBody, residenceAddress: string | null) {
-    const scoped = await this.listClients(role);
+
+  /** Invitation client (D3) : aucun compte lu, aucune réservation créée. */
+  private async createClientInvitation(body: AdminCreateBookingBody, residenceAddress: string | null) {
+    const start = new Date(`${body.startDate}T00:00:00.000Z`);
+    const end = new Date(`${body.endDate}T00:00:00.000Z`);
+    await this.bookings.assertNotArchived();
+    await this.assertRangeAndAvailability(this.bookings, start, end);
+    let client = body.client;
     if (body.clientId) {
-      if (!scoped.some((c) => c.id === body.clientId)) throw new AppError("CLIENT_NOT_FOUND", 404);
-      return { user: await this.requireClient(body.clientId), created: false as const };
+      const scoped = await this.listClients("OWNER");
+      const found = scoped.find((c) => c.id === body.clientId);
+      if (!found) throw new AppError("CLIENT_NOT_FOUND", 404);
+      client = {
+        firstName: found.firstName?.trim() || found.profileName?.trim() || "Client",
+        lastName: found.lastName?.trim() || "",
+        email: found.email,
+        phone: found.phone?.trim() || "000000"
+      };
     }
-    const existing = await this.bookings.findUserByEmailInsensitive(normalizeEmail(body.client!.email));
-    if (existing && !existing.selfRegistered) {
-      if (!scoped.some((c) => c.id === existing.id)) throw new AppError("CLIENT_UNAVAILABLE", 409, "Impossible d’enregistrer ce client. Contactez l’administrateur.");
-      return { user: existing, created: false as const };
+    const email = normalizeEmail(client!.email);
+    const mailboxKey = keyedHash("client-invitation", canonicalMailbox(email));
+    const token = makeSetupToken();
+    const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    const invitation = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${mailboxKey}))`;
+      const sentLastHour = await tx.clientInvitation.count({
+        where: { mailboxKey, mailSentAt: { gte: new Date(Date.now() - 60 * 60 * 1000) } }
+      });
+      return tx.clientInvitation.create({
+        data: {
+          establishmentId: currentEstablishmentId(),
+          email,
+          mailboxKey,
+          firstName: client!.firstName.trim(),
+          lastName: client!.lastName.trim(),
+          phone: client!.phone.trim(),
+          residenceAddress,
+          startDate: start,
+          endDate: end,
+          notes: body.notes,
+          platform: body.platform ?? null,
+          tokenHash: token.hash,
+          expiresAt,
+          mailSentAt: sentLastHour < 3 ? new Date() : null
+        }
+      });
+    });
+    if (invitation.mailSentAt) {
+      const url = `${getPrimaryAppOrigin()}/invitation-client?invitation=${encodeURIComponent(invitation.id)}&token=${encodeURIComponent(token.token)}`;
+      this.mail.notifyNotice({
+        to: email,
+        subject: "Invitation à confirmer votre réservation / Invitation to confirm your booking",
+        text:
+          `Bonjour,\n\nUn propriétaire vous invite à confirmer une réservation du ${body.startDate} au ${body.endDate}. ` +
+          `Rien n’est réservé et aucun compte n’est créé sans votre acceptation explicite. ` +
+          `Vous pouvez accepter ou refuser ici : ${url}\n` +
+          `Ce lien expire dans 72 heures. Les dates ne sont pas bloquées pendant l’attente.\n\n` +
+          `Hello,\n\nAn owner invites you to confirm a booking from ${body.startDate} to ${body.endDate}. ` +
+          `Nothing is booked and no account is created without your explicit acceptance. ` +
+          `You can accept or decline here: ${url}\nThis link expires in 72 hours. Dates are not held while you decide.`,
+        event: `client-invitation:${invitation.id}`
+      });
     }
-    return this.findOrCreateClient({ ...body.client!, residenceAddress });
+    return {
+      ok: true as const,
+      booking: null,
+      clientCreated: false as const,
+      invitation: {
+        id: invitation.id,
+        status: "PENDING_ACCEPTANCE" as const,
+        startDate: body.startDate,
+        endDate: body.endDate,
+        expiresAt: expiresAt.toISOString()
+      }
+    };
+  }
+
+  async listClientInvitations() {
+    const now = new Date();
+    await prisma.clientInvitation.updateMany({
+      where: { establishmentId: currentEstablishmentId(), status: "PENDING_ACCEPTANCE", expiresAt: { lte: now } },
+      data: { status: "EXPIRED", tokenHash: null, decidedAt: now }
+    });
+    const rows = await prisma.clientInvitation.findMany({
+      where: { establishmentId: currentEstablishmentId() },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      select: { id: true, status: true, email: true, firstName: true, lastName: true, startDate: true, endDate: true, expiresAt: true, createdAt: true, bookingId: true }
+    });
+    return rows.map((r) => ({ ...r, startDate: utcYmd(r.startDate), endDate: utcYmd(r.endDate) }));
+  }
+
+  private async loadInvitation(id: string, token: string) {
+    const inv = await prisma.clientInvitation.findUnique({ where: { id }, include: { establishment: { select: { name: true } } } });
+    if (!inv || !inv.tokenHash || inv.tokenHash !== hashSetupToken(token)) throw new AppError("FORBIDDEN", 403);
+    if (inv.status === "PENDING_ACCEPTANCE" && inv.expiresAt.getTime() <= Date.now()) {
+      await prisma.clientInvitation.updateMany({
+        where: { id, status: "PENDING_ACCEPTANCE" },
+        data: { status: "EXPIRED", tokenHash: null, decidedAt: new Date() }
+      });
+      throw new AppError("INVITATION_EXPIRED", 410);
+    }
+    if (inv.status !== "PENDING_ACCEPTANCE") throw new AppError("FORBIDDEN", 403);
+    return inv;
+  }
+
+  async clientInvitationDetails(id: string, token: string) {
+    const inv = await this.loadInvitation(id, token);
+    return {
+      status: inv.status,
+      lodgingName: inv.establishment.name,
+      startDate: utcYmd(inv.startDate),
+      endDate: utcYmd(inv.endDate),
+      notes: inv.notes,
+      platform: inv.platform,
+      firstName: inv.firstName,
+      lastName: inv.lastName,
+      phone: inv.phone,
+      expiresAt: inv.expiresAt.toISOString()
+    };
+  }
+
+  async decideClientInvitation(id: string, token: string, accept: boolean, confirmed?: { firstName?: string; lastName?: string; phone?: string }) {
+    const inv = await this.loadInvitation(id, token);
+    if (!accept) {
+      const done = await prisma.clientInvitation.updateMany({
+        where: { id, status: "PENDING_ACCEPTANCE", tokenHash: hashSetupToken(token) },
+        data: { status: "REFUSED", tokenHash: null, decidedAt: new Date() }
+      });
+      if (!done.count) throw new AppError("FORBIDDEN", 403);
+      return { ok: true as const, status: "REFUSED" as const };
+    }
+    return runWithEstablishment(inv.establishmentId, async () => {
+      await this.bookings.assertNotArchived();
+      // Réclamation atomique du jeton : usage unique, même en concurrence.
+      const claimed = await prisma.clientInvitation.updateMany({
+        where: { id, status: "PENDING_ACCEPTANCE", tokenHash: hashSetupToken(token), expiresAt: { gt: new Date() } },
+        data: { status: "ACCEPTED", tokenHash: null, decidedAt: new Date() }
+      });
+      if (!claimed.count) throw new AppError("FORBIDDEN", 403);
+      try {
+        // Disponibilité d’abord : si les dates sont prises, aucun compte n’est créé.
+        await this.assertRangeAndAvailability(this.bookings, inv.startDate, inv.endDate);
+        const existing = await this.bookings.findUserByEmailInsensitive(inv.email);
+        if (existing && (existing.role !== "CLIENT" || existing.blockedAt)) {
+          throw new AppError("INVITATION_UNAVAILABLE", 409);
+        }
+        let user = existing;
+        if (!user) {
+          const firstName = confirmed?.firstName?.trim() || inv.firstName;
+          const lastName = confirmed?.lastName?.trim() || inv.lastName;
+          user = await this.bookings.createUser({
+            email: inv.email,
+            passwordHash: await hashRandomGuestPassword(),
+            profileName: [firstName, lastName].filter(Boolean).join(" "),
+            firstName,
+            lastName,
+            phone: confirmed?.phone?.trim() || inv.phone,
+            isGuest: true,
+            residenceAddress: inv.residenceAddress
+          });
+        } else if (user.selfRegistered && user.isGuest && (confirmed?.firstName || confirmed?.lastName || confirmed?.phone)) {
+          // Coordonnées confirmées par le titulaire lui-même, jamais par un tiers.
+          const firstName = confirmed.firstName?.trim() || user.firstName || inv.firstName;
+          const lastName = confirmed.lastName?.trim() || user.lastName || inv.lastName;
+          user = await this.bookings.updateUser(user.id, {
+            firstName, lastName,
+            profileName: [firstName, lastName].filter(Boolean).join(" "),
+            phone: confirmed.phone?.trim() || user.phone,
+            selfRegistered: false
+          });
+        }
+        const feeRows = await this.ancillaryFees.loadActiveOrdered();
+        const { ancillaryTotalCents, ancillarySnapshot } = ancillarySnapshotFromFees(feeRows);
+        const booking = await this.bookings.withLodgingLock(async (bookings) => {
+          await bookings.assertNotArchived();
+          await this.assertRangeAndAvailability(bookings, inv.startDate, inv.endDate);
+          return bookings.createBooking({
+            userId: user!.id,
+            startDate: inv.startDate,
+            endDate: inv.endDate,
+            notes: inv.notes ?? undefined,
+            platform: inv.platform,
+            status: "CONFIRMED",
+            ancillaryTotalCents,
+            ancillarySnapshot
+          });
+        });
+        await prisma.booking.update({ where: { id: booking.id }, data: { everConfirmedAt: new Date() } });
+        await prisma.clientInvitation.update({ where: { id }, data: { bookingId: booking.id } });
+        const conv = await this.bookings.findOrCreateConversation(user.id);
+        const bodyText = await this.buildBookingReservationChatBody({
+          headline: "Réservation confirmée après acceptation de l’invitation",
+          booking: { id: booking.id, startDate: inv.startDate, endDate: inv.endDate, status: booking.status, notes: inv.notes, platform: inv.platform, ancillaryTotalCents },
+          feeRows,
+          includePricingEstimate: true
+        });
+        const chatMessage = await this.bookings.createMessage({ conversationId: conv.id, senderId: user.id, body: bodyText, bookingId: booking.id });
+        await this.bookings.touchConversation(conv.id);
+        this.chatEmitter.emitNewMessage(conv.id, chatMessage);
+        await this.afterConfirmed(booking.id);
+        return { ok: true as const, status: "ACCEPTED" as const, bookingId: booking.id };
+      } catch (e) {
+        // Dates prises entre-temps ou compte inutilisable : l’invitation
+        // redevient en attente avec le même jeton, aucun rattachement partiel
+        // de réservation. Un compte invité créé sans réservation reste un
+        // simple compte invité, sans donnée d’un tiers.
+        await prisma.clientInvitation.updateMany({
+          where: { id, status: "ACCEPTED", bookingId: null },
+          data: { status: "PENDING_ACCEPTANCE", tokenHash: hashSetupToken(token), decidedAt: null }
+        }).catch(() => {});
+        throw e;
+      }
+    });
   }
 
   private async requireClient(clientId: string) {

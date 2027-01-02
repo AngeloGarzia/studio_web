@@ -385,6 +385,7 @@ export function AdminCalendarPage() {
     extensionPrice: ""
   });
   const [clients, setClients] = React.useState<BookingClient[]>([]);
+  const [invitations, setInvitations] = React.useState<Array<{ id: string; status: string; email: string; firstName: string; lastName: string; startDate: string; endDate: string; expiresAt: string }>>([]);
   const [addForm, setAddForm] = React.useState({
     start: "",
     end: "",
@@ -544,10 +545,12 @@ export function AdminCalendarPage() {
     void runSearch().catch(() => setSearchFailed(true));
   }, [runSearch, reloads]);
   const reload = React.useCallback(async () => {
-    const [c, b] = await Promise.all([
+    const [c, b, inv] = await Promise.all([
       visibleRange ? api.adminCalendar(visibleRange.from, visibleRange.to) : api.adminCalendar(),
-      api.adminBookings(pages.current)
+      api.adminBookings(pages.current),
+      api.adminClientInvitations().catch(() => [])
     ]);
+    setInvitations(inv);
     setListed(b.length);
     let all = b;
     // La grille doit montrer toutes les réservations de la période affichée, même anciennes.
@@ -988,7 +991,7 @@ export function AdminCalendarPage() {
               ...(addForm.residenceAddress.trim() ? { residenceAddress: addForm.residenceAddress.trim() } : {})
             })
       });
-      if (addForm.platformEnabled && platformFile) {
+      if (addForm.platformEnabled && platformFile && result.booking) {
         try {
           await api.adminUploadBookingPlatformImage(result.booking.id, platformFile);
         } catch (imageError: unknown) {
@@ -1000,7 +1003,13 @@ export function AdminCalendarPage() {
         }
       }
       setAddOpen(false);
-      setAddNotice(result.clientCreated ? "Client créé et réservation ajoutée." : "Réservation ajoutée.");
+      setAddNotice(
+        result.invitation
+          ? "Invitation envoyée au client : réservation en attente de son acceptation, dates non bloquées."
+          : result.clientCreated
+            ? "Client créé et réservation ajoutée."
+            : "Réservation ajoutée."
+      );
       await reload();
     } catch (e: unknown) {
       setAddError(addBookingError(readApiError(e).code));
@@ -1760,6 +1769,11 @@ export function AdminCalendarPage() {
                   
                 </div>
                 {addNotice ? <div className="mt-1 text-xs font-semibold text-emerald-800">{addNotice}</div> : null}
+                {invitations.filter((i) => i.status === "PENDING_ACCEPTANCE").map((i) => (
+                  <div key={i.id} className="mt-1 text-xs font-semibold text-amber-800">
+                    Invitation en attente d’acceptation : {i.firstName} {i.lastName} ({i.email}), du {i.startDate} au {i.endDate}. Dates non bloquées.
+                  </div>
+                ))}
               </div>
               <div className="flex flex-wrap gap-2 self-start sm:self-auto">
                 <button type="button" className="sdg-btn-primary !px-3 !py-1.5 text-xs" onClick={openAddBooking}>

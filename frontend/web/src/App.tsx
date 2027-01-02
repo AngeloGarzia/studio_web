@@ -15,6 +15,7 @@ import { ChoosePasswordPage } from "./pages/ChoosePasswordPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ClientBookingsPage } from "./pages/ClientBookingsPage";
 import { PriceDecisionPage } from "./pages/PriceDecisionPage";
+import { ClientInvitationPage } from "./pages/ClientInvitationPage";
 import { installFocusTrap } from "./lib/focusTrap";
 
 const ChatPage = React.lazy(() => import("./pages/ChatPage").then((mod) => ({ default: mod.ChatPage })));
@@ -1020,6 +1021,7 @@ export function App() {
           <Route path="/choisir-mot-de-passe" element={<ChoosePasswordPage />} />
           <Route path="/decision-prix" element={<PriceDecisionPage />} />
           <Route path="/decision-prolongation" element={<PriceDecisionPage extension />} />
+          <Route path="/invitation-client" element={<ClientInvitationPage />} />
           <Route path="/inscription" element={<RegisterPage />} />
 
           <Route

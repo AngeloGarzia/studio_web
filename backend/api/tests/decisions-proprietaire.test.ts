@@ -225,7 +225,7 @@ describe("restes du rapport", () => {
     expect((await prisma.user.findUniqueOrThrow({ where: { id: c.id } })).profileName).toBe("Client Test");
   });
 
-  it("D3 : un compte hors périmètre donne une réponse générique au personnel non admin", async () => {
+  it("D3 : un compte hors périmètre donne la même invitation qu’un compte inconnu, sans oracle", async () => {
     const w = await createOwnerA();
     const c = await createClient("connu@test.local");
     const admin = await createAdmin();
@@ -233,9 +233,11 @@ describe("restes du rapport", () => {
     const send = (email: string) => agent.post("/api/admin/bookings").send({ startDate: "2030-06-10", endDate: "2030-06-12", client: { firstName: "X", lastName: "Y", email, phone: "0601020304" } });
     const one = await send(c.email);
     const two = await send(admin.email);
-    expect(one.status).toBe(409);
-    expect(one.body.error).toBe("CLIENT_UNAVAILABLE");
-    expect(two.body).toEqual(one.body);
+    expect(one.status).toBe(201);
+    expect(one.body.invitation.status).toBe("PENDING_ACCEPTANCE");
+    expect({ ...two.body, invitation: { ...two.body.invitation, id: "x", expiresAt: "x" } })
+      .toEqual({ ...one.body, invitation: { ...one.body.invitation, id: "x", expiresAt: "x" } });
+    expect(await prisma.booking.count({ where: { userId: c.id } })).toBe(0);
   });
 
   it("T5/R9 : les valeurs lues sont obligatoires sur les quatre routes de décision", async () => {

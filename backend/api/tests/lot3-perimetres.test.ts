@@ -23,7 +23,7 @@ async function clientWorld() {
 }
 
 describe("lot3.2 D2/D3 clients", () => {
-  it("D3 : OWNER et MANAGER ne réservent pas pour un client hors périmètre, par id ou par e-mail", async () => {
+  it("D3 : OWNER et MANAGER n’attachent pas un client hors périmètre, par id refusé, par e-mail invitation sans oracle", async () => {
     const w = await clientWorld();
     for (const actor of w.actors) {
       const agent = await loginCookieClient(actor);
@@ -32,7 +32,9 @@ describe("lot3.2 D2/D3 clients", () => {
       const byMail = await agent.post("/api/admin/bookings").send({
         ...dates, client: { firstName: "X", lastName: "Y", email: "OTHER@test.local", phone: "0601020304" }
       });
-      expect(byMail.status).toBe(409);
+      expect(byMail.status).toBe(201);
+      expect(byMail.body.invitation.status).toBe("PENDING_ACCEPTANCE");
+      expect(byMail.body.booking).toBeNull();
       expect(JSON.stringify(byMail.body)).not.toContain(w.other.id);
     }
     expect(await prisma.booking.count({ where: { userId: w.other.id } })).toBe(1);

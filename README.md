@@ -99,6 +99,12 @@ En local, ne pas définir `VITE_API_URL` : le proxy Vite vers le port 4000 reste
 - **Dates** : les instants UTC ou avec `TZID` sont ramenés au jour de Paris. Un événement couvre au plus 366 jours à venir. Les `RRULE` simples sont développées (400 occurrences au plus) ; pour les autres, seule la première occurrence est importée avec un avertissement.
 - **URL d’import** : chiffrée en AES-256-GCM. Elle contient un jeton secret et le serveur doit pouvoir la relire, ce qui exclut un simple hachage. Le chiffrement protège contre une fuite de la base ou d’une sauvegarde. Les doublons sont détectés par empreinte HMAC. L’API ne renvoie jamais l’URL.
 
+## Invitation client (D3)
+
+- Un propriétaire ou gestionnaire qui saisit un client ne crée ni réservation ni compte : il envoie une invitation par e-mail (jeton hashé, 72 heures, usage unique, plafond de 3 envois par heure et par boîte canonique). La réponse est identique que le compte existe ou non, et aucune donnée du client n’est exposée avant son acceptation explicite.
+- **Dates non bloquées pendant l’attente** : comme une demande PENDING (R7, seules les réservations confirmées bloquent). Si les dates sont prises entre-temps, l’acceptation est refusée sans rattachement et l’invitation reste en attente jusqu’à expiration.
+- Refus ou expiration : aucun compte, aucune réservation, jeton inutilisable. L’admin, qui voit tout, garde la création directe.
+
 ## Garde-fous d’exploitation
 
 - **Archivage** : une prolongation en attente n’empêche pas l’archivage, car seul le locataire peut y répondre. Son acceptation est refusée tant que le logement est archivé, tout comme un déplacement ou une prolongation vers le futur.

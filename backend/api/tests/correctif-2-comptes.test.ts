@@ -47,12 +47,20 @@ describe("correctif 2 : squat et bombardement", () => {
     expect(await user()).toMatchObject({ profileName: "Vraie Victime", phone: "0611111111" });
   });
 
-  it("attaquant puis saisie d’un propriétaire : les coordonnées saisies sont retenues", async () => {
+  it("attaquant puis saisie d’un propriétaire : invitation seulement, coordonnées retenues après acceptation de la victime", async () => {
     const w = await createOwnerA();
     await register(V, { profileName: "Attaquant", phone: "0699999999" });
     const agent = await loginCookieClient(w.owner);
     const res = await agent.post("/api/admin/bookings").send({ startDate: "2030-06-10", endDate: "2030-06-12", client: { firstName: "Vraie", lastName: "Victime", email: V, phone: "0611111111" } });
     expect(res.status).toBe(201);
+    expect(res.body.invitation.status).toBe("PENDING_ACCEPTANCE");
+    expect(await user()).toMatchObject({ profileName: null, phone: null });
+    const mail = mails(V).at(-1)!;
+    const match = mail.text!.match(/invitation=([^&\s]+)&token=([^\s]+)/)!;
+    const accepted = await httpClient().post(`/api/public/client-invitations/${match[1]}/decision`).send({
+      token: decodeURIComponent(match[2]!), accept: true, firstName: "Vraie", lastName: "Victime", phone: "0611111111"
+    });
+    expect(accepted.status).toBe(200);
     expect(await user()).toMatchObject({ profileName: "Vraie Victime", phone: "0611111111" });
   });
 
