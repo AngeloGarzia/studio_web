@@ -1,3 +1,4 @@
+import { CLEARED_UNPAID, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
 import { lockLodging } from "../../shared/lodgingLock.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Page } from "../../shared/pagination.js";
@@ -146,10 +147,10 @@ export class PrismaEstablishmentRepository {
           })
         ).id;
       await tx.establishmentOwner.create({ data: { ownerId, establishmentId: establishment.id } });
-      const year = new Date().getFullYear();
+      const year = subscriptionYear();
       await tx.ownerSubscription.upsert({
         where: { ownerId_year: { ownerId, year } },
-        create: { ownerId, year, status: year === 2027 ? "FREE" : "DUE" },
+        create: { ownerId, year, status: initialSubscriptionStatus(year) },
         update: {}
       });
       return establishment;
@@ -185,7 +186,7 @@ export class PrismaEstablishmentRepository {
     // Toute transition manuelle annule le rétablissement automatique après vérification.
     return this.prisma.establishment.update({
       where: { id: establishmentId },
-      data: data.publicationStatus ? { ...data, identityRestoreStatus: null } : data
+      data: data.publicationStatus ? { ...data, identityRestoreStatus: null, ...CLEARED_UNPAID } : data
     });
   }
 

@@ -1562,8 +1562,9 @@ describe("règles métier", () => {
     expect(paid.body.paymentEnabled).toBe(false);
     await prisma.establishment.update({
       where: { id: owner.lodging.id },
-      data: { publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: true }
+      data: { publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: true, unpaidRestoreStatus: "PUBLISHED" }
     });
+    await prisma.owner.update({ where: { id: owner.ownerProfileId }, data: { identityVerifiedAt: new Date() } });
     const restored = await (await loginCookieClient(admin))
       .post(`/api/admin/owners/${owner.ownerProfileId}/subscription/paid`)
       .send({ year: 2028 });

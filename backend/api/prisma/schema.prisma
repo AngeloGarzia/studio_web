@@ -175,6 +175,7 @@ model Establishment {
   calendarReminderAt DateTime?
   /** Masqué pour abonnement impayé (T7) : rétabli quand l’admin marque PAID. */
   hiddenForUnpaid Boolean @default(false)
+  unpaidRestoreStatus PublicationStatus?
   /// Masqué faute de propriétaire vérifié (P1) : statut rendu à la vérification.
   identityRestoreStatus PublicationStatus?
   /// Archivé : conservé pour ses traces, jamais public.

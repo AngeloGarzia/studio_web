@@ -675,7 +675,7 @@ function OwnerTile({
                 onSaved(await api.adminDirectory());
               },
               "Abonnement marqué comme payé.",
-              "Marquer cet abonnement comme payé ?"
+              `Marquer l’abonnement ${owner.subscription?.year ?? ""} comme payé ? Seuls les logements masqués pour impayé seront remis en ligne.`
             )
           }
         >

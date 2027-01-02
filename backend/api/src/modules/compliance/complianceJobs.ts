@@ -1,3 +1,4 @@
+import { initialSubscriptionStatus, LAST_FREE_YEAR, subscriptionYear, subscriptionYearsToPrepare, UNPAID_OWNER } from "../../shared/subscription.js";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../infra/db.js";
 import {
@@ -42,6 +43,7 @@ export async function runComplianceJobs(mail: MailService, now = new Date()): Pr
     await isolated("codes e-mail", () => prisma.emailProof.deleteMany({ where: { windowStart: { lt: new Date(now.getTime() - HOUR_MS) } } }));
     await isolated("réservations", () => expireBookings(mail, now));
     await isolated("calendriers", () => remindCalendars(mail, now));
+    await isolated("préparation abonnements", () => prepareSubscriptions(now));
     await isolated("abonnements", () => remindSubscriptions(mail, now));
   } finally {
     await prisma.jobLock.updateMany({ where: { name: LOCK_NAME, holder }, data: { lockedUntil: new Date(0) } });
@@ -203,52 +205,80 @@ async function remindCalendars(mail: MailService, now: Date) {
   }
 }
 
+const PUBLIC_STATUSES = ["PUBLISHED", "PENDING_WITHDRAWAL"] as const;
+
+/** Prépare l’année en cours et, dès décembre, l’année suivante. */
+async function prepareSubscriptions(now: Date) {
+  for (const year of subscriptionYearsToPrepare(now)) {
+    const owners = await prisma.owner.findMany({
+      where: { subscriptions: { none: { year } }, establishments: { some: { establishment: { archivedAt: null } } } },
+      select: { id: true },
+      take: 1000
+    });
+    if (owners.length) {
+      await prisma.ownerSubscription.createMany({
+        data: owners.map((o) => ({ ownerId: o.id, year, status: initialSubscriptionStatus(year) })),
+        skipDuplicates: true
+      });
+    }
+  }
+}
+
 async function remindSubscriptions(mail: MailService, now: Date) {
-  const year = now.getFullYear();
-  if (year === 2027) return;
+  const year = subscriptionYear(now);
+  if (year <= LAST_FREE_YEAR) return;
+  const visible = { archivedAt: null, publicationStatus: { in: [...PUBLIC_STATUSES] } };
   const rows = await prisma.ownerSubscription.findMany({
-    where: { year, status: { in: ["DUE", "OVERDUE"] } },
-    include: { owner: { include: { establishments: { include: { establishment: true } } } } }
+    where: {
+      year: { gt: LAST_FREE_YEAR, lte: year },
+      status: { in: ["DUE", "OVERDUE"] },
+      owner: { establishments: { some: { establishment: visible } } }
+    },
+    orderBy: { year: "asc" },
+    include: { owner: true }
   });
+  const handled = new Set<string>();
   for (const row of rows) {
+    // Une seule échéance à la fois par propriétaire, la plus ancienne.
+    if (handled.has(row.ownerId)) continue;
+    handled.add(row.ownerId);
     await isolated(`abonnement ${row.id}`, async () => {
-      if (row.status === "PAID" || row.status === "FREE") return;
       const last = row.reminderAt;
       if (last && now.getTime() - last.getTime() < REMINDER_GAP_MS) return;
-      const nextCount = row.reminderCount + 1;
+      // Un paiement enregistré entre-temps l’emporte.
+      const unchanged = { id: row.id, status: row.status, reminderCount: row.reminderCount };
       if (row.reminderCount >= REMINDERS_BEFORE_HIDE) {
-        await prisma.ownerSubscription.update({
-          where: { id: row.id },
-          data: { status: "HIDDEN" }
+        await prisma.$transaction(async (tx) => {
+          const { count } = await tx.ownerSubscription.updateMany({ where: unchanged, data: { status: "HIDDEN" } });
+          if (count === 0) return;
+          for (const status of PUBLIC_STATUSES) {
+            await tx.establishment.updateMany({
+              where: { archivedAt: null, publicationStatus: status, owners: { some: { ownerId: row.ownerId } } },
+              data: { publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: true, unpaidRestoreStatus: status }
+            });
+          }
         });
-        for (const link of row.owner.establishments) {
-          await prisma.establishment.update({
-            where: { id: link.establishmentId },
-            data: { publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: true }
-          });
-        }
         return;
       }
-      const email = row.owner.email?.trim();
-      let sent = false;
-      if (email) {
-        try {
-          sent = await mail.sendNotice({
-            to: email,
-            name: `${row.owner.firstName} ${row.owner.lastName}`.trim(),
-            subject: "Relance d’abonnement propriétaire",
-            text: "Votre abonnement n’est pas à jour. Après 3 relances restées sans effet, vos logements seront masqués. Aucun paiement n’est perçu via balaruc.fr."
-          });
-        } catch (error) {
-          logMailFailure("subscription-reminder", error);
-          sent = false;
-        }
-      }
+      const nextCount = row.reminderCount + 1;
+      const sent = await sendOwnerReminders(
+        mail,
+        [{ owner: row.owner }],
+        nextCount === 1 ? `Abonnement ${row.year} à régler` : `Relance ${nextCount - 1} : abonnement ${row.year} impayé`,
+        `Votre abonnement propriétaire ${row.year} n’est pas réglé. Après l’avis initial et 3 relances restées sans effet, vos logements seront masqués. Contactez l’administrateur : aucun paiement n’est perçu via balaruc.fr.`
+      );
       if (!sent) return;
-      await prisma.ownerSubscription.update({
-        where: { id: row.id },
+      await prisma.ownerSubscription.updateMany({
+        where: unchanged,
         data: { status: "OVERDUE", reminderCount: nextCount, reminderAt: now }
       });
+    });
+  }
+  // Bien remis en ligne alors qu’un impayé court toujours.
+  for (const status of PUBLIC_STATUSES) {
+    await prisma.establishment.updateMany({
+      where: { archivedAt: null, publicationStatus: status, owners: { some: UNPAID_OWNER } },
+      data: { publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: true, unpaidRestoreStatus: status }
     });
   }
 }

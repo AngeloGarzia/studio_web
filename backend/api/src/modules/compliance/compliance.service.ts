@@ -1,3 +1,4 @@
+import { CLEARED_UNPAID, initialSubscriptionStatus, LAST_FREE_YEAR, subscriptionYear, UNPAID_OWNER } from "../../shared/subscription.js";
 import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { prisma } from "../../infra/db.js";
 import { AppError } from "../../shared/http.js";
@@ -188,7 +189,7 @@ export class ComplianceService {
               publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
               owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
             },
-            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null }
+            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, ...CLEARED_UNPAID }
           });
         }
         await tx.owner.update({
@@ -226,7 +227,8 @@ export class ComplianceService {
                 tenantEmail: null,
                 publicationStatus: "HIDDEN",
                 isVisible: false,
-                identityRestoreStatus: null
+                identityRestoreStatus: null,
+                ...CLEARED_UNPAID
               }
             });
             await tx.siteSettings.updateMany({
@@ -374,7 +376,7 @@ export class ComplianceService {
               publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
               owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
             },
-            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null }
+            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, ...CLEARED_UNPAID }
           });
         }
         await tx.owner.update({
@@ -404,7 +406,7 @@ export class ComplianceService {
           if (otherOwners.some((other) => other.owner.userId)) continue;
           await tx.establishment.update({
             where: { id: link.establishmentId },
-            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null }
+            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, ...CLEARED_UNPAID }
           });
           await tx.siteSettings.updateMany({
             where: { establishmentId: link.establishmentId },
@@ -500,7 +502,7 @@ export class ComplianceService {
     if (!report.ownerContactedAt) throw new AppError("OWNER_NOT_CONTACTED", 409);
     await prisma.establishment.update({
       where: { id: report.establishmentId },
-      data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null }
+      data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, ...CLEARED_UNPAID }
     });
     return { ok: true as const };
   }
@@ -554,34 +556,53 @@ export class ComplianceService {
   }
 
   async ownerSubscription(userId: string, role: AppRole) {
-    const year = new Date().getFullYear();
+    const year = subscriptionYear();
     const owner = await prisma.owner.findUnique({ where: { userId } });
     if (!owner && role !== "ADMIN") throw new AppError("NOT_FOUND", 404);
-    if (!owner) return { year, status: year === 2027 ? "FREE" : "DUE", freeIn2027: true };
+    if (!owner) return { year, status: initialSubscriptionStatus(year), freeIn2027: true };
     const row = await prisma.ownerSubscription.upsert({
       where: { ownerId_year: { ownerId: owner.id, year } },
-      create: { ownerId: owner.id, year, status: year === 2027 ? "FREE" : "DUE" },
+      create: { ownerId: owner.id, year, status: initialSubscriptionStatus(year) },
       update: {}
     });
     return { year: row.year, status: row.status, freeIn2027: true, paymentEnabled: false };
   }
 
-  async markSubscriptionPaid(role: AppRole, ownerId: string, year = new Date().getFullYear()) {
+  /** T7 : ne remet en ligne que les biens masqués pour impayé, dans leur état d’origine. */
+  async markSubscriptionPaid(role: AppRole, ownerId: string, year = subscriptionYear()) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+    if (!Number.isInteger(year) || year < 2000 || year > subscriptionYear() + 5) throw new AppError("INVALID_YEAR", 400);
     const owner = await prisma.owner.findUnique({ where: { id: ownerId } });
     if (!owner) throw new AppError("NOT_FOUND", 404);
-    const row = await prisma.ownerSubscription.upsert({
-      where: { ownerId_year: { ownerId, year } },
-      create: { ownerId, year, status: "PAID", reminderCount: 0, reminderAt: null },
-      update: { status: "PAID", reminderCount: 0, reminderAt: null }
-    });
-    await prisma.establishment.updateMany({
-      where: {
+    const status = year <= LAST_FREE_YEAR ? ("FREE" as const) : ("PAID" as const);
+    await prisma.$transaction(async (tx) => {
+      const settled = { status, reminderCount: 0, reminderAt: null };
+      await tx.ownerSubscription.upsert({
+        where: { ownerId_year: { ownerId, year } },
+        create: { ownerId, year, ...settled },
+        update: settled
+      });
+      const verified = { owner: { identityVerifiedAt: { not: null } } };
+      const where = {
         hiddenForUnpaid: true,
-        owners: { some: { ownerId } }
-      },
-      data: { publicationStatus: "PUBLISHED", isVisible: true, hiddenForUnpaid: false }
+        publicationStatus: "HIDDEN" as const,
+        archivedAt: null,
+        identityRestoreStatus: null,
+        owners: { some: { ownerId }, none: UNPAID_OWNER }
+      };
+      for (const restore of ["PUBLISHED", "PENDING_WITHDRAWAL"] as const) {
+        const target = { ...where, unpaidRestoreStatus: restore };
+        await tx.establishment.updateMany({
+          where: { ...target, AND: [{ owners: { some: verified } }] },
+          data: { publicationStatus: restore, isVisible: true, ...CLEARED_UNPAID }
+        });
+        // P1 : sans propriétaire vérifié, le bien attend la vérification.
+        await tx.establishment.updateMany({
+          where: { ...target, AND: [{ owners: { none: verified } }] },
+          data: { identityRestoreStatus: restore, ...CLEARED_UNPAID }
+        });
+      }
     });
-    return { year: row.year, status: row.status, paymentEnabled: false };
+    return { year, status, paymentEnabled: false };
   }
 }

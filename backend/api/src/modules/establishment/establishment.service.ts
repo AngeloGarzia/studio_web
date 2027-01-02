@@ -1,3 +1,4 @@
+import { CLEARED_UNPAID, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
 import { cleanupObject } from "../../shared/storageCleanup.js";
 import type { ObjectStorage } from "../../infra/s3.js";
 import { checkStays, fromPrices, type FromPrice, type StayCheck } from "../../shared/catalogPricing.js";
@@ -496,11 +497,12 @@ export class EstablishmentService {
     const visibleTenants = role === "MANAGER" ? [] : tenants;
     const visibleUsers = users;
     const signed = new Set(signedRows.map((row) => row.id));
-    const year = new Date().getFullYear();
+    const year = subscriptionYear();
     const subscriptions =
       role === "ADMIN"
         ? await prisma.ownerSubscription.findMany({
-            where: { year, ownerId: { in: owners.map((owner) => owner.id) } },
+            where: { ownerId: { in: owners.map((owner) => owner.id) }, OR: [{ year }, { year: { lt: year }, status: { in: ["DUE", "OVERDUE", "HIDDEN"] } }] },
+            orderBy: { year: "desc" },
             select: { ownerId: true, year: true, status: true }
           })
         : [];
@@ -522,7 +524,7 @@ export class EstablishmentService {
           ? {
               subscription: subscriptionByOwner.get(owner.id) ?? {
                 year,
-                status: year === 2027 ? "FREE" : "DUE"
+                status: initialSubscriptionStatus(year)
               }
             }
           : {})
@@ -1305,7 +1307,7 @@ export class EstablishmentService {
     }
     await prisma.establishment.update({
       where: { id: establishmentId },
-      data: { archivedAt: archived ? new Date() : null, publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: false, identityRestoreStatus: null }
+      data: { archivedAt: archived ? new Date() : null, publicationStatus: "HIDDEN", isVisible: false, ...CLEARED_UNPAID, identityRestoreStatus: null }
     });
     return { ok: true as const };
   }
