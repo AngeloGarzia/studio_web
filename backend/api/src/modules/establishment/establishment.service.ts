@@ -1,3 +1,4 @@
+import { checkImage, safeSharp } from "../../shared/imageCheck.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { joinTenantNames, signaturesForManager } from "../mail/quittancePdf.js";
 import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
@@ -1550,6 +1551,10 @@ export class EstablishmentService {
     const png = Buffer.from(match[1], "base64");
     const pngHeader = png.length >= 8 && png[0] === 0x89 && png[1] === 0x50 && png[2] === 0x4e && png[3] === 0x47;
     if (!pngHeader || png.length < 40 || png.length > 500_000) throw new AppError("INVALID_SIGNATURE", 400);
+    if ((await checkImage(png, "INVALID_SIGNATURE")) !== "image/png") throw new AppError("INVALID_SIGNATURE", 400);
+    await safeSharp(png).stats().catch(() => {
+      throw new AppError("INVALID_SIGNATURE", 400);
+    });
     await this.establishments.saveSignature(ownerId, png);
     return { hasSignature: true as const };
   }

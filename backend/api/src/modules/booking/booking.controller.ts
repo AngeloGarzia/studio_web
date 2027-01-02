@@ -1,3 +1,4 @@
+import { mediaHeaders } from "../../middleware/security.js";
 import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/auth.js";
 import { extraAttachments, readPayload } from "../../shared/mailAttachments.js";
@@ -66,7 +67,7 @@ export class BookingController {
 
   platformImage = asyncHandler(async (req, res) => {
     const image = await this.bookings.readPlatformImage(routeParam(req, "id"));
-    res.setHeader("Content-Type", image.type);
+    mediaHeaders(res, image.type, new Set(["image/jpeg", "image/png", "image/webp"]));
     res.setHeader("Cache-Control", "private, max-age=60");
     return res.send(image.body);
   });

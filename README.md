@@ -75,5 +75,7 @@ Web: `http://localhost:5173`
 - Variable de **build** : `VITE_API_URL=https://<ton-api>.onrender.com` (origine de l’API, sans slash final, sans `/api`)
 - Rewrite SPA (obligatoire) : dans le dashboard Render du Static Site → **Redirects/Rewrites** → Source `/*`, Destination `/index.html`, Action **Rewrite**. Sans ça, `/connexion` et `/choisir-mot-de-passe` renvoient 404.
 
+Le build injecte une Content-Security-Policy. `VITE_STORAGE_ORIGIN` (optionnel, ex. `https://<compte>.r2.cloudflarestorage.com`) restreint les dépôts directs à ce stockage. Ajouter aussi dans Render → Headers : `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+
 En local, ne pas définir `VITE_API_URL` : le proxy Vite vers le port 4000 reste utilisé.
 

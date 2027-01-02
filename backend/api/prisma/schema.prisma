@@ -502,6 +502,9 @@ model PortfolioMedia {
   publicUrl   String?
   order       Int      @default(0)
   isPublished Boolean  @default(true)
+  /// Dépôt en attente de vérification du contenu.
+  uploadPending Boolean @default(false)
+  publishOnConfirm Boolean @default(true)
 
   establishmentId String
   establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
@@ -672,6 +675,8 @@ model AccessLog {
 
   userId       String?
   userRole     String?
+
+  @@index([createdAt])
 }
 
 

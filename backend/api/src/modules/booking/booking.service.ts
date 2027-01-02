@@ -1,3 +1,4 @@
+import { checkImage } from "../../shared/imageCheck.js";
 import { consumeEmailCode, issueEmailCode } from "../../shared/emailProof.js";
 import { logMailFailure } from "../mail/mailOutbox.js";
 import type { ChatEmitter } from "../../infra/socket.js";
@@ -830,7 +831,9 @@ export class BookingService {
     const allowed = new Set(["image/jpeg", "image/png", "image/webp"]);
     if (!allowed.has(contentType)) throw new AppError("IMAGE_TYPE", 400);
     if (bytes.length === 0 || bytes.length > 8_000_000) throw new AppError("IMAGE_TOO_LARGE", 400);
-    await this.bookings.savePlatformImage(id, Uint8Array.from(bytes), contentType);
+    const real = await checkImage(bytes, "IMAGE_TYPE");
+    if (!allowed.has(real)) throw new AppError("IMAGE_TYPE", 400);
+    await this.bookings.savePlatformImage(id, Uint8Array.from(bytes), real);
     return { ok: true as const };
   }
 

@@ -60,9 +60,7 @@ export function AdminPortfolioPage() {
         throw new Error("UPLOAD_FAILED");
       }
 
-      if (type === "image") {
-        await api.adminGenerateThumbnail(media.id).catch(() => {});
-      }
+      await api.adminConfirmUpload(media.id);
 
       setTitle("");
       setFile(null);
@@ -70,7 +68,14 @@ export function AdminPortfolioPage() {
     } catch (e: unknown) {
       const parsed = readApiError(e);
       const code = parsed.code || parsed.message || "Erreur";
-      setError(code === "FILE_TOO_LARGE" ? "Le fichier est trop volumineux." : code);
+      setError(
+        code === "FILE_TOO_LARGE" ? "Le fichier est trop volumineux."
+        : code === "UNSUPPORTED_MEDIA_TYPE" ? "Ce fichier n’est pas une image ou une vidéo valide (JPEG, PNG, WebP, GIF, MP4, WebM, MOV)."
+        : code === "IMAGE_TOO_MANY_PIXELS" ? "L’image dépasse 50 mégapixels. Réduisez sa définition."
+        : code === "UPLOAD_FAILED" || code === "UPLOAD_MISSING" ? "Le fichier n’a pas pu être déposé. Réessayez."
+        : code === "RATE_LIMITED" ? "Trop d’envois. Réessayez dans quelques minutes."
+        : code
+      );
     } finally {
       setBusy(false);
     }

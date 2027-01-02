@@ -1,6 +1,7 @@
-import sharp from "sharp";
+import { randomUUID } from "node:crypto";
 import type { ObjectStorage } from "../../infra/s3.js";
 import { AppError } from "../../shared/http.js";
+import { checkImage, safeSharp, sniffMediaType } from "../../shared/imageCheck.js";
 import {
   ALLOWED_CONTENT_TYPES,
   PORTFOLIO_IMAGE_MAX_BYTES,
@@ -10,13 +11,22 @@ import {
 } from "./portfolio.dto.js";
 import type { PortfolioRepository } from "./portfolio.repository.js";
 
-async function streamToBuffer(body: unknown): Promise<Buffer> {
+async function streamToBuffer(body: unknown, maxBytes = PORTFOLIO_IMAGE_MAX_BYTES): Promise<Buffer> {
   if (!body) return Buffer.from([]);
   const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of body as AsyncIterable<Buffer>) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += part.length;
+    if (size > maxBytes) throw new AppError("FILE_TOO_LARGE", 400);
+    chunks.push(part);
   }
   return Buffer.concat(chunks);
+}
+
+async function makeThumb(buf: Buffer) {
+  await checkImage(buf);
+  return safeSharp(buf).rotate().resize(360, 240, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer();
 }
 
 /** Vue HTTP sans clés S3 / chemins stockage (jamais exposés au frontend). */
@@ -79,20 +89,22 @@ export class PortfolioService {
   }
 
   async upload(body: UploadPortfolioBody) {
-    if (!ALLOWED_CONTENT_TYPES.has(body.contentType)) throw new AppError("UNSUPPORTED_MEDIA_TYPE", 400);
+    if (!ALLOWED_CONTENT_TYPES.has(body.contentType) || !body.contentType.startsWith(`${body.type}/`)) throw new AppError("UNSUPPORTED_MEDIA_TYPE", 400);
     const maxBytes = body.type === "video" ? PORTFOLIO_VIDEO_MAX_BYTES : PORTFOLIO_IMAGE_MAX_BYTES;
     if (body.byteSize > maxBytes) throw new AppError("FILE_TOO_LARGE", 400);
 
     const folder = await this.media.ensureMediaFolder();
     const safeName = body.filename.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120);
-    const s3Key = `${folder}/${Date.now()}_${safeName}`;
+    const s3Key = `${folder}/pending/${randomUUID()}_${safeName}`;
 
     const created = await this.media.create({
       title: body.title,
       type: body.type,
       s3Key,
       publicUrl: null,
-      isPublished: body.isPublished ?? true
+      isPublished: false,
+      uploadPending: true,
+      publishOnConfirm: body.isPublished ?? true
     });
 
     try {
@@ -105,19 +117,60 @@ export class PortfolioService {
     }
   }
 
+  /** Vérifie le contenu déposé puis le recopie sous une clé que l’URL de dépôt ne peut plus écraser. */
+  async confirmUpload(id: string) {
+    const media = await this.media.findById(id);
+    if (!media) throw new AppError("NOT_FOUND", 404);
+    if (!media.uploadPending) return { ok: true as const, media: toMediaDto(media) };
+    let obj: Awaited<ReturnType<ObjectStorage["getObjectStream"]>>;
+    try {
+      obj = await this.storage.getObjectStream(media.s3Key);
+    } catch {
+      throw new AppError("UPLOAD_MISSING", 409);
+    }
+    let buf: Buffer;
+    let type: string;
+    let thumb: Buffer | null = null;
+    try {
+      buf = await streamToBuffer(obj.Body, media.type === "video" ? PORTFOLIO_VIDEO_MAX_BYTES : PORTFOLIO_IMAGE_MAX_BYTES);
+      const real = sniffMediaType(buf);
+      if (!real || !real.startsWith(`${media.type}/`)) throw new AppError("UNSUPPORTED_MEDIA_TYPE", 400);
+      type = real;
+      if (media.type === "image") {
+        await checkImage(buf);
+        thumb = await makeThumb(buf).catch(() => {
+          throw new AppError("UNSUPPORTED_MEDIA_TYPE", 400);
+        });
+      }
+    } catch (e) {
+      await this.delete(id).catch(() => {});
+      throw e;
+    }
+    const folder = await this.media.ensureMediaFolder(media.establishmentId);
+    const finalKey = `${folder}/${randomUUID()}_${media.s3Key.split("/").pop()!.split("_").slice(1).join("_")}`;
+    await this.storage.putObjectBuffer(finalKey, buf, type);
+    const thumbKey = `${folder}/thumbs/${media.id}.jpg`;
+    if (thumb) await this.storage.putObjectBuffer(thumbKey, thumb, "image/jpeg");
+    const updated = await this.media.update(id, {
+      s3Key: finalKey,
+      uploadPending: false,
+      isPublished: media.publishOnConfirm,
+      ...(thumb ? { thumbS3Key: thumbKey } : {})
+    });
+    await this.storage.deleteObject(media.s3Key).catch(() => {});
+    return { ok: true as const, media: toMediaDto(updated) };
+  }
+
   async generateThumbnail(id: string) {
     const media = await this.media.findById(id);
     if (!media) throw new AppError("NOT_FOUND", 404);
     if (media.type !== "image") throw new AppError("NOT_AN_IMAGE", 400);
+    if (media.uploadPending) return this.confirmUpload(id);
 
     try {
       const obj = await this.storage.getObjectStream(media.s3Key);
       const buf = await streamToBuffer(obj.Body);
-      const thumb = await sharp(buf)
-        .rotate()
-        .resize(360, 240, { fit: "inside", withoutEnlargement: true })
-        .jpeg({ quality: 78 })
-        .toBuffer();
+      const thumb = await makeThumb(buf);
 
       const folder = await this.media.ensureMediaFolder(media.establishmentId);
       const thumbKey = `${folder}/thumbs/${media.id}.jpg`;
@@ -144,11 +197,7 @@ export class PortfolioService {
       try {
         const obj = await this.storage.getObjectStream(t.s3Key);
         const buf = await streamToBuffer(obj.Body);
-        const thumb = await sharp(buf)
-          .rotate()
-          .resize(360, 240, { fit: "inside", withoutEnlargement: true })
-          .jpeg({ quality: 78 })
-          .toBuffer();
+        const thumb = await makeThumb(buf);
         const thumbKey = `${folder}/thumbs/${t.id}.jpg`;
         await this.storage.putObjectBuffer(thumbKey, thumb, "image/jpeg");
         await this.media.update(t.id, { thumbS3Key: thumbKey });
@@ -164,6 +213,7 @@ export class PortfolioService {
   async update(id: string, body: UpdatePortfolioBody) {
     const media = await this.media.findById(id);
     if (!media) throw new AppError("NOT_FOUND", 404);
+    if (media.uploadPending && body.isPublished) throw new AppError("UPLOAD_NOT_CONFIRMED", 409);
     const updated = await this.media.update(id, body);
     return toMediaDto(updated);
   }

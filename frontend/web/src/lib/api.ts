@@ -651,6 +651,7 @@ export const api = {
   adminPortfolio: () => request<PortfolioMedia[]>("/admin/portfolio"),
   adminUploadPortfolio: (payload: { title?: string; type: "image" | "video"; filename: string; contentType: string; byteSize: number; isPublished?: boolean }) =>
     request<{ media: PortfolioMedia; uploadUrl: string }>("/admin/portfolio/upload", { method: "POST", body: JSON.stringify(payload) }),
+  adminConfirmUpload: (id: string) => request(`/admin/portfolio/${id}/confirm`, { method: "POST" }),
   adminGenerateThumbnail: (id: string) => request(`/admin/portfolio/${id}/thumbnail`, { method: "POST" }),
   adminUpdateMedia: (id: string, payload: { title?: string; publicUrl?: string | null; order?: number; isPublished?: boolean }) =>
     request(`/admin/portfolio/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),

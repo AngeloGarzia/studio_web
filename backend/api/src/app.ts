@@ -7,6 +7,7 @@ import { optionalAuth } from "./middleware/auth.js";
 import { establishmentContext } from "./middleware/establishment.js";
 import { logAccess } from "./middleware/accessLog.js";
 import { errorHandler } from "./middleware/errorHandler.js";
+import { securityHeaders, sensitiveRateLimits } from "./middleware/security.js";
 import { requireTrustedOrigin } from "./middleware/origin.js";
 import type { AppRouters } from "./compositionRoot.js";
 
@@ -16,6 +17,8 @@ export function createApp(routers: AppRouters) {
   const trustProxy = getEnv().TRUST_PROXY;
 
   app.set("trust proxy", trustProxy === 0 ? false : trustProxy);
+  app.disable("x-powered-by");
+  app.use(securityHeaders);
   app.use(
     cors({
       origin(origin, callback) {
@@ -33,6 +36,7 @@ export function createApp(routers: AppRouters) {
   app.use(cookieParser());
 
   const api = express.Router();
+  api.use(sensitiveRateLimits);
   api.use(optionalAuth);
   api.use(establishmentContext);
   api.use(logAccess);

@@ -16,11 +16,13 @@ export interface PortfolioRepository {
     s3Key: string;
     publicUrl: null;
     isPublished: boolean;
+    uploadPending: boolean;
+    publishOnConfirm: boolean;
   }): Promise<PortfolioMedia>;
   delete(id: string): Promise<void>;
   update(
     id: string,
-    data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string }>
+    data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string; s3Key: string; uploadPending: boolean }>
   ): Promise<PortfolioMedia>;
   findImagesMissingThumb(): Promise<Array<{ id: string; s3Key: string }>>;
   listEstablishmentsForMedia(): Promise<Array<{ id: string; name: string; mediaFolder: string | null }>>;
@@ -93,6 +95,8 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
     s3Key: string;
     publicUrl: null;
     isPublished: boolean;
+    uploadPending: boolean;
+    publishOnConfirm: boolean;
   }) {
     return this.prisma.portfolioMedia.create({ data: { ...data, establishmentId: currentEstablishmentId() } });
   }
@@ -106,7 +110,7 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
 
   async update(
     id: string,
-    data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string }>
+    data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string; s3Key: string; uploadPending: boolean }>
   ) {
     const result = await this.prisma.portfolioMedia.updateMany({
       where: { id, establishmentId: currentEstablishmentId() },
@@ -118,7 +122,7 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
 
   findImagesMissingThumb() {
     return this.prisma.portfolioMedia.findMany({
-      where: { establishmentId: currentEstablishmentId(), type: "image", thumbS3Key: null },
+      where: { establishmentId: currentEstablishmentId(), type: "image", thumbS3Key: null, uploadPending: false },
       select: { id: true, s3Key: true }
     });
   }
