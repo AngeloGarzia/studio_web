@@ -34,16 +34,16 @@ Cap général (31 décembre 2026) : la vitrine publique se concentre sur la loca
 ## 3. Tarification
 - **T1. Affichage des prix** : prix par nuit ou par semaine sur le catalogue et la fiche. Le détail complet du séjour est présenté au moment de la demande.
 - **T2. Frais annexes** : caution affichée sur la fiche en transparence totale (décision du 2 janvier 2027) ; ménage, draps et taxe de séjour détaillés au moment de la demande.
-- **T3. Modèle économique** : gratuit pour les locataires. Abonnement pour les propriétaires, mais gratuit en 2027 uniquement.
+- **T3. Modèle économique** : gratuit pour les locataires. Abonnement pour les propriétaires, mais gratuit en 2027 uniquement. Montant et moyen de règlement 2028 décidés en décembre 2027, relances dormantes d'ici là (décision du 2 janvier 2027).
 - **T4. Prix libres** : chaque propriétaire fixe ses prix et ses promos. La plateforme suggère des prix de marché à titre indicatif.
 - **T5. Ajustement du prix** : à la demande, le propriétaire peut ajuster son prix. Le locataire accepte ou refuse la proposition.
 - **T6. Caution** : montant libre par propriétaire ; le délai de restitution est écrit dans le contrat.
-- **T7. Abonnement impayé** : relances par e-mail, puis logement masqué, sur le même principe que le calendrier (P2).
+- **T7. Abonnement impayé** : relances par e-mail, puis logement masqué, sur le même principe que le calendrier (P2). Aucune relance sans montant ni moyen de règlement définis.
 
 ## 4. Propriétaires
 - **P1. Identité vérifiée** : l’identité du propriétaire est vérifiée par l’admin avant la publication de son premier logement.
 - **P2. Calendrier à jour obligatoire** : le propriétaire doit tenir son calendrier de disponibilité à jour ; un calendrier non modifié depuis 30 jours est considéré comme pas à jour et déclenche les relances (seuil validé le 1er janvier 2027). En cas de manquement : avertissement par e-mail, puis logement masqué après 3 relances espacées de 48 heures restées sans effet.
-- **P3. Non-exclusivité** : le propriétaire est libre d’être aussi sur Airbnb, Booking ou ailleurs, à condition de synchroniser son calendrier.
+- **P3. Non-exclusivité** : le propriétaire est libre d’être aussi sur Airbnb, Booking ou ailleurs, à condition de synchroniser son calendrier. Synchronisation iCal ouverte aux propriétaires sans essai réel préalable, surveillance des premiers flux en production (décision du 2 janvier 2027).
 - **P4. Plusieurs biens et SCI** : un propriétaire peut proposer plusieurs logements ; les SCI sont acceptées comme propriétaires.
 - **P5. Co-propriétaires** : chaque co-propriétaire d’un bien peut répondre aux demandes et le gérer. La signature personnelle de chacun reste protégée : nul ne voit ni n’utilise celle d’un autre.
 - **P6. Retrait d’un logement** : le retrait d’un logement publié est validé par l’admin.
@@ -63,7 +63,7 @@ Cap général (31 décembre 2026) : la vitrine publique se concentre sur la loca
 ## 7. Rôles et droits
 - **D1. Quatre rôles** : admin, gestionnaire, propriétaire, client.
 - **D2. Périmètre du gestionnaire** : un gestionnaire ne voit et ne gère que les biens qu’on lui confie.
-- **D3. Visibilité** : l’admin voit tout. Chaque autre rôle ne voit que ses propres biens et ses propres données.
+- **D3. Visibilité** : l’admin voit tout. Chaque autre rôle ne voit que ses propres biens et ses propres données. Un client n'est rattaché à une réservation créée par un propriétaire ou gestionnaire qu'après son acceptation explicite, sans révéler l'existence de son compte (décision du 2 janvier 2027).
 
 ## 8. Communication
 - **E1. Vouvoiement partout** : site, e-mails et messages vouvoient l’utilisateur, clientèle curiste. (À corriger : le badge « Inscris ton logement » tutoie.)
