@@ -1,5 +1,6 @@
 import { lockLodging } from "../../shared/lodgingLock.js";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Page } from "../../shared/pagination.js";
 import { AppError } from "../../shared/http.js";
 import { allocateEstablishmentSlug } from "../../shared/establishmentSlug.js";
 import { buildMediaFolder } from "../../shared/mediaFolder.js";
@@ -181,7 +182,11 @@ export class PrismaEstablishmentRepository {
       depositReturnDays?: number | null;
     }
   ) {
-    return this.prisma.establishment.update({ where: { id: establishmentId }, data });
+    // Toute transition manuelle annule le rétablissement automatique après vérification.
+    return this.prisma.establishment.update({
+      where: { id: establishmentId },
+      data: data.publicationStatus ? { ...data, identityRestoreStatus: null } : data
+    });
   }
 
   /** Valeurs brutes de commune : la normalisation L2 reste en JavaScript. */
@@ -464,7 +469,8 @@ export class PrismaEstablishmentRepository {
     return this.prisma.quittanceOwner.count({ where: { ownerId } });
   }
 
-  ownerIdsWithSignature() {
+  ownerIdsWithSignature(ids?: string[]) {
+    if (ids) return this.prisma.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Owner" WHERE "signaturePng" IS NOT NULL AND "id" = ANY(${ids}::text[])`;
     return this.prisma.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Owner" WHERE "signaturePng" IS NOT NULL`;
   }
 
@@ -608,14 +614,42 @@ export class PrismaEstablishmentRepository {
     return this.prisma.owner.delete({ where: { id: ownerId } });
   }
 
-  listDirectory(establishmentIds?: string[]) {
+  /** D2/M1 : le masquage gestionnaire se fait en base, avant la découpe en pages. */
+  private async managerVisibleUserIds(ids: string[], { skip, take }: Page) {
+    const norm = (col: string) => Prisma.raw(`lower(regexp_replace(coalesce(${col}, ''), '^\\s+|\\s+$', '', 'g'))`);
+    const trim = (col: string) => Prisma.raw(`regexp_replace(coalesce(${col}, ''), '^\\s+|\\s+$', '', 'g')`);
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      WITH scoped_owners AS (
+        SELECT o."email", o."phone" FROM "Owner" o
+        WHERE EXISTS (SELECT 1 FROM "EstablishmentOwner" l WHERE l."ownerId" = o."id" AND l."establishmentId" = ANY(${ids}::text[]))
+      )
+      SELECT u."id" FROM "User" u
+      WHERE (
+        EXISTS (SELECT 1 FROM "Booking" b WHERE b."userId" = u."id" AND b."establishmentId" = ANY(${ids}::text[]))
+        OR EXISTS (SELECT 1 FROM "Conversation" c WHERE c."clientId" = u."id" AND c."establishmentId" = ANY(${ids}::text[]))
+        OR EXISTS (SELECT 1 FROM "EstablishmentMember" m WHERE m."userId" = u."id" AND m."establishmentId" = ANY(${ids}::text[]))
+      )
+      AND u."role"::text <> 'OWNER'
+      AND NOT EXISTS (SELECT 1 FROM "Owner" o WHERE o."userId" = u."id")
+      AND NOT EXISTS (SELECT 1 FROM "MonthlyTenant" t WHERE t."userId" = u."id")
+      AND NOT EXISTS (SELECT 1 FROM "MonthlyTenant" t WHERE t."establishmentId" = ANY(${ids}::text[]) AND ${norm('t."email"')} = ${norm('u."email"')})
+      AND NOT EXISTS (SELECT 1 FROM scoped_owners o WHERE ${norm('o."email"')} = ${norm('u."email"')}
+        OR (${trim('o."phone"')} <> '' AND ${trim('o."phone"')} = ${trim('u."phone"')}))
+      ORDER BY u."email" ASC
+      LIMIT ${take} OFFSET ${skip}`;
+    return rows.map((row) => row.id);
+  }
+
+  async listDirectory(establishmentIds: string[] | undefined, page: Page, masked = false) {
     const account = { select: { id: true, email: true, profileName: true, phone: true, role: true } };
     const scoped = Boolean(establishmentIds);
     const ids = establishmentIds ?? [];
+    const maskedIds = masked ? await this.managerVisibleUserIds(ids, page) : null;
     return Promise.all([
       this.prisma.owner.findMany({
         where: scoped ? { establishments: { some: { establishmentId: { in: ids } } } } : undefined,
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
+        ...page,
         include: {
           user: account,
           establishments: {
@@ -626,15 +660,19 @@ export class PrismaEstablishmentRepository {
         }
       }),
       this.prisma.monthlyTenant.findMany({
-        where: scoped ? { establishmentId: { in: ids } } : undefined,
+        where: masked ? { id: { in: [] } } : scoped ? { establishmentId: { in: ids } } : undefined,
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
+        ...page,
         include: {
           user: account,
           establishment: { select: { id: true, name: true, rentalKind: true } }
         }
       }),
       this.prisma.user.findMany({
-        where: scoped
+        ...(maskedIds ? {} : page),
+        where: maskedIds
+          ? { id: { in: maskedIds } }
+          : scoped
           ? {
               OR: [
                 { ownerProfile: { establishments: { some: { establishmentId: { in: ids } } } } },
@@ -663,6 +701,7 @@ export class PrismaEstablishmentRepository {
           ...(scoped ? { id: { in: ids } } : {})
         },
         orderBy: [{ name: "asc" }, { id: "asc" }],
+        ...page,
         select: { id: true, name: true }
       })
     ]);
@@ -926,8 +965,9 @@ export class PrismaEstablishmentRepository {
     });
   }
 
-  listManagers() {
+  listManagers(page: Page) {
     return this.prisma.user.findMany({
+      ...page,
       where: { role: "MANAGER" },
       orderBy: { email: "asc" },
       select: {

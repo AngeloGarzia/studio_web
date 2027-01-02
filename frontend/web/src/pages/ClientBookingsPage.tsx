@@ -1,4 +1,5 @@
 import React from "react";
+import { LoadMore, usePages } from "../components/LoadMore";
 import { ProposalDetails, expectedProposal } from "../components/ProposalDetails";
 import { api, readApiError, type ClientBooking, type DecisionDetails } from "../lib/api";
 import { stayDay } from "../lib/money";
@@ -19,10 +20,12 @@ export function ClientBookingsPage() {
   const [rating, setRating] = React.useState("5");
   const [reviewBody, setReviewBody] = React.useState("");
 
+  const pager = usePages();
+  const { pages } = pager;
   const reload = React.useCallback(async () => {
-    const data = await api.myBookings();
+    const data = await api.myBookings(pages.current);
     setItems(data);
-  }, []);
+  }, [pages]);
 
   React.useEffect(() => {
     reload().catch(() => setError(t("client.loadFail")));
@@ -195,6 +198,7 @@ export function ClientBookingsPage() {
           </table>
         </div>
       </div>
+      <LoadMore pager={pager} counts={[items.length]} reload={reload} label={t("list.more")} errorLabel={t("client.loadFail")} />
       <button
         type="button"
         className="sdg-btn-soft mt-6"

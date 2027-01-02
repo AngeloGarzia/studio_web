@@ -18,8 +18,12 @@ export type RegisterBody = z.infer<typeof RegisterBodySchema>;
 
 export const SetupPasswordBodySchema = z.object({
   token: z.string().trim().min(32).max(128),
-  password: PasswordSchema
+  password: PasswordSchema,
+  /** Coordonnées confirmées par le titulaire d’un compte invité ; absentes, elles sont effacées. */
+  profileName: z.string().trim().max(120).optional(),
+  phone: z.string().trim().max(40).optional()
 });
+export const SetupDetailsBodySchema = SetupPasswordBodySchema.pick({ token: true });
 export type SetupPasswordBody = z.infer<typeof SetupPasswordBodySchema>;
 
 export const ForgotPasswordBodySchema = z.object({

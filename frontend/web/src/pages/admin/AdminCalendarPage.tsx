@@ -1,3 +1,5 @@
+import { LoadMore, usePages } from "../../components/LoadMore";
+import { PAGE_SIZE } from "../../lib/api";
 import React from "react";
 import { handleDayKey } from "../../lib/calendarKeys";
 import { bookingActions, bookingStatusUi, effectiveStatus } from "../../lib/bookingStatus";
@@ -225,7 +227,7 @@ function addBookingError(code: string): string {
   if (code === "MAINTENANCE_MODE") return "Les réservations sont temporairement suspendues.";
   if (code === "ARRIVAL_NOT_ALLOWED") return "L’arrivée n’est pas autorisée ce jour.";
   if (code === "DEPARTURE_NOT_ALLOWED") return "Le départ n’est pas autorisé ce jour.";
-  if (code === "CLIENT_OUT_OF_SCOPE") return "Cet e-mail ne peut pas être utilisé ici. Invitez la personne à faire sa demande sur le site, ou contactez l’administrateur.";
+  if (code === "CLIENT_UNAVAILABLE") return "Impossible d’enregistrer ce client. Contactez l’administrateur.";
   if (code === "CLIENT_NOT_FOUND") return "Ce client n’est plus en base.";
   if (code === "EMAIL_TAKEN") return "Cet email appartient déjà à un compte qui n’est pas un client.";
   if (code === "VALIDATION_ERROR") return "Vérifiez les dates et les informations du client.";
@@ -502,14 +504,25 @@ export function AdminCalendarPage() {
     [loadStayPromoRules]
   );
 
+  const pager = usePages();
+  const { pages } = pager;
+  const [listed, setListed] = React.useState(0);
   const reload = React.useCallback(async () => {
     const [c, b] = await Promise.all([
       visibleRange ? api.adminCalendar(visibleRange.from, visibleRange.to) : api.adminCalendar(),
-      api.adminBookings()
+      api.adminBookings(pages.current)
     ]);
+    setListed(b.length);
+    let all = b;
+    // La grille doit montrer toutes les réservations de la période affichée, même anciennes.
+    if (visibleRange && b.length >= pages.current * PAGE_SIZE) {
+      const known = new Set(b.map((row) => row.id));
+      const inRange = await api.adminBookingsInRange(visibleRange.from, visibleRange.to);
+      all = [...b, ...inRange.filter((row) => !known.has(row.id))];
+    }
     setCal(c);
-    setBookings(b.map((row) => ({ ...row, status: effectiveStatus(row), rawStatus: row.status })));
-  }, [visibleRange]);
+    setBookings(all.map((row) => ({ ...row, status: effectiveStatus(row), rawStatus: row.status })));
+  }, [visibleRange, pages]);
 
   React.useEffect(() => {
     void reload().catch(() => setError("Le calendrier n’a pas pu être chargé. Rechargez la page."));
@@ -1897,6 +1910,7 @@ export function AdminCalendarPage() {
           </table>
         </div>
       </div>
+      <LoadMore pager={pager} counts={[listed]} reload={reload} />
 
       {proposal ? (
         <div

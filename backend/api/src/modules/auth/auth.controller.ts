@@ -1,7 +1,7 @@
 import type { Response } from "express";
 import { clearAuthCookie, getTokenFromReq, setAuthCookie, type AuthedRequest } from "../../middleware/auth.js";
 import { asyncHandler } from "../../shared/http.js";
-import { ForgotPasswordBodySchema, LoginBodySchema, RegisterBodySchema, SetupPasswordBodySchema } from "./auth.dto.js";
+import { ForgotPasswordBodySchema, LoginBodySchema, RegisterBodySchema, SetupDetailsBodySchema, SetupPasswordBodySchema } from "./auth.dto.js";
 import type { AuthService } from "./auth.service.js";
 import { localeFromRequest, parseUiLocale } from "../../shared/uiLocale.js";
 import { z } from "zod";
@@ -25,6 +25,11 @@ export class AuthController {
   register = asyncHandler(async (req, res) => {
     const body = RegisterBodySchema.parse(req.body);
     return res.json(await this.auth.register(body, localeFromRequest(req)));
+  });
+
+  setupDetails = asyncHandler(async (req, res) => {
+    const { token } = SetupDetailsBodySchema.parse(req.body);
+    return res.json(await this.auth.setupDetails(token));
   });
 
   setupPassword = asyncHandler(async (req, res) => {

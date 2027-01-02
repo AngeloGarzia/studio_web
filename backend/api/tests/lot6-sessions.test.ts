@@ -11,7 +11,7 @@ async function cookieFor(u: TestUser) {
 const me = (cookie: string) => httpClient().get("/api/me").set("Cookie", cookie);
 
 describe("lot6 sessions", () => {
-  it("logout : le jeton rejoué est refusé partout, l’autre session reste ouverte", async () => {
+  it("logout : le jeton rejoué est refusé partout, l’autre session est fermée aussi", async () => {
     await seedVisibleEstablishment();
     const u = await createClient();
     const a = await cookieFor(u);
@@ -24,7 +24,7 @@ describe("lot6 sessions", () => {
     expect(await authenticateToken(a.split("=")[1])).toBeNull();
     expect((await httpClient().post("/api/auth/logout").set("Cookie", a)).status).toBe(200);
     expect((await httpClient().post("/api/auth/logout").set("Cookie", "sdg_token=faux")).status).toBe(200);
-    expect((await me(b)).status).toBe(200);
+    expect((await me(b)).status).toBe(401);
   });
 
   it("login : des échecs simultanés verrouillent le compte", async () => {

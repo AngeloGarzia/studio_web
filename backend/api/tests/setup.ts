@@ -17,7 +17,10 @@ const { resetDb } = await import("./resetDb.js");
 const { resetRateLimitBuckets } = await import("../src/middleware/rateLimit.js");
 const { resetTestMailOutbox } = await import("./testMail.js");
 
+const { settleDispatches } = await import("../src/modules/mail/mailOutbox.js");
+
 beforeEach(async () => {
+  await settleDispatches(300);
   resetRateLimitBuckets();
   resetTestMailOutbox();
   await resetDb();

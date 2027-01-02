@@ -1,3 +1,4 @@
+import { expectedFor } from "./expectedProposal.js";
 import { verifiedRequest } from "./verifiedRequest.js";
 import { createServer, type Server as HttpServer } from "node:http";
 import { Server } from "socket.io";
@@ -81,7 +82,7 @@ describe("contournements élevés — routes alternatives", () => {
 
     const refused = await httpClient()
       .post(`/api/public/bookings/${bookingId}/extension-decision`)
-      .send({ token: extensionTokenFromMail(), accept: false });
+      .send({ token: extensionTokenFromMail(), accept: false, expected: await expectedFor(bookingId, "extension") });
     expect(refused.status).toBe(200);
     const afterRefusal = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId } });
     expect(afterRefusal.endDate.toISOString().slice(0, 10)).toBe("2027-09-04");
@@ -99,7 +100,7 @@ describe("contournements élevés — routes alternatives", () => {
 
     const accepted = await httpClient()
       .post(`/api/public/bookings/${bookingId}/extension-decision`)
-      .send({ token: extensionTokenFromMail(), accept: true });
+      .send({ token: extensionTokenFromMail(), accept: true, expected: await expectedFor(bookingId, "extension") });
     expect(accepted.status).toBe(200);
     const afterAccept = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId } });
     expect(afterAccept.endDate.toISOString().slice(0, 10)).toBe("2027-09-06");

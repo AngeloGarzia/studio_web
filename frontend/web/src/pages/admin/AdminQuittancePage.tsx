@@ -189,7 +189,7 @@ export function AdminQuittancePage() {
     void (async () => {
       try {
         const [bookings, settings, establishments] = await Promise.all([
-          api.adminBookings() as Promise<StayRow[]>,
+          api.adminAllBookings() as Promise<StayRow[]>,
           api.adminGetSettings() as Promise<{
             ownerName?: string | null;
             address?: string | null;

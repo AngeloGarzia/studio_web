@@ -1,3 +1,4 @@
+import { cleanupObject } from "../../shared/storageCleanup.js";
 import type { ObjectStorage } from "../../infra/s3.js";
 import { checkStays, fromPrices, type FromPrice, type StayCheck } from "../../shared/catalogPricing.js";
 import { isPublicPublicationStatus } from "../../shared/publicCatalog.js";
@@ -7,7 +8,7 @@ import { joinTenantNames, signaturesForManager } from "../mail/quittancePdf.js";
 import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import { quittanceOwnerCopies, type MailService, type QuittanceMailPayload } from "../mail/mail.service.js";
 import { AppError } from "../../shared/http.js";
-import { PUBLIC_REVIEWS_PAGE_SIZE, type Page } from "../../shared/pagination.js";
+import { DEFAULT_PAGE, PUBLIC_REVIEWS_PAGE_SIZE, type Page } from "../../shared/pagination.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import { isMonthlyBackofficeRole, type AppRole } from "../../shared/roles.js";
 import { CITY_OUT_OF_SCOPE_MESSAGE, resolveL2Commune } from "../../shared/communes.js";
@@ -189,6 +190,7 @@ export class EstablishmentService {
       isVisible: row.isVisible,
       publicationStatus: row.publicationStatus,
       archivedAt: row.archivedAt,
+      hiddenForIdentity: row.identityRestoreStatus != null,
       tourismRegistrationNumber: row.tourismRegistrationNumber,
       petsAllowed: row.petsAllowed,
       smokingAllowed: row.smokingAllowed,
@@ -477,51 +479,22 @@ export class EstablishmentService {
     return { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, phone: owner.phone };
   }
 
-  /** Découpe après masquage : le filtrage gestionnaire a besoin de tous les propriétaires et locataires. */
-  async directoryPage(userId: string, role: AppRole, { skip, take }: Page) {
-    const all = await this.directory(userId, role);
-    const cut = <T,>(rows: T[]) => rows.slice(skip, skip + take);
-    return {
-      owners: cut(all.owners),
-      tenants: cut(all.tenants),
-      users: cut(all.users),
-      establishments: cut(all.establishments),
-      managers: cut(all.managers)
-    };
+  directoryPage(userId: string, role: AppRole, page: Page) {
+    return this.directory(userId, role, page);
   }
 
-  async directory(userId: string, role: AppRole) {
-    const [[owners, tenants, users, monthlyEstablishments], signedRows, managerRows] = await Promise.all([
-      this.establishments.listDirectory(await this.scopedEstablishmentIds(userId, role)),
-      this.establishments.ownerIdsWithSignature(),
-      role === "ADMIN" ? this.establishments.listManagers() : Promise.resolve([])
+  async directory(userId: string, role: AppRole, page: Page = DEFAULT_PAGE) {
+    const [owners, tenants, users, monthlyEstablishments] = await this.establishments.listDirectory(
+      await this.scopedEstablishmentIds(userId, role),
+      page,
+      role === "MANAGER"
+    );
+    const [signedRows, managerRows] = await Promise.all([
+      this.establishments.ownerIdsWithSignature(owners.map((owner) => owner.id)),
+      role === "ADMIN" ? this.establishments.listManagers(page) : Promise.resolve([])
     ]);
     const visibleTenants = role === "MANAGER" ? [] : tenants;
-    const tenantUserIds = new Set(tenants.map((tenant) => tenant.user?.id).filter(Boolean));
-    const tenantEmails = new Set(
-      tenants.map((tenant) => tenant.email?.trim().toLowerCase()).filter((email): email is string => Boolean(email))
-    );
-    const ownerUserIds = new Set(owners.map((owner) => owner.user?.id).filter(Boolean));
-    const ownerEmails = new Set(
-      owners.map((owner) => owner.email?.trim().toLowerCase()).filter((email): email is string => Boolean(email))
-    );
-    const ownerPhones = new Set(
-      owners.map((owner) => owner.phone?.trim()).filter((phone): phone is string => Boolean(phone))
-    );
-    const visibleUsers =
-      role === "MANAGER"
-        ? users.filter(
-            (user) =>
-              !tenantUserIds.has(user.id) &&
-              !tenantEmails.has(user.email.trim().toLowerCase()) &&
-              !user.tenantProfile &&
-              !ownerUserIds.has(user.id) &&
-              !ownerEmails.has(user.email.trim().toLowerCase()) &&
-              !(user.phone && ownerPhones.has(user.phone.trim())) &&
-              !user.ownerProfile &&
-              user.role !== "OWNER"
-          )
-        : users;
+    const visibleUsers = users;
     const signed = new Set(signedRows.map((row) => row.id));
     const year = new Date().getFullYear();
     const subscriptions =
@@ -1155,6 +1128,12 @@ export class EstablishmentService {
     const owner = await this.establishments.findOwner(ownerId);
     if (!owner) throw new AppError("NOT_FOUND", 404);
     await this.establishments.markOwnerIdentity(ownerId);
+    for (const status of ["PUBLISHED", "PENDING_WITHDRAWAL"] as const) {
+      await prisma.establishment.updateMany({
+        where: { identityRestoreStatus: status, publicationStatus: "HIDDEN", archivedAt: null, owners: { some: { ownerId } } },
+        data: { publicationStatus: status, isVisible: true, identityRestoreStatus: null }
+      });
+    }
     return { ok: true as const };
   }
 
@@ -1301,7 +1280,7 @@ export class EstablishmentService {
     const media = await prisma.portfolioMedia.findMany({ where: { establishmentId }, select: { s3Key: true, thumbS3Key: true } });
     await this.establishments.deleteEstablishment(establishmentId, replacement.id, existing.isDefault);
     for (const key of media.flatMap((m) => [m.s3Key, m.thumbS3Key])) {
-      if (key) await this.storage?.deleteObject(key).catch(() => console.error("[storage] objet orphelin", key));
+      if (key) if (this.storage) await cleanupObject(this.storage, key);
     }
     return { ok: true as const };
   }
@@ -1326,7 +1305,7 @@ export class EstablishmentService {
     }
     await prisma.establishment.update({
       where: { id: establishmentId },
-      data: { archivedAt: archived ? new Date() : null, publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: false }
+      data: { archivedAt: archived ? new Date() : null, publicationStatus: "HIDDEN", isVisible: false, hiddenForUnpaid: false, identityRestoreStatus: null }
     });
     return { ok: true as const };
   }

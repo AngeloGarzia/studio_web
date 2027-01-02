@@ -383,33 +383,42 @@ async function request<T = unknown>(path: string, init?: RequestInit): Promise<T
   return data as T;
 }
 
-const PAGE_SIZE = 100;
+export const PAGE_SIZE = 100;
 export const CHAT_PAGE_SIZE = 50;
-const pageUrl = (path: string, offset: number) => `${path}?limit=${PAGE_SIZE}&offset=${offset}`;
+const pageUrl = (path: string, offset: number) => `${path}${path.includes("?") ? "&" : "?"}limit=${PAGE_SIZE}&offset=${offset}`;
 
-/** Ces écrans filtrent et calculent sur l’ensemble : on enchaîne des pages bornées. */
-async function requestAllPages<T>(path: string): Promise<T[]> {
+/** Une seule page par défaut : la suite se charge à la demande. */
+async function requestPages<T>(path: string, pages = 1): Promise<T[]> {
   const all: T[] = [];
-  for (let offset = 0; ; offset += PAGE_SIZE) {
-    const rows = await request<T[]>(pageUrl(path, offset));
+  for (let i = 0; i < pages; i++) {
+    const rows = await request<T[]>(pageUrl(path, i * PAGE_SIZE));
     if (!Array.isArray(rows)) return all;
     all.push(...rows);
     if (rows.length < PAGE_SIZE) return all;
   }
+  return all;
 }
 
-async function requestAllDirectory(): Promise<DirectoryPayload> {
+export const directoryCounts = (d: DirectoryPayload | null) =>
+  [d?.owners, d?.tenants, d?.users, d?.establishments, d?.managers].map((rows) => rows?.length ?? 0);
+
+async function requestDirectory(pages = 1): Promise<DirectoryPayload> {
   const keys = ["owners", "tenants", "users", "establishments", "managers"] as const;
   const all = await request<DirectoryPayload>(pageUrl("/admin/directory", 0));
   let last = all;
-  for (let offset = PAGE_SIZE; keys.some((k) => (last[k]?.length ?? 0) >= PAGE_SIZE); offset += PAGE_SIZE) {
-    last = await request<DirectoryPayload>(pageUrl("/admin/directory", offset));
+  for (let i = 1; i < pages && directoryCounts(last).some((n) => n >= PAGE_SIZE); i++) {
+    last = await request<DirectoryPayload>(pageUrl("/admin/directory", i * PAGE_SIZE));
     for (const k of keys) (all[k] as unknown[] | undefined)?.push(...(last[k] ?? []));
   }
   return all;
 }
 
 export const api = {
+  adminStorageFailures: () => request<Array<{ id: string; key: string; lastError: string; createdAt: string }>>("/admin/storage-failures"),
+  adminUnverifiedListings: () =>
+    request<Array<{ id: string; name: string; owners: Array<{ id: string; firstName: string; lastName: string; email: string | null; phone: string | null }> }>>("/admin/unverified-listings"),
+  setupPasswordDetails: (token: string) =>
+    request<{ confirmProfile: boolean; profileName?: string; phone?: string }>("/auth/setup-password/details", { method: "POST", body: JSON.stringify({ token }) }),
   adminMailFailures: () =>
     request<Array<{ id: string; label: string; toEmail: string; subject: string; attempts: number; lastError: string; createdAt: string }>>("/admin/mail-failures"),
   health: () => request<{ ok: boolean }>("/health"),
@@ -419,8 +428,8 @@ export const api = {
   savePreferredLocale: (locale: "fr" | "en") =>
     request<{ ok: true }>("/me/locale", { method: "PUT", body: JSON.stringify({ locale }) }),
   login: (email: string, password: string) => request("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
-  setupPassword: (token: string, password: string) =>
-    request("/auth/setup-password", { method: "POST", body: JSON.stringify({ token, password }) }),
+  setupPassword: (token: string, password: string, profile?: { profileName: string; phone: string }) =>
+    request("/auth/setup-password", { method: "POST", body: JSON.stringify({ token, password, ...profile }) }),
   forgotPassword: (email: string) =>
     request<{ ok: true }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
   logout: () => request("/auth/logout", { method: "POST" }),
@@ -606,9 +615,13 @@ export const api = {
 
   createBooking: (payload: { startDate: string; endDate: string; notes?: string; equipment?: string; guestCount?: number; capacityOverflowRequested?: boolean; locale?: "fr" | "en" }) =>
     request("/bookings", { method: "POST", body: JSON.stringify(payload) }),
-  myBookings: () => requestAllPages<ClientBooking>("/bookings/me"),
+  myBookings: (pages = 1) => requestPages<ClientBooking>("/bookings/me", pages),
 
-  adminBookings: () => requestAllPages<AdminBooking>("/admin/bookings"),
+  adminBookings: (pages = 1) => requestPages<AdminBooking>("/admin/bookings", pages),
+  /** Les quittances calculent sur tout l’historique. */
+  adminAllBookings: () => requestPages<AdminBooking>("/admin/bookings", Number.POSITIVE_INFINITY),
+  adminBookingsInRange: (from: string, to: string) =>
+    requestPages<AdminBooking>(`/admin/bookings?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, Number.POSITIVE_INFINITY),
   adminClients: () =>
     request<
       Array<{
@@ -837,19 +850,19 @@ export const api = {
     request<{ id: string; status: string }>("/reviews", { method: "POST", body: JSON.stringify(payload) }),
   publicDecisionDetails: (id: string, token: string, kind: "price" | "extension") =>
     request<DecisionDetails>(`/public/bookings/${encodeURIComponent(id)}/decision-details`, { method: "POST", body: JSON.stringify({ token, kind }) }),
-  decideBookingExtension: (id: string, accept: boolean, expected?: ExpectedProposal) =>
+  decideBookingExtension: (id: string, accept: boolean, expected: ExpectedProposal) =>
     request(`/bookings/${id}/extension-decision`, { method: "POST", body: JSON.stringify({ accept, expected }) }),
-  decideBookingPrice: (id: string, accept: boolean, expected?: ExpectedProposal) =>
+  decideBookingPrice: (id: string, accept: boolean, expected: ExpectedProposal) =>
     request<{ ok: true; priceProposalStatus: "ACCEPTED" | "REFUSED" }>(`/bookings/${id}/price-decision`, {
       method: "POST",
       body: JSON.stringify({ accept, expected })
     }),
-  decidePublicBookingPrice: (id: string, token: string, accept: boolean, expected?: ExpectedProposal) =>
+  decidePublicBookingPrice: (id: string, token: string, accept: boolean, expected: ExpectedProposal) =>
     request<{ ok: true; priceProposalStatus: "ACCEPTED" | "REFUSED" }>(`/public/bookings/${id}/price-decision`, {
       method: "POST",
       body: JSON.stringify({ token, accept, expected })
     }),
-  decidePublicBookingExtension: (id: string, token: string, accept: boolean, expected?: ExpectedProposal) =>
+  decidePublicBookingExtension: (id: string, token: string, accept: boolean, expected: ExpectedProposal) =>
     request<{ ok: true; extensionProposalStatus: "ACCEPTED" | "REFUSED" }>(`/public/bookings/${id}/extension-decision`, {
       method: "POST",
       body: JSON.stringify({ token, accept, expected })
@@ -861,14 +874,10 @@ export const api = {
     }),
   reportUser: (userId: string, reason: string) =>
     request<{ id: string }>(`/reports/users/${userId}`, { method: "POST", body: JSON.stringify({ reason }) }),
-  adminPendingReviews: () =>
-    requestAllPages<{ id: string; rating: number; body: string; establishment: { name: string }; author: { email: string } }>(
-      "/admin/reviews"
-    ),
-  adminPublishedReviews: () =>
-    requestAllPages<{ id: string; rating: number; body: string; ownerReply: string | null; establishment: { name: string } }>(
-      "/admin/reviews/published"
-    ),
+  adminPendingReviews: (pages = 1) =>
+    requestPages<{ id: string; rating: number; body: string; establishment: { name: string }; author: { email: string } }>("/admin/reviews", pages),
+  adminPublishedReviews: (pages = 1) =>
+    requestPages<{ id: string; rating: number; body: string; ownerReply: string | null; establishment: { name: string } }>("/admin/reviews/published", pages),
   adminModerateReview: (id: string, status: "PUBLISHED" | "REJECTED") =>
     request(`/admin/reviews/${id}/moderate`, { method: "POST", body: JSON.stringify({ status }) }),
   adminReplyReview: (id: string, reply: string) =>
@@ -962,7 +971,7 @@ export const api = {
     request<{ ok: true; to: string; owners?: string[] }>(`/admin/establishments/${establishmentId}/tenants/${tenantId}/receipts/${receiptId}/send`, {
       method: "POST"
     }),
-  adminDirectory: () => requestAllDirectory(),
+  adminDirectory: (pages = 1) => requestDirectory(pages),
   adminUpdateDirectoryOwner: (ownerId: string, payload: DirectoryOwnerPayload) =>
     request<DirectoryPayload>(`/admin/directory/owners/${ownerId}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminSaveOwnerSignature: (ownerId: string, png: string) =>

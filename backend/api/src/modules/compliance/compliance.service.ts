@@ -58,6 +58,20 @@ export class ComplianceService {
     return { id: updated.id, ownerReply: updated.ownerReply };
   }
 
+  async listUnverifiedListings() {
+    const rows = await prisma.establishment.findMany({
+      where: { identityRestoreStatus: { not: null } },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+      take: 200,
+      select: {
+        id: true,
+        name: true,
+        owners: { select: { owner: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } } } }
+      }
+    });
+    return rows.map((row) => ({ id: row.id, name: row.name, owners: row.owners.map((link) => link.owner) }));
+  }
+
   listPendingReviews(role: AppRole, page: Page = DEFAULT_PAGE) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
     return prisma.review.findMany({
@@ -91,6 +105,7 @@ export class ComplianceService {
   listUserReports(role: AppRole) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
     return prisma.userReport.findMany({
+      take: 200,
       orderBy: { createdAt: "desc" },
       include: {
         reporter: { select: { email: true, profileName: true } },
@@ -104,6 +119,7 @@ export class ComplianceService {
     return prisma.user.findMany({
       where: { deletionRequestedAt: { not: null }, email: { not: { startsWith: "deleted-" } } },
       orderBy: { deletionRequestedAt: "desc" },
+      take: 200,
       select: { id: true, email: true, profileName: true, deletionRequestedAt: true, role: true }
     });
   }
@@ -172,7 +188,7 @@ export class ComplianceService {
               publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
               owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
             },
-            data: { publicationStatus: "HIDDEN", isVisible: false }
+            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null }
           });
         }
         await tx.owner.update({
@@ -207,7 +223,8 @@ export class ComplianceService {
                 tenantName: null,
                 tenantEmail: null,
                 publicationStatus: "HIDDEN",
-                isVisible: false
+                isVisible: false,
+                identityRestoreStatus: null
               }
             });
             await tx.siteSettings.updateMany({
@@ -355,7 +372,7 @@ export class ComplianceService {
               publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
               owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
             },
-            data: { publicationStatus: "HIDDEN", isVisible: false }
+            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null }
           });
         }
         await tx.owner.update({
@@ -385,7 +402,7 @@ export class ComplianceService {
           if (otherOwners.some((other) => other.owner.userId)) continue;
           await tx.establishment.update({
             where: { id: link.establishmentId },
-            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false }
+            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null }
           });
           await tx.siteSettings.updateMany({
             where: { establishmentId: link.establishmentId },
@@ -481,7 +498,7 @@ export class ComplianceService {
     if (!report.ownerContactedAt) throw new AppError("OWNER_NOT_CONTACTED", 409);
     await prisma.establishment.update({
       where: { id: report.establishmentId },
-      data: { publicationStatus: "HIDDEN", isVisible: false }
+      data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null }
     });
     return { ok: true as const };
   }
@@ -489,6 +506,7 @@ export class ComplianceService {
   listListingReports(role: AppRole) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
     return prisma.listingReport.findMany({
+      take: 200,
       orderBy: { createdAt: "desc" },
       include: { establishment: { select: { name: true } } }
     });

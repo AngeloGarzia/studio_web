@@ -55,7 +55,7 @@ describe("lot4 fiche et prix", () => {
     const c = await openLodging({ surfaceM2: 42, maxGuests: 4, pmrAccessible: true, tourismRegistrationNumber: "3402300012345", depositCents: 77700, priceFrom: { amountCents: 5050, period: "NIGHT" } });
     expect(c.querySelector("h1")!.textContent).toBe("Villa Azur");
     for (const s of ["42 m²", "4 voyageurs", "PMR", "3402300012345", "50,50 € / nuit"]) expect(c.textContent).toContain(s);
-    expect(c.textContent).not.toContain("777");
+    expect(c.textContent).toContain("777 €");
   });
 
   it("lot4.1 R5/R6/R10/L8/L9 : un champ vide est dit explicitement", async () => {

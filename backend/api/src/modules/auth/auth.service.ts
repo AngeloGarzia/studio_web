@@ -1,3 +1,4 @@
+import type { GuestProfile } from "./auth.repository.js";
 import { logMailFailure } from "../mail/mailOutbox.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { revokeToken, signAuthToken } from "../../middleware/auth.js";
@@ -112,12 +113,34 @@ export class AuthService {
     return { ok: true };
   }
 
-  async setupPassword(body: SetupPasswordBody): Promise<AuthSessionResult> {
-    const tokenHash = hashSetupToken(body.token);
+  private async userForSetup(token: string) {
+    const tokenHash = hashSetupToken(token);
     const user = await this.users.findByPasswordSetupHash(tokenHash);
     if (!user || !user.passwordSetupExpires) throw new AppError("TOKEN_INVALID", 400);
     if (user.passwordSetupExpires.getTime() < Date.now()) throw new AppError("TOKEN_EXPIRED", 400);
-    const updated = await this.users.completePasswordSetup(user.id, tokenHash, await hashPassword(body.password));
+    return { user, tokenHash };
+  }
+
+  /** Seul le porteur du lien reçu par e-mail relit les coordonnées saisies avant activation. */
+  async setupDetails(token: string) {
+    const { user } = await this.userForSetup(token);
+    if (!user.isGuest) return { confirmProfile: false as const };
+    return { confirmProfile: true as const, profileName: user.profileName ?? "", phone: user.phone ?? "" };
+  }
+
+  async setupPassword(body: SetupPasswordBody): Promise<AuthSessionResult> {
+    const { user, tokenHash } = await this.userForSetup(body.token);
+    let profile: GuestProfile | undefined;
+    if (user.isGuest) {
+      const profileName = body.profileName || null;
+      const same = profileName !== null && profileName === user.profileName?.trim();
+      profile = {
+        profileName,
+        phone: body.phone || null,
+        ...(same ? {} : { firstName: null, lastName: null, residenceAddress: null })
+      };
+    }
+    const updated = await this.users.completePasswordSetup(user.id, tokenHash, await hashPassword(body.password), profile);
     if (!updated) throw new AppError("TOKEN_INVALID", 400);
     await this.sockets.refreshUser(updated.id);
     const token = signAuthToken({

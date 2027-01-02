@@ -1,3 +1,4 @@
+import type { DateRange } from "../../shared/pagination.js";
 import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import type { Booking, BookingStatus, Prisma, PrismaClient, User } from "@prisma/client";
 import { AppError } from "../../shared/http.js";
@@ -72,7 +73,7 @@ export interface BookingRepository {
   findPlatformImage(id: string): Promise<{ platformImage: Uint8Array | null; platformImageType: string | null } | null>;
   savePlatformImage(id: string, image: Uint8Array, contentType: string): Promise<void>;
   findByUser(userId: string, page?: Page): Promise<Array<Omit<BookingView, "priceDecisionTokenHash" | "extensionTokenHash"> & { establishment: { name: string } }>>;
-  findAllWithUser(page?: Page): Promise<
+  findAllWithUser(page?: Page, range?: DateRange): Promise<
     Array<BookingView & { user: { email: string; profileName: string | null; phone: string | null } }>
   >;
   updateStatus(id: string, status: BookingStatus): Promise<Booking>;
@@ -340,9 +341,9 @@ export class PrismaBookingRepository implements BookingRepository {
     });
   }
 
-  findAllWithUser(page: Page = DEFAULT_PAGE) {
+  findAllWithUser(page: Page = DEFAULT_PAGE, range?: DateRange) {
     return this.prisma.booking.findMany({
-      where: { establishmentId: currentEstablishmentId() },
+      where: { establishmentId: currentEstablishmentId(), ...(range ? { startDate: { lt: range.to }, endDate: { gt: range.from } } : {}) },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       ...page,
       omit: { platformImage: true },

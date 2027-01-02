@@ -1801,8 +1801,42 @@
     min-width: 44px;
   }
 
-  /* Largeur laissée libre pour ne pas écraser le logo de l’en-tête. */
+  .sdg-lang {
+    gap: 0;
+    padding: 0;
+  }
+
   .sdg-lang button {
     min-height: 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+}
+
+/* Le logo garde sa largeur : le bouton voisin passe sur deux lignes si besoin. */
+@media (max-width: 767px) {
+  .sdg-site-header-inner {
+    gap: 0.4rem;
+    padding-right: 0.6rem;
+    padding-left: 0.6rem;
+  }
+
+  .sdg-site-brand {
+    flex: 0 0 auto;
+    gap: 0.35rem;
+  }
+
+  .sdg-site-brand > span {
+    min-width: auto;
+  }
+
+  .sdg-site-propose-mobile,
+  .sdg-site-greeting {
+    flex-shrink: 1;
+    min-width: 0;
+    padding: 0.45rem 0.6rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
 }

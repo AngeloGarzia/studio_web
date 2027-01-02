@@ -1,3 +1,4 @@
+import { cleanupObject } from "../../shared/storageCleanup.js";
 import { randomUUID } from "node:crypto";
 import type { ObjectStorage } from "../../infra/s3.js";
 import { AppError } from "../../shared/http.js";
@@ -157,7 +158,7 @@ export class PortfolioService {
       isPublished: media.publishOnConfirm,
       ...(thumb ? { thumbS3Key: thumbKey } : {})
     });
-    await this.storage.deleteObject(media.s3Key).catch(() => {});
+    await cleanupObject(this.storage, media.s3Key);
     return { ok: true as const, media: toMediaDto(updated) };
   }
 
@@ -222,8 +223,8 @@ export class PortfolioService {
     const media = await this.media.findById(id);
     if (!media) throw new AppError("NOT_FOUND", 404);
     await this.media.delete(id);
-    await this.storage.deleteObject(media.s3Key).catch(() => {});
-    if (media.thumbS3Key) await this.storage.deleteObject(media.thumbS3Key).catch(() => {});
+    await cleanupObject(this.storage, media.s3Key);
+    if (media.thumbS3Key) await cleanupObject(this.storage, media.thumbS3Key);
     return { ok: true as const };
   }
 
@@ -261,9 +262,9 @@ export class PortfolioService {
         if (row.thumbS3Key && nextThumb && nextThumb !== row.thumbS3Key) {
           const thumbOk = await this.storage.copyObject(row.thumbS3Key, nextThumb);
           if (!thumbOk) nextThumb = row.thumbS3Key;
-          else await this.storage.deleteObject(row.thumbS3Key).catch(() => {});
+          else await cleanupObject(this.storage, row.thumbS3Key);
         }
-        if (nextKey !== row.s3Key) await this.storage.deleteObject(row.s3Key).catch(() => {});
+        if (nextKey !== row.s3Key) await cleanupObject(this.storage, row.s3Key);
         await this.media.updateKeys(row.id, nextKey, nextThumb ?? null);
         moved += 1;
       }

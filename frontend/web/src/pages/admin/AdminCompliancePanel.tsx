@@ -1,4 +1,5 @@
 import React from "react";
+import { LoadMore, usePages } from "../../components/LoadMore";
 import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { api } from "../../lib/api";
 
@@ -10,9 +11,14 @@ export function AdminCompliancePanel() {
   const [mailFailures, setMailFailures] = React.useState<Awaited<ReturnType<typeof api.adminMailFailures>>>([]);
   const [error, setError] = React.useState<string | null>(null);
 
+  const [unverified, setUnverified] = React.useState<Awaited<ReturnType<typeof api.adminUnverifiedListings>>>([]);
+  const [storage, setStorage] = React.useState<Awaited<ReturnType<typeof api.adminStorageFailures>>>([]);
+  const pager = usePages();
+  const { pages } = pager;
+
   const reload = React.useCallback(async () => {
     const [nextReviews, nextListings, nextUsers, nextDeletions] = await Promise.all([
-      api.adminPendingReviews(),
+      api.adminPendingReviews(pages.current),
       api.adminListingReports(),
       api.adminUserReports(),
       api.adminDeletionRequests()
@@ -22,7 +28,13 @@ export function AdminCompliancePanel() {
     setUserReports(nextUsers);
     setDeletions(nextDeletions);
     setMailFailures(await api.adminMailFailures().catch(() => []));
-  }, []);
+    const [nextUnverified, nextStorage] = await Promise.all([
+      api.adminUnverifiedListings().catch(() => []),
+      api.adminStorageFailures().catch(() => [])
+    ]);
+    setUnverified(nextUnverified);
+    setStorage(nextStorage);
+  }, [pages]);
 
   React.useEffect(() => {
     void reload().catch(() => setError("Les signalements n’ont pas pu être chargés."));
@@ -43,6 +55,44 @@ export function AdminCompliancePanel() {
           <ul className="mt-1 space-y-1">
             {mailFailures.map((m) => (
               <li key={m.id}>{new Date(m.createdAt).toLocaleString("fr-FR")} · {m.toEmail} · {m.subject} ({m.lastError})</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {storage.length > 0 ? (
+        <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+          <h3 className="font-bold">Fichiers non supprimés du stockage</h3>
+          <ul className="mt-1 space-y-1 break-all">
+            {storage.map((s) => (
+              <li key={s.id}>{new Date(s.createdAt).toLocaleString("fr-FR")} · {s.key} ({s.lastError})</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {unverified.length > 0 ? (
+        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          <h3 className="font-bold">Logements masqués : identité du propriétaire à vérifier</h3>
+          <ul className="mt-2 space-y-2">
+            {unverified.map((row) => (
+              <li key={row.id}>
+                <p className="font-semibold">{row.name}</p>
+                {row.owners.length === 0 ? <p>Aucun propriétaire rattaché.</p> : null}
+                {row.owners.map((o) => (
+                  <div key={o.id} className="mt-1 flex flex-wrap items-center gap-2">
+                    <span>{o.firstName} {o.lastName} · {o.email || "sans e-mail"}{o.phone ? ` · ${o.phone}` : ""}</span>
+                    <button
+                      type="button"
+                      className="sdg-btn-primary"
+                      disabled={action.busy}
+                      onClick={() => void action.run(() => api.adminVerifyOwnerIdentity(o.id), "Identité vérifiée, logements remis en ligne.", "Confirmez-vous avoir vérifié l’identité de ce propriétaire ? Ses logements masqués pour ce motif seront remis en ligne.")}
+                    >
+                      Valider l’identité
+                    </button>
+                  </div>
+                ))}
+              </li>
             ))}
           </ul>
         </div>
@@ -78,6 +128,7 @@ export function AdminCompliancePanel() {
           </li>
         ))}
       </ul>
+      <LoadMore pager={pager} counts={[reviews.length]} reload={reload} />
 
       <h3 className="mt-4 text-sm font-bold text-slate-800">Annonces signalées</h3>
       {listingReports.length === 0 ? <p className="mt-1 text-sm text-slate-600">Aucun signalement d’annonce.</p> : null}

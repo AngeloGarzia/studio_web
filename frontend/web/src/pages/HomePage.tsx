@@ -294,6 +294,8 @@ export function HomePage() {
   const [lodgingFacts, setLodgingFacts] = React.useState<CardFacts & {
     name: string;
     distanceThermesKm?: number | null;
+    depositCents?: number | null;
+    depositReturnDays?: number | null;
     pmrAccessible?: boolean;
     petsAllowed?: boolean | null;
     smokingAllowed?: boolean | null;
@@ -413,6 +415,8 @@ export function HomePage() {
           minNights: lodging.minNights,
           maxGuests: lodging.maxGuests,
           distanceThermesKm: lodging.distanceThermesKm,
+          depositCents: lodging.depositCents,
+          depositReturnDays: lodging.depositReturnDays,
           pmrAccessible: lodging.pmrAccessible,
           petsAllowed: lodging.petsAllowed,
           smokingAllowed: lodging.smokingAllowed,
@@ -1382,6 +1386,10 @@ export function HomePage() {
                 <p>{t("lodging.checkIn", { time: lodgingFacts.checkInTime || unset })}</p>
                 <p>{t("lodging.checkOut", { time: lodgingFacts.checkOutTime || unset })}</p>
                 <p>{minStay > 1 ? t("lodging.minNights", { count: minStay }) : t("lodging.minNightOne")}</p>
+                <p>
+                  {lodgingFacts.depositCents ? t("lodging.deposit", { euros: centsAsEuroStr(lodgingFacts.depositCents) }) : t("booking.noDeposit")}
+                  {lodgingFacts.depositCents && lodgingFacts.depositReturnDays != null ? ` ${t("booking.depositReturn", { count: lodgingFacts.depositReturnDays })}` : ""}
+                </p>
                 {frenchCancellationNotice ? null : <p>{t("lodging.cancel", { text: lodgingFacts.cancellationPolicy?.trim() || unset })}</p>}
                 <p>{t("lodging.registration", { value: lodgingFacts.tourismRegistrationNumber?.trim() || unset })}</p>
               </>

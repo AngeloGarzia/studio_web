@@ -1,7 +1,7 @@
 import { getEnv } from "../../config/env.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import type { MailSender, SendMailInput } from "../../infra/mail.js";
-import { logMailFailure, queueFailedMail, retryQueuedMails } from "./mailOutbox.js";
+import { logMailFailure, sendWithOutbox, trackDispatch, retryQueuedMails } from "./mailOutbox.js";
 import { eurosToLetters, formatEuro, formatYmdLong } from "../../shared/eurosFr.js";
 import { renderQuittancePdf, type QuittanceSignature } from "./quittancePdf.js";
 import type { SettingsRepository } from "../settings/settings.repository.js";
@@ -396,14 +396,8 @@ export class MailService {
       console.warn(`[mail] ${label} non envoyé : SMTP désactivé`);
       return;
     }
-    const send = async (input: SendMailInput) => {
-      try {
-        await this.mail.send(input);
-      } catch (err) {
-        await queueFailedMail(label, input, err);
-      }
-    };
-    void fn(send).catch((err) => logMailFailure(label, err));
+    const send = (input: SendMailInput) => sendWithOutbox(this.mail, label, input);
+    trackDispatch(fn(send).catch((err) => logMailFailure(label, err)));
   }
 
   retryOutbox(now = new Date()) {

@@ -28,7 +28,7 @@ const booking = (establishmentId: string, userId: string, respondBy: Date) =>
     data: { establishmentId, userId, startDate: new Date("2030-06-10"), endDate: new Date("2030-06-12"), status: "PENDING", respondBy }
   });
 
-const outboxRows = () => prisma.$queryRawUnsafe<Array<{ status: string; attempts: number; toEmail: string; text: string }>>('SELECT * FROM "MailOutbox"');
+const outboxRows = () => prisma.$queryRawUnsafe<Array<{ status: string; attempts: number; toEmail: string; text: string }>>('SELECT * FROM "MailOutbox" WHERE "lastError" <> \'\'');
 const until = async (fn: () => Promise<boolean>) => {
   for (let i = 0; i < 50; i++) {
     if (await fn()) return;
@@ -147,7 +147,7 @@ describe("lot2.2/2.3 jobs", () => {
     expect(JSON.stringify(log.mock.calls)).toContain("poison");
   });
 
-  it("P2 : propriétaire sans e-mail signalé une fois à l’admin, sans relance comptée ni masquage", async () => {
+  it("P2 : propriétaire sans e-mail signalé une fois à l’admin, l’alerte vaut avis initial", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const owner = await createOwnerA();
     await prisma.owner.update({ where: { id: owner.ownerProfileId }, data: { email: null } });
@@ -159,7 +159,7 @@ describe("lot2.2/2.3 jobs", () => {
     expect(state.sent).toHaveLength(1);
     expect(state.sent[0]!.to[0]!.email).toBe("admin-test@example.test");
     const row = await prisma.establishment.findUniqueOrThrow({ where: { id: owner.lodging.id } });
-    expect(row.calendarReminderCount).toBe(0);
+    expect(row.calendarReminderCount).toBe(1);
     expect(row.publicationStatus).toBe("PUBLISHED");
   });
 });

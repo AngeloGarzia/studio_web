@@ -1,3 +1,4 @@
+import type { DateRange } from "../../shared/pagination.js";
 import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { checkImage } from "../../shared/imageCheck.js";
 import { consumeEmailCode, issueEmailCode } from "../../shared/emailProof.js";
@@ -24,7 +25,7 @@ import { parseUiLocale } from "../../shared/uiLocale.js";
 import { mailCopy } from "../mail/mailCopy.js";
 
 function assertExpected(expected: ExpectedProposal, priceCents: number | null, start: Date | null, end: Date | null) {
-  if (!expected) return;
+  if (!expected) throw new AppError("EXPECTED_REQUIRED", 400);
   if (expected.priceCents !== priceCents || !start || !end || expected.startDate !== utcYmd(start) || expected.endDate !== utcYmd(end)) {
     throw new AppError("PROPOSAL_CHANGED", 409);
   }
@@ -725,7 +726,7 @@ export class BookingService {
     }
     const existing = await this.bookings.findUserByEmailInsensitive(normalizeEmail(body.client!.email));
     if (existing) {
-      if (!scoped.some((c) => c.id === existing.id)) throw new AppError("CLIENT_OUT_OF_SCOPE", 409);
+      if (!scoped.some((c) => c.id === existing.id)) throw new AppError("CLIENT_UNAVAILABLE", 409, "Impossible d’enregistrer ce client. Contactez l’administrateur.");
       return { user: existing, created: false as const };
     }
     return this.findOrCreateClient({ ...body.client!, residenceAddress });
@@ -801,8 +802,8 @@ export class BookingService {
     return rows.map(({ establishment, ...row }) => ({ ...row, lodgingName: establishment.name }));
   }
 
-  async adminList(role: AppRole, page: Page = DEFAULT_PAGE) {
-    const rows = await this.bookings.findAllWithUser(page);
+  async adminList(role: AppRole, page: Page = DEFAULT_PAGE, range?: DateRange) {
+    const rows = await this.bookings.findAllWithUser(page, range);
     if (role !== "MANAGER") return rows;
     return this.redactMonthlyTenantsFromBookings(rows);
   }

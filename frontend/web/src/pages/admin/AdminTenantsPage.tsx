@@ -1,3 +1,5 @@
+import { LoadMore, usePages } from "../../components/LoadMore";
+import { directoryCounts } from "../../lib/api";
 import React from "react";
 import { api, type DirectoryPayload, type DirectoryTenant } from "../../lib/api";
 import { DateField, ymdToJjmmaaaa } from "../../lib/dateField";
@@ -32,10 +34,18 @@ export function AdminTenantsPage() {
   const [notice, setNotice] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState<DirectoryTenant | null>(null);
 
+  const pager = usePages();
+  const { pages } = pager;
   const reload = React.useCallback(async () => {
     setError(null);
-    setData(await api.adminDirectory());
-  }, []);
+    setData(await api.adminDirectory(pages.current));
+  }, [pages]);
+  /** Les écritures renvoient la première page : on recharge celles déjà ouvertes. */
+  const applySaved = (next: DirectoryPayload) => {
+    if (pages.current > 1) void reload().catch((e: unknown) => setError(messageOf(e)));
+    else setData(next);
+  };
+  const loadMore = <LoadMore pager={pager} counts={directoryCounts(data)} reload={reload} label="Afficher plus" />;
 
   React.useEffect(() => {
     void reload().catch((e: unknown) => setError(messageOf(e)));
@@ -94,13 +104,14 @@ export function AdminTenantsPage() {
         ) : null}
         {!data && !error ? <p className="px-4 py-6 text-sm font-semibold text-slate-700">Chargement…</p> : null}
       </div>
+      {loadMore}
       {editing && data ? (
         <TenantEditModal
           tenant={editing}
           establishments={data.establishments}
           onClose={() => setEditing(null)}
           onSaved={(next) => {
-            setData(next);
+            applySaved(next);
             setEditing(null);
             setNotice("Locataire enregistré.");
             setError(null);

@@ -17,6 +17,8 @@ export type AuthUserRow = Pick<
   | "preferredLocale"
 >;
 
+export type GuestProfile = { profileName: string | null; phone: string | null; firstName?: null; lastName?: null; residenceAddress?: null };
+
 export interface AuthRepository {
   findByEmailNormalized(email: string): Promise<AuthUserRow | null>;
   findById(id: string): Promise<AuthUserRow | null>;
@@ -34,7 +36,7 @@ export interface AuthRepository {
   clearLoginFailures(id: string): Promise<boolean>;
   findByPasswordSetupHash(hash: string): Promise<(AuthUserRow & { passwordSetupExpires: Date | null }) | null>;
   setPasswordSetup(id: string, tokenHash: string, expires: Date): Promise<void>;
-  completePasswordSetup(id: string, tokenHash: string, passwordHash: string): Promise<AuthUserRow | null>;
+  completePasswordSetup(id: string, tokenHash: string, passwordHash: string, profile?: GuestProfile): Promise<AuthUserRow | null>;
   setPreferredLocale(id: string, locale: "fr" | "en"): Promise<void>;
 }
 
@@ -134,7 +136,7 @@ export class PrismaAuthRepository implements AuthRepository {
     });
   }
 
-  async completePasswordSetup(id: string, tokenHash: string, passwordHash: string) {
+  async completePasswordSetup(id: string, tokenHash: string, passwordHash: string, profile?: GuestProfile) {
     const consumed = await this.prisma.user.updateMany({
       where: {
         id,
@@ -142,6 +144,7 @@ export class PrismaAuthRepository implements AuthRepository {
         passwordSetupExpires: { gt: new Date() }
       },
       data: {
+        ...profile,
         passwordHash,
         passwordSetupTokenHash: null,
         passwordSetupExpires: null,

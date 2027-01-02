@@ -50,11 +50,11 @@ export async function runComplianceJobs(mail: MailService, now = new Date()): Pr
 
 const reachable = (owners: OwnerLink[]) => owners.some((link) => Boolean(link.owner.email?.trim()));
 
-/** Aucun propriétaire joignable : l’admin est prévenu une fois, aucune relance n’est comptée. */
-async function alertUnreachable(mail: MailService, key: string, text: string) {
+/** Aucun propriétaire joignable : l’admin est prévenu une fois par clé. */
+async function alertUnreachable(mail: MailService, key: string, text: string): Promise<boolean> {
   console.warn(`[compliance] propriétaire injoignable ${key}`);
   const claimed = await prisma.jobAlert.createMany({ data: [{ key }], skipDuplicates: true });
-  if (claimed.count === 0) return;
+  if (claimed.count === 0) return true;
   let sent = false;
   try {
     sent = await mail.sendAdminNotice("Propriétaire injoignable par e-mail", text);
@@ -62,6 +62,7 @@ async function alertUnreachable(mail: MailService, key: string, text: string) {
     logMailFailure("admin-unreachable", error);
   }
   if (!sent) await prisma.jobAlert.deleteMany({ where: { key } });
+  return sent;
 }
 
 async function expireBookings(mail: MailService, now: Date) {
@@ -152,6 +153,20 @@ async function remindCalendars(mail: MailService, now: Date) {
         return;
       }
       const last = lodging.calendarReminderAt;
+      const marker = (d: Date) => `calendar-noemail:${lodging.id}:${d.getTime()}`;
+      const unreachable = !reachable(lodging.owners);
+      if (unreachable && !(last && lodging.calendarReminderCount > 0 && (await prisma.jobAlert.findUnique({ where: { key: marker(last) } })))) {
+        // Décision du 2 janvier 2027 : l’alerte admin confirmée vaut avis initial et lance le compteur.
+        const alerted = await alertUnreachable(
+          mail,
+          marker(now),
+          `Le calendrier de « ${lodging.name} » n’est plus à jour et aucun propriétaire n’a d’adresse e-mail. Sans mise à jour, le logement sera masqué après 3 échéances de 48 heures, puis 48 heures supplémentaires.`
+        );
+        if (alerted) {
+          await prisma.establishment.update({ where: { id: lodging.id }, data: { calendarReminderCount: 1, calendarReminderAt: now } });
+        }
+        return;
+      }
       if (last && now.getTime() - last.getTime() < REMINDER_GAP_MS) return;
       if (lodging.calendarReminderCount >= REMINDERS_BEFORE_HIDE) {
         await prisma.establishment.update({
@@ -160,12 +175,14 @@ async function remindCalendars(mail: MailService, now: Date) {
         });
         return;
       }
-      if (!reachable(lodging.owners)) {
-        await alertUnreachable(
-          mail,
-          `calendar:${lodging.id}:${updatedAt.getTime()}`,
-          `Le calendrier de « ${lodging.name} » n’est plus à jour et aucun propriétaire n’a d’adresse e-mail. Aucune relance n’est comptée.`
-        );
+      if (unreachable) {
+        await prisma.$transaction([
+          prisma.jobAlert.createMany({ data: [{ key: marker(now) }], skipDuplicates: true }),
+          prisma.establishment.update({
+            where: { id: lodging.id },
+            data: { calendarReminderCount: lodging.calendarReminderCount + 1, calendarReminderAt: now }
+          })
+        ]);
         return;
       }
       const nextCount = lodging.calendarReminderCount + 1;
@@ -236,9 +253,40 @@ async function remindSubscriptions(mail: MailService, now: Date) {
   }
 }
 
+const NO_VERIFIED_OWNER = { owners: { none: { owner: { identityVerifiedAt: { not: null } } } } };
+
+/** P1 sans exception pour l’existant : tout bien public sans propriétaire vérifié est masqué. */
+export async function enforceVerifiedOwners(mail: MailService): Promise<void> {
+  const rows = await prisma.establishment.findMany({
+    where: { publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] }, ...NO_VERIFIED_OWNER },
+    include: { owners: { include: { owner: { include: { user: { select: { email: true } } } } } } },
+    orderBy: { id: "asc" },
+    take: 500
+  });
+  for (const lodging of rows) {
+    await isolated(`identité ${lodging.id}`, async () => {
+      const { count } = await prisma.establishment.updateMany({
+        where: { id: lodging.id, publicationStatus: lodging.publicationStatus, ...NO_VERIFIED_OWNER },
+        data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: lodging.publicationStatus }
+      });
+      if (count === 0) return;
+      for (const { owner } of lodging.owners) {
+        const to = owner.email?.trim() || owner.user?.email;
+        if (!to) continue;
+        mail.notifyNotice({
+          to,
+          name: `${owner.firstName} ${owner.lastName}`.trim(),
+          subject: "Votre logement est masqué en attendant la vérification de votre identité",
+          text: `Le logement « ${lodging.name} » n’apparaît plus sur balaruc.fr, car l’identité de son propriétaire n’a pas encore été vérifiée. Contactez l’administrateur pour la faire vérifier : le logement sera alors remis en ligne.`
+        });
+      }
+    });
+  }
+}
+
 export function startComplianceJobs(mail: MailService): void {
   const run = () => {
-    void runComplianceJobs(mail).catch((error: unknown) => {
+    void isolated("identités", () => enforceVerifiedOwners(mail)).then(() => runComplianceJobs(mail)).catch((error: unknown) => {
       const detail = error instanceof Error ? error.message : "jobs impossibles";
       console.error("[compliance]", detail);
     });

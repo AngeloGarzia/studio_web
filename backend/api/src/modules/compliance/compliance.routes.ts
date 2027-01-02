@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { listMailFailures } from "../mail/mailOutbox.js";
+import { listStorageFailures } from "../../shared/storageCleanup.js";
 import { z } from "zod";
 import { requireAdmin, requireAuth, requireSuperAdmin } from "../../middleware/auth.js";
 import { parsePage } from "../../shared/pagination.js";
@@ -29,6 +30,8 @@ export function createComplianceRouter(service: ComplianceService): Router {
     requireSuperAdmin,
     asyncHandler(async (_req, res) => res.json(await listMailFailures()))
   );
+  r.get("/admin/storage-failures", requireSuperAdmin, asyncHandler(async (_req, res) => res.json(await listStorageFailures())));
+  r.get("/admin/unverified-listings", requireSuperAdmin, asyncHandler(async (_req, res) => res.json(await service.listUnverifiedListings())));
   r.post(
     "/reviews",
     requireAuth,

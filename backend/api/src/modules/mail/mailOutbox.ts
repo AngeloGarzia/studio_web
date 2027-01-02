@@ -38,6 +38,59 @@ export async function queueFailedMail(label: string, input: SendMailInput, error
   }
 }
 
+const inFlight = new Set<Promise<unknown>>();
+
+export function trackDispatch(task: Promise<unknown>) {
+  inFlight.add(task);
+  void task.finally(() => inFlight.delete(task));
+}
+
+/** Attend la fin des envois en cours, dans la limite donnée. */
+export async function settleDispatches(maxMs = 2000) {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.allSettled([...inFlight]), new Promise((res) => (timer = setTimeout(res, maxMs)))]);
+  clearTimeout(timer);
+}
+
+/** La ligne existe avant le premier envoi : un arrêt brutal laisse la reprise la renvoyer. */
+export async function sendWithOutbox(sender: MailSender, label: string, input: SendMailInput) {
+  const to = input.to[0];
+  let id: string | null = null;
+  if (to) {
+    try {
+      id = (
+        await prisma.mailOutbox.create({
+          data: {
+            label,
+            toEmail: to.email.trim().toLowerCase(),
+            toName: to.name ?? null,
+            subject: input.subject,
+            text: input.text,
+            html: input.html,
+            lastError: "",
+            nextAttemptAt: new Date(Date.now() + LEASE_MS)
+          },
+          select: { id: true }
+        })
+      ).id;
+    } catch (e) {
+      console.error(`[mail][alerte] ${label} : file indisponible avant envoi : ${mailErrorText(e)}`);
+    }
+  }
+  try {
+    await sender.send(input);
+  } catch (error) {
+    if (!id) return queueFailedMail(label, input, error);
+    logMailFailure(label, error);
+    await prisma.mailOutbox.updateMany({
+      where: { id },
+      data: { lastError: mailErrorText(error), nextAttemptAt: new Date(Date.now() + RETRY_DELAYS_MS[0]!) }
+    });
+    return;
+  }
+  if (id) await prisma.mailOutbox.deleteMany({ where: { id } });
+}
+
 export async function retryQueuedMails(sender: MailSender, now = new Date()) {
   await prisma.mailOutbox.deleteMany({
     where: { status: "FAILED", createdAt: { lt: new Date(now.getTime() - FAILED_RETENTION_MS) } }

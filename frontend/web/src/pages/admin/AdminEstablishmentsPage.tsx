@@ -1,3 +1,4 @@
+import { LoadMore, usePages } from "../../components/LoadMore";
 import React from "react";
 import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { EditEstablishmentModal } from "../../components/EditEstablishmentModal";
@@ -58,6 +59,7 @@ type EstablishmentRow = {
   depositReturnDays?: number | null;
   maxGuests: number | null;
   archivedAt?: string | null;
+  hiddenForIdentity?: boolean;
   active: boolean;
 };
 
@@ -1202,10 +1204,13 @@ function OwnerDirectory({
 
 function OwnerReviewReplies() {
   const [reviews, setReviews] = React.useState<Awaited<ReturnType<typeof api.adminPublishedReviews>>>([]);
+  const pager = usePages();
+  const { pages } = pager;
+  const reload = React.useCallback(async () => setReviews(await api.adminPublishedReviews(pages.current)), [pages]);
   React.useEffect(() => {
-    void api.adminPublishedReviews().then(setReviews).catch(() => setReviews([]));
-  }, []);
-  const action = useAdminAction(async () => setReviews(await api.adminPublishedReviews()));
+    void reload().catch(() => setReviews([]));
+  }, [reload]);
+  const action = useAdminAction(reload);
   if (reviews.length === 0) return null;
   return (
     <section className="sdg-card mt-6 p-4">
@@ -1232,6 +1237,7 @@ function OwnerReviewReplies() {
           </li>
         ))}
       </ul>
+      <LoadMore pager={pager} counts={[reviews.length]} reload={reload} />
     </section>
   );
 }
@@ -1380,6 +1386,11 @@ export function AdminEstablishmentsPage() {
                 {row.isVisible ? "Visible sur l’accueil" : "Masqué sur l’accueil"}
                 {row.archivedAt ? " · Archivé" : row.publicationStatus ? ` · ${PUBLICATION_LABELS[row.publicationStatus] ?? row.publicationStatus}` : ""}
               </p>
+              {row.hiddenForIdentity ? (
+                <p role="status" className="mt-1 text-sm font-semibold text-amber-900">
+                  {isAdmin ? "Masqué : identité du propriétaire à vérifier." : "Masqué en attendant la vérification de votre identité. Contactez l’administrateur pour le remettre en ligne."}
+                </p>
+              ) : null}
               {row.active ? <p className="mt-1 text-sm font-bold text-water-800">En cours</p> : null}
             </div>
             <div className="flex flex-wrap gap-2 sm:justify-end">

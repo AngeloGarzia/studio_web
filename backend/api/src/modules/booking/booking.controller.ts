@@ -2,7 +2,7 @@ import { mediaHeaders } from "../../middleware/security.js";
 import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/auth.js";
 import { extraAttachments, readPayload } from "../../shared/mailAttachments.js";
-import { parsePage } from "../../shared/pagination.js";
+import { parsePage, parseRange } from "../../shared/pagination.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import {
   AdminCreateBookingBodySchema,
@@ -44,7 +44,7 @@ export class BookingController {
   });
 
   adminList = asyncHandler(async (req: AuthedRequest, res) => {
-    return res.json(await this.bookings.adminList(req.auth!.role, parsePage(req.query)));
+    return res.json(await this.bookings.adminList(req.auth!.role, parsePage(req.query), parseRange(req.query)));
   });
 
   adminClients = asyncHandler(async (req: AuthedRequest, res) => {

@@ -1,3 +1,5 @@
+import { LoadMore, usePages } from "../../components/LoadMore";
+import { directoryCounts } from "../../lib/api";
 import React from "react";
 import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
 import { EditEstablishmentModal, type EditableEstablishment } from "../../components/EditEstablishmentModal";
@@ -1210,10 +1212,18 @@ export function AdminUsersPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
 
+  const pager = usePages();
+  const { pages } = pager;
   const reload = React.useCallback(async () => {
     setError(null);
-    setData(await api.adminDirectory());
-  }, []);
+    setData(await api.adminDirectory(pages.current));
+  }, [pages]);
+  /** Les écritures renvoient la première page : on recharge celles déjà ouvertes. */
+  const applySaved = (next: DirectoryPayload) => {
+    if (pages.current > 1) void reload().catch((e: unknown) => setError(messageOf(e)));
+    else setData(next);
+  };
+  const loadMore = <LoadMore pager={pager} counts={directoryCounts(data)} reload={reload} label="Afficher plus" />;
 
   React.useEffect(() => {
     void reload().catch((e: unknown) => setError(messageOf(e)));
@@ -1256,7 +1266,7 @@ export function AdminUsersPage() {
         establishments={data?.establishments ?? []}
         canManageAccounts={canManageAccounts}
         onCreated={(next) => {
-          setData(next);
+          applySaved(next);
           const mailed = mailFeedback(next);
           setNotice(mailed.notice);
           setError(mailed.error);
@@ -1271,8 +1281,9 @@ export function AdminUsersPage() {
       />
       {notice ? <p className="mt-3 text-sm font-semibold text-emerald-800">{notice}</p> : null}
       {error ? <p className="mt-3 text-sm font-semibold text-rose-700">{error}</p> : null}
+      {loadMore}
       {canManageAccounts ? <AdminCompliancePanel /> : null}
-      {canManageAccounts ? <ManagerPanel managers={data?.managers ?? []} onChanged={setData} /> : null}
+      {canManageAccounts ? <ManagerPanel managers={data?.managers ?? []} onChanged={applySaved} /> : null}
       <div className="mt-4 grid grid-cols-1 gap-3">
         {owners.map((owner) => (
           <OwnerTile
@@ -1281,7 +1292,7 @@ export function AdminUsersPage() {
             users={data?.users ?? []}
             canManageAccounts={canManageAccounts}
             meId={meId}
-            onSaved={setData}
+            onSaved={applySaved}
           />
         ))}
         {tenants.map((tenant) => (
@@ -1291,7 +1302,7 @@ export function AdminUsersPage() {
             users={data?.users ?? []}
             establishments={data?.establishments ?? []}
             canManageAccounts={canManageAccounts}
-            onSaved={setData}
+            onSaved={applySaved}
           />
         ))}
         {data && owners.length === 0 && tenants.length === 0 ? (

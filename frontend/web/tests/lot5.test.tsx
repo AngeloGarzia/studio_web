@@ -17,18 +17,24 @@ beforeEach(() => {
 const rows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ id: String(from + i) }));
 
 describe("lot5b pagination côté client", () => {
-  it("les listes complètes enchaînent les pages sans rien perdre", async () => {
+  it("une page par défaut, la suite seulement sur demande", async () => {
     const f = vi.fn(async (url: string) => {
       const offset = Number(new URL(url, "http://x").searchParams.get("offset"));
       const page = offset === 0 ? rows(100) : rows(3, 100);
       return new Response(JSON.stringify(url.includes("directory") ? { owners: [], tenants: [], users: page, establishments: [], managers: [] } : page));
     });
     vi.stubGlobal("fetch", f);
-    expect(await api.adminBookings()).toHaveLength(103);
-    expect(await api.myBookings()).toHaveLength(103);
-    expect(await api.adminPendingReviews()).toHaveLength(103);
-    expect(await api.adminPublishedReviews()).toHaveLength(103);
-    expect((await api.adminDirectory()).users).toHaveLength(103);
+    expect(await api.adminBookings()).toHaveLength(100);
+    expect(await api.adminBookings(2)).toHaveLength(103);
+    expect(await api.myBookings()).toHaveLength(100);
+    expect(await api.myBookings(2)).toHaveLength(103);
+    expect(await api.adminPendingReviews()).toHaveLength(100);
+    expect(await api.adminPendingReviews(2)).toHaveLength(103);
+    expect(await api.adminPublishedReviews()).toHaveLength(100);
+    expect(await api.adminPublishedReviews(2)).toHaveLength(103);
+    expect((await api.adminDirectory()).users).toHaveLength(100);
+    expect((await api.adminDirectory(2)).users).toHaveLength(103);
+    expect(await api.adminAllBookings()).toHaveLength(103);
   });
 
   it("chat : les messages précédents se chargent à la demande", async () => {

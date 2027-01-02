@@ -175,6 +175,8 @@ model Establishment {
   calendarReminderAt DateTime?
   /** Masqué pour abonnement impayé (T7) : rétabli quand l’admin marque PAID. */
   hiddenForUnpaid Boolean @default(false)
+  /// Masqué faute de propriétaire vérifié (P1) : statut rendu à la vérification.
+  identityRestoreStatus PublicationStatus?
   /// Archivé : conservé pour ses traces, jamais public.
   archivedAt DateTime?
 
@@ -729,9 +731,11 @@ model EmailProof {
 }
 
 /** Jeton de session révoqué à la déconnexion, gardé jusqu’à son expiration. */
-model RevokedSession {
-  tokenHash String   @id
-  expiresAt DateTime
+model StorageFailure {
+  id        String   @id @default(cuid())
+  key       String
+  lastError String
+  createdAt DateTime @default(now())
 
-  @@index([expiresAt])
+  @@index([createdAt])
 }

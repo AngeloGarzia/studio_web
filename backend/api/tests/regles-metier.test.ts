@@ -1,3 +1,4 @@
+import { expectedFor } from "./expectedProposal.js";
 import { verifiedRequest } from "./verifiedRequest.js";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -89,7 +90,7 @@ async function acceptExtensionFromMail(bookingId: string) {
   const token = decodeURIComponent(/token=([A-Za-z0-9._-]+)/.exec(notice!.text)![1]!);
   const res = await httpClient()
     .post(`/api/public/bookings/${bookingId}/extension-decision`)
-    .send({ token, accept: true });
+    .send({ token, accept: true, expected: await expectedFor(bookingId, "extension") });
   expect(res.status).toBe(200);
 }
 
@@ -396,7 +397,7 @@ describe("règles métier", () => {
     expect(proposed.status).toBe(200);
     const decided = await (await loginCookieClient(client))
       .post(`/api/bookings/${asked.body.id}/price-decision`)
-      .send({ accept: true });
+      .send({ accept: true, expected: await expectedFor(asked.body.id) });
     expect(decided.status).toBe(200);
     expect(decided.body.priceProposalStatus).toBe("ACCEPTED");
   });
@@ -1219,7 +1220,7 @@ describe("règles métier", () => {
     expect(noToken.status).toBe(403);
     const decided = await httpClient()
       .post(`/api/public/bookings/${asked.body.bookingId}/price-decision`)
-      .send({ token, accept: true });
+      .send({ token, accept: true, expected: await expectedFor(asked.body.bookingId) });
     expect(decided.status).toBe(200);
     expect(decided.body.priceProposalStatus).toBe("ACCEPTED");
     const booking = await prisma.booking.findUniqueOrThrow({ where: { id: asked.body.bookingId } });
@@ -1232,7 +1233,6 @@ describe("règles métier", () => {
 
   it("P2 : une relance n’est comptée qu’après envoi réel", async () => {
     const owner = await createOwnerA();
-    await prisma.owner.update({ where: { id: owner.ownerProfileId }, data: { email: null } });
     await prisma.establishment.update({
       where: { id: owner.lodging.id },
       data: {
@@ -1243,7 +1243,9 @@ describe("règles métier", () => {
         isVisible: true
       }
     });
-    await runComplianceJobs(mail(), new Date());
+    const failing = mail();
+    failing.sendNotice = async () => false;
+    await runComplianceJobs(failing, new Date());
     const row = await prisma.establishment.findUniqueOrThrow({ where: { id: owner.lodging.id } });
     expect(row.calendarReminderCount).toBe(0);
     expect(row.publicationStatus).toBe("PUBLISHED");
