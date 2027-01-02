@@ -100,7 +100,13 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
                 }
               }, "Calendrier synchronisé.")}>Synchroniser maintenant</button>
               {f.lastError === "ICAL_SUSPICIOUS" ? (
-                <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(() => api.adminSyncIcalFeed(f.id, true), "Dates libérées.", `Avez-vous vérifié que ces dates sont bien libres sur ${f.provider} ? Elles redeviendront réservables.`)}>Confirmer la libération des dates</button>
+                <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
+                  const r = await api.adminSyncIcalFeed(f.id, true);
+                  if (r.lastError && !WARNINGS[r.lastError]) {
+                    await load();
+                    throw { error: "ICAL_SYNC_FAILED" };
+                  }
+                }, "Dates libérées.", `Avez-vous vérifié que ces dates sont bien libres sur ${f.provider} ? Elles redeviendront réservables.`)}>Confirmer la libération des dates</button>
               ) : null}
               <button type="button" className="sdg-btn-danger" disabled={action.busy} onClick={() => void action.run(() => api.adminRemoveIcalFeed(f.id), "Calendrier supprimé.", "Supprimer ce calendrier ? Les dates qu’il bloque seront libérées.")}>Supprimer</button>
             </div>

@@ -54,6 +54,16 @@ describe("correctif 3 : vidage après publication", () => {
     await set(id, { publicationStatus: "DRAFT", identityRestoreStatus: null });
     expect((await agent.patch(`/api/admin/establishments/${id}`).send({ maxGuests: null })).status).toBe(200);
   });
+
+  it("un détour par la location au mois ne contourne pas la confirmation", async () => {
+    const { id, agent } = await complete();
+    await set(id, { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: "PUBLISHED" });
+    const patch = (body: object) => agent.patch(`/api/admin/establishments/${id}`).send(body);
+    expect((await patch({ rentalKind: "UNFURNISHED_MONTHLY" })).status).toBe(200);
+    expect((await patch({ maxGuests: null })).status).toBe(200);
+    expect((await patch({ rentalKind: "FURNISHED_TOURISM" })).body).toMatchObject({ error: "LISTING_FIELDS_EMPTY", fields: ["capacity"] });
+    expect((await patch({ rentalKind: "FURNISHED_TOURISM", acceptEmpty: ["capacity"] })).status).toBe(200);
+  });
 });
 
 describe("correctif 3 : caution et frais lus", () => {

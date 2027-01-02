@@ -109,6 +109,16 @@ it("5 : la libération suspendue d’un flux iCal se confirme explicitement", as
   await waitFor(() => expect(sync).toHaveBeenCalledWith("f", true));
 });
 
+it("5 : une libération qui échoue n’est pas annoncée comme réussie", async () => {
+  const feed = { id: "f", provider: "Booking", lastSyncAt: null, lastAttemptAt: null, lastError: "ICAL_SUSPICIOUS", blocks: 3 };
+  ok("adminIcal", { feeds: [feed], exportCreatedAt: null, conflicts: [] });
+  ok("adminSyncIcalFeed", { ...feed, lastError: "ICAL_INVALID" });
+  renderApp(<IcalPanel />);
+  fireEvent.click(await screen.findByText("Confirmer la libération des dates"));
+  await screen.findByText(/La synchronisation a échoué/);
+  expect(screen.queryByText("Dates libérées.")).toBeNull();
+});
+
 it("6 : pré-paiement de l’année suivante et succès visible ; relances en sommeil signalées", async () => {
   const owner = (status: string) => ({ id: "o1", firstName: "Ana", lastName: "Lopez", email: "", phone: "", address: "", isCompany: false, companyName: "", establishments: [], hasSignature: false, user: null, subscription: { year: 2028, status } });
   const load = ok("adminDirectory", dir({ owners: [owner("DUE")] }));

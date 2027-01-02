@@ -1023,6 +1023,12 @@ export class EstablishmentService {
     if (guardsEmptyFields(existing)) {
       const { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed } = body;
       assertNotEmptied(existing, { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed }, body.acceptEmpty);
+    } else if (body.rentalKind === "FURNISHED_TOURISM" && guardsEmptyFields({ ...existing, rentalKind: body.rentalKind })) {
+      // Retour au saisonnier avant un rétablissement automatique : mêmes exigences qu’à la publication.
+      const { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed } = body;
+      const patch = Object.fromEntries(Object.entries({ cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed }).filter(([, v]) => v !== undefined));
+      const settings = await prisma.siteSettings.findUnique({ where: { establishmentId } });
+      assertEmptyAccepted(emptyListingFields({ ...existing, ...patch, checkInTime: settings?.checkInTime, checkOutTime: settings?.checkOutTime }), body.acceptEmpty);
     }
     const updated = await this.establishments.updateForAdmin(establishmentId, {
       name: body.name?.trim(),
