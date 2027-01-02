@@ -1713,6 +1713,8 @@ export function AdminCalendarPage() {
         </div>
       )}
 
+      {canSync ? <IcalPanel onChanged={reload} /> : null}
+
       <div className="sdg-card mt-6 overflow-hidden">
         <div className="border-b border-slate-200/70 bg-white/40 px-4 py-3">
           <div className="flex flex-col gap-3">
@@ -1917,7 +1919,6 @@ export function AdminCalendarPage() {
         </div>
       </div>
       <LoadMore pager={pager} counts={[listed]} reload={reload} />
-      {canSync ? <IcalPanel onChanged={reload} /> : null}
 
       {proposal ? (
         <div
