@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAIN_BOOKING_PLATFORMS, OTHER_BOOKING_PLATFORMS } from "../../shared/lists.js";
 
 export const PublicBookingRequestBodySchema = z.object({
   startDate: z.string(),
@@ -33,50 +34,7 @@ const AdminBookingClientSchema = z.object({
   phone: z.string().trim().min(6).max(40)
 });
 
-/** Sites de location externes. Les principales d’abord, puis les autres. */
-export const BOOKING_PLATFORMS = [
-  "Airbnb",
-  "Booking.com",
-  "Abritel",
-  "Vrbo",
-  "Expedia",
-  "Tripadvisor",
-  "Gîtes de France",
-  "Leboncoin",
-  "Agoda",
-  "Amivac",
-  "Belvilla",
-  "Casamundo",
-  "Clévacances",
-  "Cozycozy",
-  "Cybevasion",
-  "eDreams",
-  "FlipKey",
-  "Google Voyages",
-  "Holidu",
-  "HomeToGo",
-  "Hotels.com",
-  "HousingAnywhere",
-  "Interhome",
-  "Kayak",
-  "Lastminute.com",
-  "Le Collectionist",
-  "Locasun",
-  "Marriott Homes & Villas",
-  "Misterb&b",
-  "Niumba",
-  "Opodo",
-  "PAP Vacances",
-  "Pierre & Vacances",
-  "Plum Guide",
-  "Promovacances",
-  "Rentalia",
-  "Spotahome",
-  "Trip.com",
-  "TUI",
-  "Vacasa",
-  "Weekendesk"
-] as const;
+export const BOOKING_PLATFORMS = [...MAIN_BOOKING_PLATFORMS, ...OTHER_BOOKING_PLATFORMS] as const;
 
 /** Réservation posée par l’admin sur le logement ouvert : client existant, ou nouveau client enregistré. */
 export const AdminCreateBookingBodySchema = z

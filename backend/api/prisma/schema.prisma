@@ -426,6 +426,9 @@ model Booking {
   /** Messages de chat créés avec la demande. Supprimés avec la réservation. */
   messages Message[]
   review   Review?
+
+  @@index([userId, createdAt])
+  @@index([status, respondBy])
 }
 
 /** Frais annexes configurables par l’admin (ajoutés à chaque demande de réservation). */
@@ -548,6 +551,7 @@ model Message {
   readByClientAt DateTime?
 
   @@index([bookingId])
+  @@index([conversationId, createdAt])
 }
 
 model SiteSettings {

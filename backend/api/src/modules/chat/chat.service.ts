@@ -53,7 +53,7 @@ export class ChatService {
     return this.chat.countAdminUnread().then((count) => ({ count }));
   }
 
-  async listMessages(conversationId: string, userId: string, role: AppRole) {
+  async listMessages(conversationId: string, userId: string, role: AppRole, before?: string) {
     if (role === "CLIENT") {
       const conv = await this.chat.findConversationByClient(userId);
       if (!conv || conv.id !== conversationId) throw new AppError("FORBIDDEN", 403);
@@ -63,7 +63,7 @@ export class ChatService {
       if (!conv) throw new AppError("NOT_FOUND", 404);
       await this.chat.markClientMessagesReadByAdmin(conversationId);
     }
-    const messages = await this.chat.listMessages(conversationId);
+    const messages = await this.chat.listMessages(conversationId, before);
     if (role !== "MANAGER") return messages;
     const conv = await prisma.conversation.findUnique({
       where: { id: conversationId },

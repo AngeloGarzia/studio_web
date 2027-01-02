@@ -2,6 +2,7 @@ import { Router } from "express";
 import { listMailFailures } from "../mail/mailOutbox.js";
 import { z } from "zod";
 import { requireAdmin, requireAuth, requireSuperAdmin } from "../../middleware/auth.js";
+import { parsePage } from "../../shared/pagination.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import type { AuthedRequest } from "../../middleware/auth.js";
 import type { ComplianceService } from "./compliance.service.js";
@@ -39,13 +40,13 @@ export function createComplianceRouter(service: ComplianceService): Router {
   r.get(
     "/admin/reviews",
     requireSuperAdmin,
-    asyncHandler(async (req: AuthedRequest, res) => res.json(await service.listPendingReviews(req.auth!.role)))
+    asyncHandler(async (req: AuthedRequest, res) => res.json(await service.listPendingReviews(req.auth!.role, parsePage(req.query))))
   );
   r.get(
     "/admin/reviews/published",
     requireAdmin,
     asyncHandler(async (req: AuthedRequest, res) =>
-      res.json(await service.listPublishedReviews(req.auth!.sub, req.auth!.role))
+      res.json(await service.listPublishedReviews(req.auth!.sub, req.auth!.role, parsePage(req.query)))
     )
   );
   r.post(

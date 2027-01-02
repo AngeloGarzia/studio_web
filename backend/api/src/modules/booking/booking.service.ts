@@ -1,3 +1,4 @@
+import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { checkImage } from "../../shared/imageCheck.js";
 import { consumeEmailCode, issueEmailCode } from "../../shared/emailProof.js";
 import { logMailFailure } from "../mail/mailOutbox.js";
@@ -795,13 +796,13 @@ export class BookingService {
     return { user, created: true as const };
   }
 
-  async listMine(userId: string) {
-    const rows = await this.bookings.findByUser(userId);
+  async listMine(userId: string, page: Page = DEFAULT_PAGE) {
+    const rows = await this.bookings.findByUser(userId, page);
     return rows.map(({ establishment, ...row }) => ({ ...row, lodgingName: establishment.name }));
   }
 
-  async adminList(role: AppRole) {
-    const rows = await this.bookings.findAllWithUser();
+  async adminList(role: AppRole, page: Page = DEFAULT_PAGE) {
+    const rows = await this.bookings.findAllWithUser(page);
     if (role !== "MANAGER") return rows;
     return this.redactMonthlyTenantsFromBookings(rows);
   }

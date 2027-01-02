@@ -383,6 +383,32 @@ async function request<T = unknown>(path: string, init?: RequestInit): Promise<T
   return data as T;
 }
 
+const PAGE_SIZE = 100;
+export const CHAT_PAGE_SIZE = 50;
+const pageUrl = (path: string, offset: number) => `${path}?limit=${PAGE_SIZE}&offset=${offset}`;
+
+/** Ces écrans filtrent et calculent sur l’ensemble : on enchaîne des pages bornées. */
+async function requestAllPages<T>(path: string): Promise<T[]> {
+  const all: T[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const rows = await request<T[]>(pageUrl(path, offset));
+    if (!Array.isArray(rows)) return all;
+    all.push(...rows);
+    if (rows.length < PAGE_SIZE) return all;
+  }
+}
+
+async function requestAllDirectory(): Promise<DirectoryPayload> {
+  const keys = ["owners", "tenants", "users", "establishments", "managers"] as const;
+  const all = await request<DirectoryPayload>(pageUrl("/admin/directory", 0));
+  let last = all;
+  for (let offset = PAGE_SIZE; keys.some((k) => (last[k]?.length ?? 0) >= PAGE_SIZE); offset += PAGE_SIZE) {
+    last = await request<DirectoryPayload>(pageUrl("/admin/directory", offset));
+    for (const k of keys) (all[k] as unknown[] | undefined)?.push(...(last[k] ?? []));
+  }
+  return all;
+}
+
 export const api = {
   adminMailFailures: () =>
     request<Array<{ id: string; label: string; toEmail: string; subject: string; attempts: number; lastError: string; createdAt: string }>>("/admin/mail-failures"),
@@ -471,6 +497,8 @@ export const api = {
         ringImages: string[];
       }>
     >("/public/monthly-establishments"),
+  publicReviews: (slug: string, offset: number) =>
+    request<Array<{ rating: number; body: string; ownerReply: string | null; createdAt: string }>>(`/public/establishments/by-slug/${encodeURIComponent(slug)}/reviews?offset=${offset}`),
   publicEstablishmentBySlug: (slug: string) =>
     request<{
       id: string;
@@ -494,6 +522,7 @@ export const api = {
       depositReturnDays?: number | null;
       checkInTime?: string | null;
       checkOutTime?: string | null;
+      reviewsTotal?: number,
       reviews?: Array<{ rating: number; body: string; ownerReply: string | null; createdAt: string }>;
       equipments: string[];
       priceFrom: FromPrice | null;
@@ -577,9 +606,9 @@ export const api = {
 
   createBooking: (payload: { startDate: string; endDate: string; notes?: string; equipment?: string; guestCount?: number; capacityOverflowRequested?: boolean; locale?: "fr" | "en" }) =>
     request("/bookings", { method: "POST", body: JSON.stringify(payload) }),
-  myBookings: () => request<ClientBooking[]>("/bookings/me"),
+  myBookings: () => requestAllPages<ClientBooking>("/bookings/me"),
 
-  adminBookings: () => request<AdminBooking[]>("/admin/bookings"),
+  adminBookings: () => requestAllPages<AdminBooking>("/admin/bookings"),
   adminClients: () =>
     request<
       Array<{
@@ -833,11 +862,11 @@ export const api = {
   reportUser: (userId: string, reason: string) =>
     request<{ id: string }>(`/reports/users/${userId}`, { method: "POST", body: JSON.stringify({ reason }) }),
   adminPendingReviews: () =>
-    request<Array<{ id: string; rating: number; body: string; establishment: { name: string }; author: { email: string } }>>(
+    requestAllPages<{ id: string; rating: number; body: string; establishment: { name: string }; author: { email: string } }>(
       "/admin/reviews"
     ),
   adminPublishedReviews: () =>
-    request<Array<{ id: string; rating: number; body: string; ownerReply: string | null; establishment: { name: string } }>>(
+    requestAllPages<{ id: string; rating: number; body: string; ownerReply: string | null; establishment: { name: string } }>(
       "/admin/reviews/published"
     ),
   adminModerateReview: (id: string, status: "PUBLISHED" | "REJECTED") =>
@@ -933,7 +962,7 @@ export const api = {
     request<{ ok: true; to: string; owners?: string[] }>(`/admin/establishments/${establishmentId}/tenants/${tenantId}/receipts/${receiptId}/send`, {
       method: "POST"
     }),
-  adminDirectory: () => request<DirectoryPayload>("/admin/directory"),
+  adminDirectory: () => requestAllDirectory(),
   adminUpdateDirectoryOwner: (ownerId: string, payload: DirectoryOwnerPayload) =>
     request<DirectoryPayload>(`/admin/directory/owners/${ownerId}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminSaveOwnerSignature: (ownerId: string, png: string) =>
@@ -1066,7 +1095,8 @@ export const api = {
 
   chatConversation: () => request<ChatConversation | ChatConversation[]>("/chat/conversation"),
   chatAdminUnread: () => request<{ count: number }>("/chat/admin-unread"),
-  chatMessages: (conversationId: string) => request<ChatMessage[]>(`/chat/messages/${conversationId}`),
+  chatMessages: (conversationId: string, before?: string) =>
+    request<ChatMessage[]>(`/chat/messages/${conversationId}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
   chatSend: (conversationId: string, body: string) =>
     request<ChatMessage>(`/chat/messages/${conversationId}`, { method: "POST", body: JSON.stringify({ body }) })
 };

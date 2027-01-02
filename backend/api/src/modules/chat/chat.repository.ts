@@ -1,4 +1,6 @@
 import type { Conversation, Message, PrismaClient } from "@prisma/client";
+import { AppError } from "../../shared/http.js";
+import { CHAT_PAGE_SIZE } from "../../shared/pagination.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 
 export interface ChatRepository {
@@ -11,7 +13,7 @@ export interface ChatRepository {
   unreadCountsByConversation(): Promise<Array<{ conversationId: string; count: number }>>;
   countAdminUnread(): Promise<number>;
   markClientMessagesReadByAdmin(conversationId: string): Promise<void>;
-  listMessages(conversationId: string): Promise<
+  listMessages(conversationId: string, before?: string): Promise<
     Array<
       Message & {
         sender: { role: string; profileName: string | null; email: string };
@@ -87,12 +89,24 @@ export class PrismaChatRepository implements ChatRepository {
     });
   }
 
-  listMessages(conversationId: string) {
-    return this.prisma.message.findMany({
-      where: { conversationId },
-      orderBy: { createdAt: "asc" },
+  /** Dernière page, rendue dans l’ordre chronologique. */
+  async listMessages(conversationId: string, before?: string) {
+    const cursor = before
+      ? await this.prisma.message.findFirst({ where: { id: before, conversationId }, select: { id: true, createdAt: true } })
+      : null;
+    if (before && !cursor) throw new AppError("INVALID_CURSOR", 400);
+    const rows = await this.prisma.message.findMany({
+      where: {
+        conversationId,
+        ...(cursor
+          ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] }
+          : {})
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: CHAT_PAGE_SIZE,
       include: { sender: { select: { role: true, profileName: true, email: true } } }
     });
+    return rows.reverse();
   }
 
   createMessage(data: { conversationId: string; senderId: string; body: string }) {

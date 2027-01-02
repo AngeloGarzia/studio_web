@@ -1,3 +1,4 @@
+import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { prisma } from "../../infra/db.js";
 import { AppError } from "../../shared/http.js";
 import type { AppRole } from "../../shared/roles.js";
@@ -57,16 +58,17 @@ export class ComplianceService {
     return { id: updated.id, ownerReply: updated.ownerReply };
   }
 
-  listPendingReviews(role: AppRole) {
+  listPendingReviews(role: AppRole, page: Page = DEFAULT_PAGE) {
     if (role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
     return prisma.review.findMany({
       where: { status: "PENDING" },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...page,
       include: { establishment: { select: { name: true } }, author: { select: { email: true } } }
     });
   }
 
-  listPublishedReviews(userId: string, role: AppRole) {
+  listPublishedReviews(userId: string, role: AppRole, page: Page = DEFAULT_PAGE) {
     return prisma.review.findMany({
       where: {
         status: "PUBLISHED",
@@ -80,7 +82,8 @@ export class ComplianceService {
                 }
               })
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...page,
       include: { establishment: { select: { name: true } } }
     });
   }

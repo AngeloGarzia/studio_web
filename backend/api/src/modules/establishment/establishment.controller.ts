@@ -1,5 +1,6 @@
 import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/auth.js";
+import { PUBLIC_REVIEWS_PAGE_SIZE, parsePage } from "../../shared/pagination.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import { extraAttachments, readPayload } from "../../shared/mailAttachments.js";
 import { clearPublicEstablishmentCookie, readPublicEstablishmentId, setPublicEstablishmentCookie } from "../../shared/publicEstablishmentCookie.js";
@@ -42,6 +43,10 @@ export class EstablishmentController {
 
   publicBySlug = asyncHandler(async (req, res) => {
     return res.json(await this.establishments.getPublicBySlug(routeParam(req, "slug")));
+  });
+
+  publicReviews = asyncHandler(async (req, res) => {
+    return res.json(await this.establishments.listPublicReviews(routeParam(req, "slug"), parsePage(req.query, PUBLIC_REVIEWS_PAGE_SIZE)));
   });
 
   publicSitemap = asyncHandler(async (_req, res) => {
@@ -89,7 +94,7 @@ export class EstablishmentController {
   });
 
   directory = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    return res.json(await this.establishments.directory(req.auth!.sub, req.auth!.role));
+    return res.json(await this.establishments.directoryPage(req.auth!.sub, req.auth!.role, parsePage(req.query)));
   });
 
   createDirectoryOwner = asyncHandler(async (req: AuthedRequest, res: Response) => {

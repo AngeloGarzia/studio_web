@@ -1,12 +1,10 @@
 import React from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import FullCalendar from "@fullcalendar/react";
-import dayGridPlugin from "@fullcalendar/daygrid";
-import interactionPlugin, { DateClickArg } from "@fullcalendar/interaction";
-import multiMonthPlugin from "@fullcalendar/multimonth";
+import type { DateClickArg } from "@fullcalendar/interaction";
 
 import { CatalogSearchBar } from "../components/CatalogSearchBar";
-import { EstablishmentsMap } from "../components/EstablishmentsMap";
+import type { PublicCalendarHandle } from "../components/PublicCalendar";
+import { PublicReviews } from "../components/PublicReviews";
 import { PeekCarousel } from "../components/PeekCarousel";
 import { RingCarousel } from "../components/RingCarousel";
 import { api, mediaUrl, readApiError, type FromPrice, type PublicSettings, type StayCheck } from "../lib/api";
@@ -24,6 +22,11 @@ import { useLocale } from "../lib/locale";
 import { euros as formatEuros } from "../lib/money";
 import type { MessageKey, MessageVars } from "../lib/i18n";
 import { isManagerRole } from "../lib/roles";
+
+const PublicCalendar = React.lazy(() => import("../components/PublicCalendar"));
+const EstablishmentsMap = React.lazy(() =>
+  import("../components/EstablishmentsMap").then((mod) => ({ default: mod.EstablishmentsMap }))
+);
 
 type Translate = (key: MessageKey, vars?: MessageVars) => string;
 
@@ -261,7 +264,7 @@ export function HomePage() {
 
   const [wide, setWide] = React.useState<boolean>(() => (typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : false));
   const [bookingOpen, setBookingOpen] = React.useState(false);
-  const calRef = React.useRef<FullCalendar | null>(null);
+  const calRef = React.useRef<PublicCalendarHandle | null>(null);
   const demandeRef = React.useRef<HTMLDivElement>(null);
   const [settings, setSettings] = React.useState<PublicSettings | null>(null);
   const storedHeroPoints = locale === "en" ? settings?.heroPointsEn : settings?.heroPoints;
@@ -296,6 +299,8 @@ export function HomePage() {
     cancellationPolicy?: string;
     checkInTime?: string | null;
     checkOutTime?: string | null;
+    slug?: string;
+    reviewsTotal?: number;
     reviews?: Array<{ rating: number; body: string; ownerReply: string | null }>;
   } | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -413,6 +418,8 @@ export function HomePage() {
           cancellationPolicy: cancellation,
           checkInTime: lodging.checkInTime,
           checkOutTime: lodging.checkOutTime,
+          slug: lodging.slug,
+          reviewsTotal: lodging.reviewsTotal,
           reviews: lodging.reviews
         });
         setVisitId(lodging.id);
@@ -1115,12 +1122,14 @@ export function HomePage() {
             </div>
           </section>
           <div id="sdg-carte-map" className="mt-2">
+            <React.Suspense fallback={<div className="p-4 text-sm">{t("loading")}</div>}>
             <EstablishmentsMap
               establishments={catalog}
               choosingId={choosingId}
               actionLabel={t("home.seeLodging")}
               onSelect={(id) => chooseLodging(id)}
             />
+            </React.Suspense>
           </div>
           <div className="sdg-catalog-heading-row">
             <h2 id="sdg-catalog" className="sdg-catalog-heading">
@@ -1367,12 +1376,12 @@ export function HomePage() {
                 <p>{t("lodging.registration", { value: lodgingFacts.tourismRegistrationNumber?.trim() || unset })}</p>
               </>
             ) : null}
-            {(lodgingFacts.reviews ?? []).map((review, index) => (
-              <p key={`${review.rating}-${index}`}>
-                {t("lodging.review", { rating: review.rating, body: review.body })}
-                {review.ownerReply ? t("lodging.ownerReply", { reply: review.ownerReply }) : ""}
-              </p>
-            ))}
+            <PublicReviews
+              key={lodgingFacts.slug}
+              slug={lodgingFacts.slug ?? ""}
+              initial={lodgingFacts.reviews ?? []}
+              total={lodgingFacts.reviewsTotal ?? 0}
+            />
             {typeof visitId === "string" ? (
               <div className="mt-3">
                 <label className="sdg-label">{t("lodging.report")}</label>
@@ -1515,9 +1524,9 @@ export function HomePage() {
               {t(calNotice.key)}
             </div>
           ) : null}
-          <FullCalendar
+          <React.Suspense fallback={<div className="p-4 text-sm">{t("loading")}</div>}>
+          <PublicCalendar
             ref={calRef}
-            plugins={[dayGridPlugin, interactionPlugin, multiMonthPlugin]}
             initialView={wide ? "multiMonthTwoMonth" : "dayGridMonth"}
             views={{
               multiMonthTwoMonth: { type: "multiMonth", duration: { months: 2 } }
@@ -1641,6 +1650,7 @@ export function HomePage() {
               );
             }}
           />
+          </React.Suspense>
           </>
           ) : null}
         </div>

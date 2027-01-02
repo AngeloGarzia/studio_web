@@ -7,6 +7,7 @@ import { joinTenantNames, signaturesForManager } from "../mail/quittancePdf.js";
 import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import { quittanceOwnerCopies, type MailService, type QuittanceMailPayload } from "../mail/mail.service.js";
 import { AppError } from "../../shared/http.js";
+import { PUBLIC_REVIEWS_PAGE_SIZE, type Page } from "../../shared/pagination.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import { isMonthlyBackofficeRole, type AppRole } from "../../shared/roles.js";
 import { CITY_OUT_OF_SCOPE_MESSAGE, resolveL2Commune } from "../../shared/communes.js";
@@ -202,33 +203,31 @@ export class EstablishmentService {
 
   async listPublicCards(query: PublicEstablishmentQuery = {}, kind: "seasonal" | "monthly" = "seasonal") {
     const fromDate = new Date(`${parisTodayYmd()}T00:00:00.000Z`);
-    const [rows, nightMins] = await Promise.all([
-      this.establishments.listPublicCards(kind),
-      kind === "seasonal" ? fromPrices(prisma, fromDate) : new Map<string, FromPrice | null>()
-    ]);
-    let filtered = rows.filter((row) => Boolean(resolveL2Commune(row.settings?.city)));
     const place = query.place?.trim();
-    if (place) {
-      const needle = normalizePlace(place);
-      filtered = filtered.filter((row) => normalizePlace(row.settings?.city ?? "") === needle);
-    }
-    if (query.travelers) {
-      const guests = Number(query.travelers);
-      filtered = filtered.filter((row) => (row.maxGuests ?? 0) >= guests);
-    }
-    if (query.pmr) {
-      filtered = filtered.filter((row) => row.pmrAccessible);
-    }
-    let stays: Map<string, StayCheck> | null = null;
+    const needle = place ? normalizePlace(place) : null;
+    let range: { start: Date; end: Date } | null = null;
     if (kind === "seasonal" && (query.arrival || query.departure)) {
       if (!query.arrival || !query.departure) throw new AppError("INVALID_RANGE", 400);
       const start = parseStayDate(query.arrival, "INVALID_START");
       const end = parseStayDate(query.departure, "INVALID_END");
       assertStayRange(start, end);
-      const unavailable = new Set(await this.establishments.listUnavailableEstablishmentIds(start, end));
-      filtered = filtered.filter((row) => !unavailable.has(row.id));
-      stays = await checkStays(prisma, filtered.map((row) => row.id), start, end);
+      range = { start, end };
     }
+    const [allCities, nightMins, unavailable] = await Promise.all([
+      this.establishments.listPublicCities(kind),
+      kind === "seasonal" ? fromPrices(prisma, fromDate) : new Map<string, FromPrice | null>(),
+      range ? this.establishments.listUnavailableEstablishmentIds(range.start, range.end) : []
+    ]);
+    const cities = allCities.filter((city) => resolveL2Commune(city) && (needle === null || normalizePlace(city) === needle));
+    const filtered = await this.establishments.listPublicCards(kind, {
+      settings: { is: { city: { in: cities } } },
+      ...(query.travelers ? { maxGuests: { gte: Number(query.travelers) } } : {}),
+      ...(query.pmr ? { pmrAccessible: true } : {}),
+      ...(unavailable.length ? { id: { notIn: unavailable } } : {})
+    });
+    const stays: Map<string, StayCheck> | null = range
+      ? await checkStays(prisma, filtered.map((row) => row.id), range.start, range.end)
+      : null;
     const cards = filtered.map((row) => ({ ...this.toPublicCard(row, nightMins.get(row.id)), ...(stays ? { stay: stays.get(row.id) } : {}) }));
     cards.sort((a, b) => Number(b.stay?.bookable ?? true) - Number(a.stay?.bookable ?? true));
     if (query.nearThermes) {
@@ -247,15 +246,23 @@ export class EstablishmentService {
       description: row.description,
       descriptionEn: row.descriptionEn,
       cancellationPolicyEn: row.cancellationPolicyEn,
-      reviews: await this.publicReviews(row.id)
+      reviews: await this.publicReviews(row.id),
+      reviewsTotal: await prisma.review.count({ where: { establishmentId: row.id, status: "PUBLISHED" } })
     };
   }
 
-  private async publicReviews(establishmentId: string) {
+  async listPublicReviews(slug: string, page: Page) {
+    const row = await this.establishments.findPublicBySlug(slug);
+    if (!row || !resolveL2Commune(row.settings?.city)) throw new AppError("NOT_FOUND", 404);
+    return this.publicReviews(row.id, page);
+  }
+
+  private async publicReviews(establishmentId: string, page: Page = { take: PUBLIC_REVIEWS_PAGE_SIZE, skip: 0 }) {
     const { prisma } = await import("../../infra/db.js");
     const rows = await prisma.review.findMany({
       where: { establishmentId, status: "PUBLISHED" },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...page,
       select: { rating: true, body: true, ownerReply: true, createdAt: true }
     });
     return rows.map((row) => ({
@@ -468,6 +475,19 @@ export class EstablishmentService {
       phone: body.phone.trim() || null
     });
     return { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, phone: owner.phone };
+  }
+
+  /** Découpe après masquage : le filtrage gestionnaire a besoin de tous les propriétaires et locataires. */
+  async directoryPage(userId: string, role: AppRole, { skip, take }: Page) {
+    const all = await this.directory(userId, role);
+    const cut = <T,>(rows: T[]) => rows.slice(skip, skip + take);
+    return {
+      owners: cut(all.owners),
+      tenants: cut(all.tenants),
+      users: cut(all.users),
+      establishments: cut(all.establishments),
+      managers: cut(all.managers)
+    };
   }
 
   async directory(userId: string, role: AppRole) {

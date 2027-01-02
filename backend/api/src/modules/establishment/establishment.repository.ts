@@ -33,6 +33,35 @@ function scopeForManager(userId: string, role: AppRole): Prisma.EstablishmentWhe
   return linkedToUser(userId);
 }
 
+const PUBLIC_CARD_SELECT = {
+  id: true,
+  slug: true,
+  name: true,
+  rentalKind: true,
+  description: true,
+  descriptionEn: true,
+  maxGuests: true,
+  monthlyRentCents: true,
+  monthlyChargesCents: true,
+  pmrAccessible: true,
+  petsAllowed: true,
+  smokingAllowed: true,
+  partiesAllowed: true,
+  cancellationPolicy: true,
+  cancellationPolicyEn: true,
+  depositCents: true,
+  depositReturnDays: true,
+  tourismRegistrationNumber: true,
+  settings: { select: { city: true, address: true, latitude: true, longitude: true, surfaceM2: true, equipments: true, minNights: true, checkInTime: true, checkOutTime: true } },
+  coverMedia: { select: { id: true, type: true, isPublished: true } },
+  portfolioMedia: {
+    where: { isPublished: true, type: "image" },
+    orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    take: 8,
+    select: { id: true }
+  }
+} satisfies Prisma.EstablishmentSelect;
+
 export class PrismaEstablishmentRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -155,72 +184,30 @@ export class PrismaEstablishmentRepository {
     return this.prisma.establishment.update({ where: { id: establishmentId }, data });
   }
 
-  listPublicCards(kind: "seasonal" | "monthly" = "seasonal") {
+  /** Valeurs brutes de commune : la normalisation L2 reste en JavaScript. */
+  async listPublicCities(kind: "seasonal" | "monthly") {
+    const rows = await this.prisma.siteSettings.findMany({
+      where: { city: { not: null }, establishment: kind === "monthly" ? PUBLIC_MONTHLY_WHERE : PUBLIC_SEASONAL_WHERE },
+      distinct: ["city"],
+      select: { city: true }
+    });
+    return rows.map((row) => row.city ?? "");
+  }
+
+  listPublicCards(kind: "seasonal" | "monthly" = "seasonal", filters: Prisma.EstablishmentWhereInput = {}) {
     return this.prisma.establishment.findMany({
-      where: kind === "monthly" ? PUBLIC_MONTHLY_WHERE : PUBLIC_SEASONAL_WHERE,
+      where: { AND: [kind === "monthly" ? PUBLIC_MONTHLY_WHERE : PUBLIC_SEASONAL_WHERE, filters] },
       orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        slug: true,
-        name: true,
-        rentalKind: true,
-        description: true,
-        descriptionEn: true,
-        maxGuests: true,
-        monthlyRentCents: true,
-        monthlyChargesCents: true,
-        pmrAccessible: true,
-        petsAllowed: true,
-        smokingAllowed: true,
-        partiesAllowed: true,
-        cancellationPolicy: true,
-        cancellationPolicyEn: true,
-        depositCents: true,
-        depositReturnDays: true,
-        tourismRegistrationNumber: true,
-        settings: { select: { city: true, address: true, latitude: true, longitude: true, surfaceM2: true, equipments: true, minNights: true, checkInTime: true, checkOutTime: true } },
-        coverMedia: { select: { id: true, type: true, isPublished: true } },
-        portfolioMedia: {
-          where: { isPublished: true, type: "image" },
-          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
-          take: 8,
-          select: { id: true }
-        }
-      }
+      select: PUBLIC_CARD_SELECT
+
     });
   }
 
   findPublicBySlug(slug: string) {
     return this.prisma.establishment.findFirst({
       where: { slug, ...PUBLIC_PUBLISHED_WHERE },
-      select: {
-        id: true,
-        slug: true,
-        name: true,
-        rentalKind: true,
-        description: true,
-        descriptionEn: true,
-        maxGuests: true,
-        monthlyRentCents: true,
-        monthlyChargesCents: true,
-        pmrAccessible: true,
-        petsAllowed: true,
-        smokingAllowed: true,
-        partiesAllowed: true,
-        cancellationPolicy: true,
-        cancellationPolicyEn: true,
-        depositCents: true,
-        depositReturnDays: true,
-        tourismRegistrationNumber: true,
-        settings: { select: { city: true, address: true, latitude: true, longitude: true, surfaceM2: true, equipments: true, minNights: true, checkInTime: true, checkOutTime: true } },
-        coverMedia: { select: { id: true, type: true, isPublished: true } },
-        portfolioMedia: {
-          where: { isPublished: true, type: "image" },
-          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
-          take: 8,
-          select: { id: true }
-        }
-      }
+      select: PUBLIC_CARD_SELECT
+
     });
   }
 
@@ -501,7 +488,7 @@ export class PrismaEstablishmentRepository {
       where: establishmentIds
         ? { establishments: { some: { establishmentId: { in: establishmentIds } } } }
         : undefined,
-      orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+      orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
       include: {
         establishments: {
           where: establishmentIds ? { establishmentId: { in: establishmentIds } } : undefined,
@@ -628,7 +615,7 @@ export class PrismaEstablishmentRepository {
     return Promise.all([
       this.prisma.owner.findMany({
         where: scoped ? { establishments: { some: { establishmentId: { in: ids } } } } : undefined,
-        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
         include: {
           user: account,
           establishments: {
@@ -640,7 +627,7 @@ export class PrismaEstablishmentRepository {
       }),
       this.prisma.monthlyTenant.findMany({
         where: scoped ? { establishmentId: { in: ids } } : undefined,
-        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
         include: {
           user: account,
           establishment: { select: { id: true, name: true, rentalKind: true } }
@@ -675,7 +662,7 @@ export class PrismaEstablishmentRepository {
           rentalKind: "UNFURNISHED_MONTHLY",
           ...(scoped ? { id: { in: ids } } : {})
         },
-        orderBy: { name: "asc" },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
         select: { id: true, name: true }
       })
     ]);

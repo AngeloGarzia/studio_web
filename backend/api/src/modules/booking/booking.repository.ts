@@ -1,3 +1,4 @@
+import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import type { Booking, BookingStatus, Prisma, PrismaClient, User } from "@prisma/client";
 import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
@@ -70,8 +71,8 @@ export interface BookingRepository {
   touchConversation(id: string): Promise<void>;
   findPlatformImage(id: string): Promise<{ platformImage: Uint8Array | null; platformImageType: string | null } | null>;
   savePlatformImage(id: string, image: Uint8Array, contentType: string): Promise<void>;
-  findByUser(userId: string): Promise<Array<Omit<BookingView, "priceDecisionTokenHash" | "extensionTokenHash"> & { establishment: { name: string } }>>;
-  findAllWithUser(): Promise<
+  findByUser(userId: string, page?: Page): Promise<Array<Omit<BookingView, "priceDecisionTokenHash" | "extensionTokenHash"> & { establishment: { name: string } }>>;
+  findAllWithUser(page?: Page): Promise<
     Array<BookingView & { user: { email: string; profileName: string | null; phone: string | null } }>
   >;
   updateStatus(id: string, status: BookingStatus): Promise<Booking>;
@@ -328,20 +329,22 @@ export class PrismaBookingRepository implements BookingRepository {
     });
   }
 
-  findByUser(userId: string) {
+  findByUser(userId: string, page: Page = DEFAULT_PAGE) {
     return this.prisma.booking.findMany({
       // Toutes les réservations du client, quel que soit le logement visité.
       where: { userId },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...page,
       omit: { platformImage: true, priceDecisionTokenHash: true, extensionTokenHash: true },
       include: { establishment: { select: { name: true } } }
     });
   }
 
-  findAllWithUser() {
+  findAllWithUser(page: Page = DEFAULT_PAGE) {
     return this.prisma.booking.findMany({
       where: { establishmentId: currentEstablishmentId() },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...page,
       omit: { platformImage: true },
       include: { user: { select: { email: true, profileName: true, phone: true } } }
     });

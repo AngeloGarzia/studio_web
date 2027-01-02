@@ -22,6 +22,7 @@ export function createEstablishmentRouter(controller: EstablishmentController): 
     next();
   }, controller.publicList);
   r.get("/public/establishments/by-slug/:slug", controller.publicBySlug);
+  r.get("/public/establishments/by-slug/:slug/reviews", controller.publicReviews);
   r.get("/public/sitemap.xml", controller.publicSitemap);
   r.get("/public/robots.txt", controller.publicRobots);
   r.get("/public/visit", controller.publicVisit);

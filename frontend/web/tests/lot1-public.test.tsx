@@ -153,6 +153,7 @@ describe("lot1.3 erreurs calendrier", () => {
     await waitFor(() => expect(view.container.querySelector(".sdg-home-calendar button")).not.toBeNull());
     fireEvent.click(view.container.querySelector(".sdg-home-calendar button")!);
     await waitFor(() => expect(api.publicStayPromoRules).toHaveBeenCalled());
+    await screen.findByTestId("cal");
     return view.container.querySelector(".sdg-home-calendar") as HTMLElement;
   }
 

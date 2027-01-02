@@ -1,18 +1,6 @@
-/** Liste L2 validée le 1er janvier 2027. */
-export const L2_COMMUNES = [
-  "Balaruc-les-Bains",
-  "Balaruc-le-Vieux",
-  "Sète",
-  "Frontignan",
-  "Vic-la-Gardiole",
-  "Mireval",
-  "Gigean",
-  "Poussan",
-  "Loupian",
-  "Bouzigues",
-  "Mèze",
-  "Marseillan"
-] as const;
+import { L2_COMMUNES } from "./lists.js";
+
+export { L2_COMMUNES };
 
 export type L2Commune = (typeof L2_COMMUNES)[number];
 

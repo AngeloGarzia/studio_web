@@ -15,8 +15,8 @@ import { ChoosePasswordPage } from "./pages/ChoosePasswordPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ClientBookingsPage } from "./pages/ClientBookingsPage";
 import { PriceDecisionPage } from "./pages/PriceDecisionPage";
-import { ChatPage } from "./pages/ChatPage";
 
+const ChatPage = React.lazy(() => import("./pages/ChatPage").then((mod) => ({ default: mod.ChatPage })));
 const AdminCalendarPage = React.lazy(() =>
   import("./pages/admin/AdminCalendarPage").then((mod) => ({ default: mod.AdminCalendarPage }))
 );
@@ -1028,7 +1028,9 @@ export function App() {
             path="/chat"
             element={
               <RequireAuth>
-                <ChatPage />
+                <React.Suspense fallback={<PageFallback />}>
+                  <ChatPage />
+                </React.Suspense>
               </RequireAuth>
             }
           />
