@@ -1,4 +1,4 @@
-import { createHash, randomInt, timingSafeEqual } from "node:crypto";
+import { randomInt, timingSafeEqual } from "node:crypto";
 import { prisma } from "../infra/db.js";
 import { canonicalMailbox } from "./accountLinks.js";
 import { AppError } from "./http.js";
@@ -9,11 +9,25 @@ const WINDOW_MS = 60 * 60_000;
 const MAX_SENDS = 5;
 const MAX_ATTEMPTS = 5;
 
-export const hashEmailCode = (email: string, code: string) => createHash("sha256").update(`${email}:${code}`).digest("hex");
+/**
+ * Empreinte à clé serveur : un code à 6 chiffres ne se retrouve pas par
+ * force brute sur la base seule. Les codes émis avant ce changement sont
+ * invalidés (durée de vie 15 minutes, acceptable).
+ */
+export const hashEmailCode = (email: string, code: string) => keyedHash("email-code", `${email}:${code}`);
 export const codeQuotaKey = (email: string) => keyedHash("code-quota", canonicalMailbox(email));
 
+export type IssuedEmailCode = {
+  code: string;
+  /**
+   * Code non parti : restaure le code précédent (s’il n’a pas été remplacé
+   * entre-temps) et rend la place de quota.
+   */
+  rollback: () => Promise<void>;
+};
+
 /** Émet un code à usage unique, au plus cinq par heure et par boîte. */
-export async function issueEmailCode(email: string): Promise<string> {
+export async function issueEmailCode(email: string): Promise<IssuedEmailCode> {
   const now = new Date();
   const expired = { windowStart: { lt: new Date(now.getTime() - WINDOW_MS) } };
   await prisma.emailProof.deleteMany({ where: expired });
@@ -24,13 +38,39 @@ export async function issueEmailCode(email: string): Promise<string> {
   if (taken.count === 0) throw new AppError("RATE_LIMITED", 429);
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const fresh = { codeHash: hashEmailCode(email, code), attempts: 0, expiresAt: new Date(now.getTime() + TTL_MS) };
-  await prisma.emailProof.upsert({ where: { email }, create: { email, ...fresh, sends: 1, windowStart: now }, update: { ...fresh, sends: { increment: 1 } } });
-  return code;
-}
-
-/** Code non parti : la place est rendue. */
-export async function refundEmailCode(email: string) {
-  await prisma.authMailQuota.updateMany({ where: { key: codeQuotaKey(email), sends: { gt: 0 } }, data: { sends: { decrement: 1 } } });
+  const snapshot = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"email-proof:" + email}))`;
+    const before = await tx.emailProof.findUnique({ where: { email } });
+    await tx.emailProof.upsert({
+      where: { email },
+      create: { email, ...fresh, sends: 1, windowStart: now },
+      update: { ...fresh, sends: { increment: 1 } }
+    });
+    return before;
+  });
+  return {
+    code,
+    rollback: async () => {
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"email-proof:" + email}))`;
+        if (snapshot) {
+          await tx.emailProof.updateMany({
+            where: { email, codeHash: fresh.codeHash },
+            data: {
+              codeHash: snapshot.codeHash,
+              attempts: snapshot.attempts,
+              expiresAt: snapshot.expiresAt,
+              sends: snapshot.sends,
+              windowStart: snapshot.windowStart
+            }
+          });
+        } else {
+          await tx.emailProof.deleteMany({ where: { email, codeHash: fresh.codeHash } });
+        }
+      });
+      await prisma.authMailQuota.updateMany({ where: { key, sends: { gt: 0 } }, data: { sends: { decrement: 1 } } });
+    }
+  };
 }
 
 /** Réserve le code ; la fonction rendue le libère si la suite échoue. */

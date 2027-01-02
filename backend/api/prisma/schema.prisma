@@ -479,6 +479,8 @@ model IcalFeed {
   heldSnapshot    Json?
   /// Plages locales vues en écho, gardées un temps après leur disparition.
   echoes          Json?
+  /// Base du garde-fou anti-érosion : plages de nuits futures de référence.
+  guardSpans      Json?
   blocks          CalendarBlock[]
   conflicts       IcalConflict[]
 

@@ -86,8 +86,7 @@ describe("lot3.4 uploads", () => {
     expect((await httpClient().get(`/api/public/media/${m.id}`)).status).toBe(404);
     await prisma.portfolioMedia.update({ where: { id: m.id }, data: { type: "video" } });
     const res = await httpClient().get(`/api/public/media/${m.id}`);
-    expect(res.headers["content-type"]).toBe("application/octet-stream");
-    expect(res.headers["content-disposition"]).toBe("attachment");
+    expect(res.status).toBe(404);
   });
 
   it("capture plateforme et signature : contenu réel vérifié", async () => {

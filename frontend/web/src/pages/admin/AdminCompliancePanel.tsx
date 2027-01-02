@@ -1,4 +1,4 @@
-import { IcalConflicts } from "../../components/IcalPanel";
+import { IcalConflicts, IcalReleaseRanges } from "../../components/IcalPanel";
 import React from "react";
 import { LoadMore, usePages } from "../../components/LoadMore";
 import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
@@ -14,6 +14,7 @@ export function AdminCompliancePanel() {
   const [unverified, setUnverified] = React.useState<Awaited<ReturnType<typeof api.adminUnverifiedListings>>>([]);
   const [storage, setStorage] = React.useState<Awaited<ReturnType<typeof api.adminStorageFailures>>>([]);
   const [conflicts, setConflicts] = React.useState<Awaited<ReturnType<typeof api.adminIcalConflicts>>>([]);
+  const [held, setHeld] = React.useState<Awaited<ReturnType<typeof api.adminIcalHeld>>>([]);
   const [reminders, setReminders] = React.useState<Awaited<ReturnType<typeof api.adminSubscriptionReminders>> | null>(null);
   const [failed, setFailed] = React.useState<string[]>([]);
   const pager = usePages();
@@ -42,6 +43,7 @@ export function AdminCompliancePanel() {
       section("Les logements masqués n’ont pas pu être chargés.", api.adminUnverifiedListings(hiddenPages.current), setUnverified),
       section("Les échecs de stockage n’ont pas pu être chargés.", api.adminStorageFailures(), setStorage),
       section("Les conflits de calendrier n’ont pas pu être chargés.", api.adminIcalConflicts(), setConflicts),
+      section("Les suspensions iCal n’ont pas pu être chargées.", api.adminIcalHeld(), setHeld),
       section("L’état des relances d’abonnement n’a pas pu être chargé.", api.adminSubscriptionReminders(), setReminders)
     ]);
     setFailed(errors);
@@ -83,6 +85,39 @@ export function AdminCompliancePanel() {
       ) : null}
 
       <IcalConflicts conflicts={conflicts} showLodging />
+
+      {held.length > 0 ? (
+        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          <h3 className="font-bold">Suspensions iCal</h3>
+          <p className="mt-1">Synchronisations suspendues par le garde-fou, tous logements confondus. Les dates restent bloquées tant que la libération n’est pas confirmée.</p>
+          <ul className="mt-2 space-y-3">
+            {held.map((f) => (
+              <li key={f.id} className="rounded-xl border border-amber-200 bg-white/60 p-3">
+                <p className="font-semibold">{f.lodgingName} · {f.provider}</p>
+                {f.heldSince ? <p>Suspendue depuis le {new Date(f.heldSince).toLocaleString("fr-FR")}.</p> : null}
+                {f.release ? <IcalReleaseRanges release={f.release} /> : null}
+                {f.release ? (
+                  <button
+                    type="button"
+                    className="sdg-btn-primary mt-2"
+                    disabled={action.busy}
+                    onClick={() => void action.run(async () => {
+                      try {
+                        await api.adminResolveIcalHeld(f.id, f.release!.id);
+                      } catch (e) {
+                        if ((e as { error?: string })?.error === "ICAL_SNAPSHOT_CHANGED") await reload();
+                        throw e;
+                      }
+                    }, "Dates libérées.", `Confirmer la libération des dates ${f.provider} de « ${f.lodgingName} » ? Elles redeviendront réservables.`)}
+                  >
+                    Confirmer la libération
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {storage.length > 0 ? (
         <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">

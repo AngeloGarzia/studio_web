@@ -511,11 +511,27 @@ export class ComplianceService {
     const report = await prisma.listingReport.findUnique({ where: { id: reportId } });
     if (!report) throw new AppError("NOT_FOUND", 404);
     if (!report.ownerContactedAt) throw new AppError("OWNER_NOT_CONTACTED", 409);
-    await prisma.establishment.update({
-      where: { id: report.establishmentId },
-      data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, restoreVisible: null, ...CLEARED_UNPAID }
+    // Une seule écriture sous verrou de ligne : un désarchivage intercalé ne
+    // peut pas republier entre l’effacement de l’attente et celui de l’archive.
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Establishment" WHERE id = ${report.establishmentId} FOR UPDATE`;
+      const current = await tx.establishment.findUnique({
+        where: { id: report.establishmentId },
+        select: { archivedAt: true }
+      });
+      if (!current) throw new AppError("NOT_FOUND", 404);
+      await tx.establishment.update({
+        where: { id: report.establishmentId },
+        data: {
+          publicationStatus: "HIDDEN",
+          isVisible: false,
+          identityRestoreStatus: null,
+          restoreVisible: null,
+          ...CLEARED_UNPAID,
+          ...(current.archivedAt ? { archivedStatus: "HIDDEN" as const } : {})
+        }
+      });
     });
-    await prisma.establishment.updateMany({ where: { id: report.establishmentId, archivedAt: { not: null } }, data: { archivedStatus: "HIDDEN" } });
     return { ok: true as const };
   }
 

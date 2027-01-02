@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import { AppError } from "./http.js";
 import { sniffFileType } from "./fileSniff.js";
+import { stripImageMetadata } from "./imageCheck.js";
 
 export const MAX_ATTACHMENTS_TOTAL_BYTES = 10_000_000;
 
@@ -21,13 +22,26 @@ const upload = multer({
 export function quittanceUpload(req: Request, res: Response, next: NextFunction) {
   upload.array("attachments", 8)(req, res, (err: unknown) => {
     if (!err) {
-      const files = Array.isArray(req.files) ? req.files : [];
-      if (files.reduce((sum, f) => sum + f.size, 0) > MAX_ATTACHMENTS_TOTAL_BYTES) return next(new AppError("ATTACHMENT_TOO_LARGE", 400));
-      for (const f of files) {
-        const real = sniffFileType(f.buffer);
-        if (!real || real !== contentTypeOf(f.mimetype, f.originalname)) return next(new AppError("ATTACHMENT_TYPE", 400));
-      }
-      return next();
+      void (async () => {
+        const files = Array.isArray(req.files) ? req.files : [];
+        if (files.reduce((sum, f) => sum + f.size, 0) > MAX_ATTACHMENTS_TOTAL_BYTES) return next(new AppError("ATTACHMENT_TOO_LARGE", 400));
+        for (const f of files) {
+          const real = sniffFileType(f.buffer);
+          if (!real || real !== contentTypeOf(f.mimetype, f.originalname)) return next(new AppError("ATTACHMENT_TYPE", 400));
+          // Image jointe : réencodée, EXIF/GPS écartés, jamais l'original.
+          if (real.startsWith("image/")) {
+            try {
+              f.buffer = (await stripImageMetadata(f.buffer)).body;
+            } catch {
+              return next(new AppError("ATTACHMENT_TYPE", 400));
+            }
+            f.size = f.buffer.length;
+          }
+        }
+        if (files.reduce((sum, f) => sum + f.size, 0) > MAX_ATTACHMENTS_TOTAL_BYTES) return next(new AppError("ATTACHMENT_TOO_LARGE", 400));
+        return next();
+      })();
+      return;
     }
     const code = err instanceof Error ? err.message : "";
     const multerCode = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";

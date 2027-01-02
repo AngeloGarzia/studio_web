@@ -1,7 +1,8 @@
 import { getEnv } from "../../config/env.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { isValidMailAddress, type MailSender, type SendMailInput } from "../../infra/mail.js";
-import { alertBadRecipient, alertLostMail, logMailFailure, sendConfirmed, sendDirect, sendWithOutbox, trackDispatch, retryQueuedMails } from "./mailOutbox.js";
+import { alertBadRecipient, alertLostMail, logMailFailure, sendConfirmed, sendDirect, sendWithOutbox, trackDispatch, retryQueuedMails, type MailSendOptions } from "./mailOutbox.js";
+import { keyedHash, sha256 } from "../../shared/secretBox.js";
 import { eurosToLetters, formatEuro, formatYmdLong } from "../../shared/eurosFr.js";
 import { renderQuittancePdf, type QuittanceSignature } from "./quittancePdf.js";
 import type { SettingsRepository } from "../settings/settings.repository.js";
@@ -54,16 +55,25 @@ export type QuittanceMailPayload = {
   platform?: string;
   furnishedTourism?: boolean;
   extraAttachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
-  /** Identifiant de l’événement : un rejeu n’envoie pas deux fois. */
-  event?: string;
 };
 
-type Notice = { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale; event?: string };
+type Notice = { to: string; name?: string | null; subject: string; text: string; locale?: UiLocale; event?: string; dedupeMs?: number };
 
-/** Propriétaires sans adresse utilisable : leur copie est signalée à l’admin. */
-export function alertUnreachableOwners(label: string, owners: Array<{ email: string | null }>, subject: string) {
+/**
+ * Propriétaires sans adresse utilisable : leur copie est signalée à l’admin.
+ * Trace identifiée par propriétaire et événement, attendue par l’appelant
+ * (un seul appel, après validation) et dédupliquée sur l’événement.
+ */
+export async function alertUnreachableOwners(
+  label: string,
+  owners: Array<{ id?: string; email: string | null }>,
+  subject: string,
+  event: string
+): Promise<void> {
   for (const owner of owners) {
-    if (!isValidMailAddress(owner.email?.trim() ?? "")) trackDispatch(alertBadRecipient(label, owner.email, subject));
+    if (!isValidMailAddress(owner.email?.trim() ?? "")) {
+      await alertBadRecipient(label, owner.email, subject, `${event}:noemail:${owner.id ?? owner.email?.trim().toLowerCase() ?? "sans-adresse"}`);
+    }
   }
 }
 
@@ -405,13 +415,18 @@ export class MailService {
   }
 
   /** Envoi en arrière-plan : ne fait jamais échouer le flux métier. Tout passe par la file, même SMTP coupé. */
-  private dispatch(label: string, fn: (send: (input: SendMailInput) => Promise<void>) => Promise<unknown>, event?: string) {
-    const send = (input: SendMailInput) => sendWithOutbox(this.mail, label, input, event);
+  private dispatch(
+    label: string,
+    fn: (send: (input: SendMailInput) => Promise<void>) => Promise<unknown>,
+    event?: string,
+    opts: MailSendOptions = {}
+  ) {
+    const send = (input: SendMailInput) => sendWithOutbox(this.mail, label, input, event, opts);
     trackDispatch(
       fn(send).catch(async (err) => {
         if (err instanceof Error && err.message === "MAIL_QUEUE_FULL") return;
         logMailFailure(label, err);
-        await alertLostMail(label, err).catch(() => {});
+        await alertLostMail(label, err, event).catch(() => {});
       })
     );
   }
@@ -430,7 +445,7 @@ export class MailService {
   }
 
   notifyNotice(input: Notice) {
-    this.dispatch("notice", (send) => send(this.noticeMessage(input)), input.event);
+    this.dispatch("notice", (send) => send(this.noticeMessage(input)), input.event, { dedupeMs: input.dedupeMs });
   }
 
   sendAdminNotice(subject: string, text: string, event?: string) {
@@ -450,7 +465,7 @@ export class MailService {
 
   /** Vrai seulement si l’envoi est confirmé. */
   async sendNotice(input: Notice): Promise<boolean> {
-    return sendConfirmed(this.mail, "notice-confirmed", this.noticeMessage(input), input.event);
+    return sendConfirmed(this.mail, "notice-confirmed", this.noticeMessage(input), input.event, { dedupeMs: input.dedupeMs });
   }
 
   /** Contre-proposition admin : dates proposées + message, sans changer la demande. */
@@ -511,7 +526,7 @@ export class MailService {
       subject,
       text,
       html
-    }], payload.event);
+    }], payload.event, { dedupeMs: 60 * 60_000 });
   }
 
   /** Confirme le compte : uniquement un lien à usage unique pour choisir le mot de passe. */
@@ -715,7 +730,54 @@ export class MailService {
       }))
     ];
     const batch: SendMailInput[] = [];
+    const events: string[] = [];
+    // Empreinte de tout ce qui est rendu : un rejeu identique dans l’heure
+    // glissante ne renvoie pas, tout changement (signature, adresse, copie,
+    // image plateforme, coordonnées) produit un nouvel envoi. Par
+    // destinataire, pour qu’une copie ajoutée ne renvoie pas au locataire.
+    const fingerprint = keyedHash(
+      "quittance-replay",
+      JSON.stringify({
+        bailleurName: payload.bailleurName,
+        bailleurAddress: payload.bailleurAddress,
+        bailleurPhone: payload.bailleurPhone,
+        bailleurEmail: payload.bailleurEmail,
+        tenantName: payload.tenantName,
+        tenantAddress: payload.tenantAddress ?? null,
+        logement: payload.logement,
+        periodFrom: payload.periodFrom,
+        periodTo: payload.periodTo,
+        rentCents: payload.rentCents,
+        chargesCents: payload.chargesCents,
+        receivedCents: payload.receivedCents,
+        paymentDate: payload.paymentDate,
+        paymentMethod: payload.paymentMethod,
+        place: payload.place,
+        issueDate: payload.issueDate,
+        feeLines: payload.feeLines,
+        occupants: payload.occupants ?? null,
+        platform: payload.platform ?? null,
+        furnishedTourism: payload.furnishedTourism ?? null,
+        signatures: (payload.signatures ?? []).map((sig) => ({
+          caption: sig.caption,
+          role: sig.role,
+          png: sig.png && sig.png.byteLength > 0 ? sha256(Buffer.from(sig.png).toString("base64")) : null
+        })),
+        platformProof: payload.platformProof
+          ? { platform: payload.platformProof.platform, image: sha256(payload.platformProof.image.toString("base64")) }
+          : null,
+        extraAttachments: (payload.extraAttachments ?? []).map((a) => ({
+          filename: a.filename,
+          contentType: a.contentType,
+          content: sha256(a.content.toString("base64"))
+        })),
+        ownerContact: owner
+      })
+    );
     for (const recipient of uniqueRecipients(recipients)) {
+      events.push(
+        `quittance:${keyedHash("quittance-recipient", JSON.stringify({ fingerprint, email: recipient.email.trim().toLowerCase(), name: recipient.name, hello: recipient.hello }))}`
+      );
       const text = [
         recipient.hello,
         "",
@@ -768,7 +830,7 @@ export class MailService {
         ]
       });
     }
-    await sendDirect(this.mail, "quittance", batch, payload.event);
+    await sendDirect(this.mail, "quittance", batch, events, { dedupeMs: 60 * 60_000 });
   }
 
   /** Envoi synchrone (action admin) — accepté dès la mise en file. */

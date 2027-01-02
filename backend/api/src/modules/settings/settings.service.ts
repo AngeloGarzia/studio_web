@@ -56,11 +56,11 @@ export class SettingsService {
       } else {
         const { prisma } = await import("../../infra/db.js");
         const { currentEstablishmentId } = await import("../../shared/establishmentContext.js");
+        const { effectivePublic } = await import("../../shared/subscription.js");
         const lodging = await prisma.establishment.findUnique({
-          where: { id: currentEstablishmentId() },
-          select: { publicationStatus: true }
+          where: { id: currentEstablishmentId() }
         });
-        if (lodging?.publicationStatus === "PUBLISHED" || lodging?.publicationStatus === "PENDING_WITHDRAWAL") {
+        if (lodging && effectivePublic(lodging)) {
           throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
         }
         body = { ...body, city: null };
@@ -105,6 +105,27 @@ export class SettingsService {
       }
     }
 
+    if (body.city !== undefined && !body.city) {
+      // Commune vidée : re-vérifier sous verrou de ligne, un rétablissement a pu
+      // survenir pendant le géocodage.
+      const { prisma } = await import("../../infra/db.js");
+      const { currentEstablishmentId } = await import("../../shared/establishmentContext.js");
+      const { CITY_OUT_OF_SCOPE_MESSAGE } = await import("../../shared/communes.js");
+      const { AppError } = await import("../../shared/http.js");
+      const { effectivePublic } = await import("../../shared/subscription.js");
+      const establishmentId = currentEstablishmentId();
+      return prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Establishment" WHERE id = ${establishmentId} FOR UPDATE`;
+        const lodging = await tx.establishment.findUnique({ where: { id: establishmentId } });
+        if (lodging && effectivePublic(lodging)) {
+          throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+        }
+        if (existing) return tx.siteSettings.update({ where: { id: existing.id }, data: data as never });
+        return tx.siteSettings.create({
+          data: { studioName: body.studioName ?? "Studio des Grenadiers", ...data, establishmentId } as never
+        });
+      });
+    }
     if (existing) return this.settings.update(existing.id, data);
     return this.settings.create({
       studioName: body.studioName ?? "Studio des Grenadiers",

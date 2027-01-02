@@ -47,6 +47,9 @@ describe("4 : outbox, compteurs, idempotence", () => {
       await runComplianceJobs(service, t0);
       expect((await row(w.lodging.id)).calendarReminderCount).toBe(0);
       state.down = () => false;
+      // La ligne est réclamée en HELD sous bail par l’envoi crashé : la
+      // reprise attend l’expiration du bail plutôt que de renvoyer en double.
+      await prisma.mailOutbox.updateMany({ where: { status: "HELD" }, data: { nextAttemptAt: new Date(0) } });
       await runComplianceJobs(service, t0);
       expect(state.sent).toEqual([ADMIN]);
       expect((await row(w.lodging.id)).calendarReminderCount).toBe(1);
@@ -162,6 +165,8 @@ describe("4 : outbox, compteurs, idempotence", () => {
     await expect(service.sendPasswordReset({ to: "n@test.local", name: "", resetUrl: "http://x" })).rejects.toThrow();
     await expect(service.sendNotice({ to: "n@test.local", subject: "S", text: "T", event: "e" }).catch(() => false)).resolves.toBe(false);
     expect(await prisma.mailOutbox.count({ where: { status: { not: "FAILED" } } })).toBe(2000);
-    expect(await prisma.mailOutbox.count({ where: { status: "FAILED", lastError: "MAIL_QUEUE_FULL" } })).toBe(1);
+    // Traces identifiées label + événement + destinataire : notice (dédupliquée x3),
+    // password-reset et notice-confirmed laissent chacune la leur.
+    expect(await prisma.mailOutbox.count({ where: { status: "FAILED", lastError: "MAIL_QUEUE_FULL" } })).toBe(3);
   });
 });

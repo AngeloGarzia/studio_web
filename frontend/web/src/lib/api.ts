@@ -421,7 +421,9 @@ async function requestDirectory(pages = 1, q = ""): Promise<DirectoryPayload> {
   return all;
 }
 
-export type IcalFeed = { id: string; provider: string; lastSyncAt: string | null; lastAttemptAt: string | null; lastError: string | null; blocks: number; release?: { id: string; nights: number; ranges: Array<{ startDate: string; endDate: string }> } | null };
+export type IcalRelease = { id: string; nights: number; cumulativeNights: number; rangesTotal: number; ranges: Array<{ startDate: string; endDate: string }> };
+export type IcalFeed = { id: string; provider: string; lastSyncAt: string | null; lastAttemptAt: string | null; lastError: string | null; blocks: number; release?: IcalRelease | null };
+export type IcalHeldFeed = IcalFeed & { establishmentId: string; lodgingName: string; heldSince: string | null };
 export type IcalConflict = { id: string; provider: string; lodgingName: string; startDate: string; endDate: string; bookingStart: string; bookingEnd: string };
 export type IcalOverview = { enabled?: boolean; trial?: boolean; feeds: IcalFeed[]; exportCreatedAt: string | null; conflicts: IcalConflict[] };
 
@@ -434,6 +436,9 @@ export const api = {
   adminCreateIcalExport: () => request<{ path: string }>("/admin/ical/export", { method: "POST" }),
   adminRevokeIcalExport: () => request<{ ok: true }>("/admin/ical/export", { method: "DELETE" }),
   adminIcalConflicts: () => request<IcalConflict[]>("/admin/ical-conflicts"),
+  adminIcalHeld: () => request<IcalHeldFeed[]>("/admin/ical-held"),
+  adminResolveIcalHeld: (id: string, acceptRelease: string) =>
+    request<IcalHeldFeed>(`/admin/ical-held/${id}/resolve`, { method: "POST", body: JSON.stringify({ acceptRelease }) }),
   adminStorageFailures: () => request<Array<{ id: string; key: string; lastError: string; createdAt: string }>>("/admin/storage-failures"),
   adminUnverifiedListings: (pages = 1) =>
     requestPages<{ id: string; name: string; owners: Array<{ id: string; firstName: string; lastName: string; email: string | null; phone: string | null }> }>("/admin/unverified-listings", pages),

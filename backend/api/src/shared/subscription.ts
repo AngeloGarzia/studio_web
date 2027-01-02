@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { getEnv } from "../config/env.js";
 import { parisTodayYmd } from "./parisDate.js";
-import { PUBLIC_PUBLICATION_STATUSES } from "./publicCatalog.js";
+import { isPublicPublicationStatus, PUBLIC_PUBLICATION_STATUSES } from "./publicCatalog.js";
 
 /** T3 : gratuit en 2027. Les années antérieures n’ont pas d’abonnement. */
 export const LAST_FREE_YEAR = 2027;
@@ -22,6 +22,23 @@ export function subscriptionTerms() {
   return env.SUBSCRIPTION_AMOUNT_CENTS && env.SUBSCRIPTION_PAYMENT_METHOD
     ? { amountCents: env.SUBSCRIPTION_AMOUNT_CENTS, paymentMethod: env.SUBSCRIPTION_PAYMENT_METHOD }
     : null;
+}
+
+export type RestorableState = {
+  publicationStatus: string;
+  identityRestoreStatus: string | null;
+  unpaidRestoreStatus: string | null;
+  archivedStatus: string | null;
+};
+
+/** Un rétablissement automatique vers un état public est attendu, sans nouvelle validation. */
+export function restorable(e: RestorableState): boolean {
+  return isPublicPublicationStatus(e.identityRestoreStatus) || isPublicPublicationStatus(e.unpaidRestoreStatus) || isPublicPublicationStatus(e.archivedStatus);
+}
+
+/** Publié, ou appelé à le redevenir sans repasser par la publication. */
+export function effectivePublic(e: RestorableState): boolean {
+  return isPublicPublicationStatus(e.publicationStatus) || restorable(e);
 }
 
 export const CLEARED_UNPAID = { hiddenForUnpaid: false, unpaidRestoreStatus: null } as const;

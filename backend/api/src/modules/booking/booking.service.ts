@@ -2,9 +2,9 @@ import type { BookingFilter, DateRange } from "../../shared/pagination.js";
 import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { checkImage } from "../../shared/imageCheck.js";
 import { sha256 } from "../../shared/secretBox.js";
-import { consumeEmailCode, issueEmailCode, refundEmailCode } from "../../shared/emailProof.js";
+import { consumeEmailCode, issueEmailCode } from "../../shared/emailProof.js";
 import { issueSetupLink } from "../../shared/accountLinks.js";
-import { logMailFailure } from "../mail/mailOutbox.js";
+import { assertMailQueueRoom, logMailFailure } from "../mail/mailOutbox.js";
 import type { ChatEmitter } from "../../infra/socket.js";
 import { AppError } from "../../shared/http.js";
 import { hashRandomGuestPassword, hashSetupToken, makeSetupToken, normalizeEmail } from "../../shared/password.js";
@@ -43,8 +43,8 @@ function assertExpected(expected: ExpectedProposal, priceCents: number | null, s
   }
 }
 
-/** Même contenu renvoyé dans la même heure : un seul e-mail. Un renvoi volontaire reste possible plus tard. */
-const replayKey = (kind: string, id: string, content: unknown) => `${kind}:${id}:${sha256(JSON.stringify(content))}:${Math.floor(Date.now() / 3_600_000)}`;
+/** Même contenu renvoyé dans l’heure glissante : un seul e-mail. Un renvoi volontaire reste possible plus tard. */
+const replayKey = (kind: string, id: string, content: unknown) => `${kind}:${id}:${sha256(JSON.stringify(content))}`;
 
 export class BookingService {
   constructor(
@@ -287,7 +287,7 @@ export class BookingService {
     if (detail.user?.id) {
       const user = await prisma.user.findUnique({ where: { id: detail.user.id } });
       if (user?.isGuest) {
-        const token = await issueSetupLink(user.id, 72 * 60 * 60 * 1000, { extend: true });
+        const { token } = await issueSetupLink(user.id, 72 * 60 * 60 * 1000, { extend: true });
         const locale = parseUiLocale(user.preferredLocale);
         const copy = mailCopy(locale);
         const url = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`;
@@ -318,12 +318,16 @@ export class BookingService {
     // Preuve de l’adresse avant toute lecture de compte : rien n’est révélé ni écrit sans elle.
     if (!body.verificationCode) {
       if (!this.mail.enabled) throw new AppError("MAIL_DISABLED", 503);
-      const code = await issueEmailCode(emailClean);
+      // File pleine : le code précédent reste valable, aucun quota consommé.
+      await assertMailQueueRoom("email-code", undefined, emailClean).catch(() => {
+        throw new AppError("MAIL_SEND_FAILED", 502);
+      });
+      const { code, rollback } = await issueEmailCode(emailClean);
       const copy = mailCopy(locale);
       try {
         if (!(await this.mail.sendNotice({ to: emailClean, subject: copy.codeSubject, text: copy.codeText(code), locale }))) throw new Error("MAIL_NOT_SENT");
       } catch (e) {
-        await refundEmailCode(emailClean);
+        await rollback().catch(() => {});
         logMailFailure("email-code", e);
         throw new AppError("MAIL_SEND_FAILED", 502);
       }
@@ -963,7 +967,7 @@ export class BookingService {
       email,
       ""
     );
-    alertUnreachableOwners("booking-notice", owners.map((link) => link.owner), "Copie du récapitulatif de réservation");
+    await alertUnreachableOwners("booking-notice", owners.map((link) => link.owner), "Copie du récapitulatif de réservation", `booking-notice:${id}`);
     try {
       await this.mail.sendBookingEmailToGuest({
         bookingId: detail.id,
@@ -1264,7 +1268,7 @@ export class BookingService {
       body.bailleurEmail
     );
 
-    alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance");
+    await alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance", `quittance:${id}`);
     try {
       await this.mail.sendQuittance({
         to: email,
@@ -1295,8 +1299,7 @@ export class BookingService {
         ...(detail.platform ? { platform: detail.platform } : {}),
         ...(await this.platformProofOf(id, detail.platform, detail.platformImageType)),
         furnishedTourism: true,
-        extraAttachments,
-        event: replayKey("quittance", id, [body, extraAttachments.map((a) => [a.filename, a.content.toString("base64")])])
+        extraAttachments
       });
     } catch (e: unknown) {
       const name = e instanceof Error ? e.message : "";

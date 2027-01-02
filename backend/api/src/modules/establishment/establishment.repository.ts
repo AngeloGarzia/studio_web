@@ -1,11 +1,11 @@
-import { CLEARED_UNPAID, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
+import { CLEARED_UNPAID, initialSubscriptionStatus, restorable, restoreHidden, subscriptionYear } from "../../shared/subscription.js";
 import { lockLodging } from "../../shared/lodgingLock.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { contains, type Page } from "../../shared/pagination.js";
 import { AppError } from "../../shared/http.js";
 import { allocateEstablishmentSlug } from "../../shared/establishmentSlug.js";
 import { buildMediaFolder } from "../../shared/mediaFolder.js";
-import { PUBLIC_MONTHLY_WHERE, PUBLIC_PUBLISHED_WHERE, PUBLIC_SEASONAL_WHERE } from "../../shared/publicCatalog.js";
+import { isPublicPublicationStatus, PUBLIC_MONTHLY_WHERE, PUBLIC_PUBLISHED_WHERE, PUBLIC_SEASONAL_WHERE } from "../../shared/publicCatalog.js";
 import type { AppRole } from "../../shared/roles.js";
 
 function splitPersonName(name: string | null | undefined): { firstName: string; lastName: string } {
@@ -306,12 +306,23 @@ export class PrismaEstablishmentRepository {
     return counts.reduce((a, c) => a + c, 0);
   }
 
-  deleteEstablishment(establishmentId: string, replacementId: string, wasDefault: boolean) {
+  deleteEstablishment(establishmentId: string, replacementId: string) {
     return this.prisma.$transaction(async (tx) => {
       await lockLodging(tx, establishmentId);
+      // Autorité finale sous verrou de ligne : une attente de rétablissement née
+      // après les contrôles du service bloque encore la suppression définitive.
+      await tx.$queryRaw`SELECT id FROM "Establishment" WHERE id = ${establishmentId} FOR UPDATE`;
+      const current = await tx.establishment.findUnique({ where: { id: establishmentId } });
+      if (!current) throw new AppError("NOT_FOUND", 404);
+      if (restorable(current)) {
+        throw new AppError("RESTORE_PENDING", 409, "Ce logement est en attente de rétablissement automatique. Il ne peut pas être supprimé définitivement avant la résolution de cette attente.");
+      }
+      if (isPublicPublicationStatus(current.publicationStatus)) {
+        throw new AppError("WITHDRAWAL_REQUIRED", 409, "Validez d’abord le retrait de ce logement avant de le supprimer.");
+      }
       if ((await this.countTraces(establishmentId, tx)) > 0) throw new AppError("ARCHIVE_REQUIRED", 409);
       if (!(await tx.establishment.findFirst({ where: { id: replacementId, archivedAt: null }, select: { id: true } }))) throw new AppError("LAST_ESTABLISHMENT", 409);
-      if (wasDefault) {
+      if (current.isDefault) {
         await tx.establishment.update({ where: { id: replacementId }, data: { isDefault: true } });
       }
       await tx.user.updateMany({
@@ -532,8 +543,8 @@ export class PrismaEstablishmentRepository {
     });
   }
 
-  attachOwner(establishmentId: string, ownerId: string) {
-    return this.prisma.$transaction(async (tx) => {
+  attachOwner(establishmentId: string, ownerId: string, outerTx?: Prisma.TransactionClient) {
+    const run = async (tx: Prisma.TransactionClient) => {
       await tx.establishmentOwner.create({ data: { establishmentId, ownerId } });
       const owner = await tx.owner.findUnique({ where: { id: ownerId }, select: { userId: true } });
       if (owner?.userId) {
@@ -543,7 +554,8 @@ export class PrismaEstablishmentRepository {
           update: {}
         });
       }
-    });
+    };
+    return outerTx ? run(outerTx) : this.prisma.$transaction(run);
   }
 
   /** Quand un compte est rattaché à une fiche propriétaire, il devient membre de ses établissements. */
@@ -577,6 +589,8 @@ export class PrismaEstablishmentRepository {
       }
       const owner = await tx.owner.findUnique({ where: { id: ownerId }, select: { userId: true } });
       await tx.establishmentOwner.deleteMany({ where: { establishmentId, ownerId } });
+      // Le départ du propriétaire fautif peut suffire : rétablir, ou passer la main à l’autre cause.
+      await restoreHidden(tx, { id: establishmentId });
       if (!owner?.userId) return;
       const stillLinked = await tx.establishmentOwner.findFirst({
         where: { establishmentId, owner: { userId: owner.userId } },

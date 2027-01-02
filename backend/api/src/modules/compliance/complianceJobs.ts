@@ -8,6 +8,7 @@ import {
   REMINDER_GAP_MS,
   REMINDERS_BEFORE_HIDE
 } from "../../shared/publicCatalog.js";
+import { alertHeldFeeds } from "../ical/ical.service.js";
 import type { MailService } from "../mail/mail.service.js";
 import { logMailFailure, mailErrorText } from "../mail/mailOutbox.js";
 import { parseUiLocale } from "../../shared/uiLocale.js";
@@ -19,7 +20,7 @@ const LOCK_MS = 30 * 60 * 1000;
 const LOCK_RENEW_MS = 5 * 60 * 1000;
 let renewLock: () => Promise<void> = async () => {};
 
-type OwnerLink = { owner: { email: string | null; firstName: string; lastName: string } };
+type OwnerLink = { owner: { id: string; email: string | null; firstName: string; lastName: string } };
 
 async function isolated(label: string, fn: () => Promise<unknown>) {
   await renewLock();
@@ -58,8 +59,11 @@ export async function runComplianceJobs(mail: MailService, now = new Date()): Pr
   };
   try {
     await isolated("codes e-mail", () => prisma.emailProof.deleteMany({ where: { windowStart: { lt: new Date(now.getTime() - HOUR_MS) } } }));
+    await isolated("invités auto-inscrits", () => purgeStaleSelfRegistered(now));
     await isolated("quotas e-mail", () => prisma.authMailQuota.deleteMany({ where: { windowStart: { lt: new Date(now.getTime() - HOUR_MS) } } }));
     await isolated("réservations", () => expireBookings(mail, now));
+    // Suspensions iCal : rappel hebdomadaire sans fetch, avant le gel P2 de remindCalendars.
+    await isolated("suspensions iCal", () => alertHeldFeeds(mail, now));
     await isolated("calendriers", () => remindCalendars(mail, now));
     await isolated("préparation abonnements", () => prepareSubscriptions(now));
     await isolated("abonnements", () => remindSubscriptions(mail, now));
@@ -74,6 +78,32 @@ export async function runComplianceJobs(mail: MailService, now = new Date()): Pr
 }
 
 const reachable = (owners: OwnerLink[]) => owners.some((link) => isValidMailAddress(link.owner.email?.trim() ?? ""));
+
+const SELF_REGISTERED_RETENTION_MS = 30 * 24 * HOUR_MS;
+
+/**
+ * Comptes invités ouverts par une inscription anonyme, jamais activés et
+ * sans aucune trace : purgés après 30 jours. Tout compte ayant une
+ * réservation, un message ou un rôle est conservé.
+ */
+async function purgeStaleSelfRegistered(now: Date) {
+  const stale = {
+    selfRegistered: true,
+    isGuest: true,
+    createdAt: { lt: new Date(now.getTime() - SELF_REGISTERED_RETENTION_MS) },
+    bookings: { none: {} },
+    messages: { none: {} },
+    conversation: { none: {} },
+    memberships: { none: {} },
+    ownerProfile: null,
+    tenantProfile: null,
+    reviews: { none: {} },
+    reportsMade: { none: {} },
+    reportsReceived: { none: {} }
+  } as const;
+  const rows = await prisma.user.findMany({ where: stale, select: { id: true }, take: 500 });
+  if (rows.length) await prisma.user.deleteMany({ where: { ...stale, id: { in: rows.map((r) => r.id) } } });
+}
 
 /** Aucun propriétaire joignable : l’admin est prévenu une fois par clé, mémorisée seulement après envoi confirmé. */
 async function alertUnreachable(mail: MailService, key: string, text: string, event = key): Promise<boolean> {
@@ -100,14 +130,6 @@ async function expireBookings(mail: MailService, now: Date) {
       const remindAt = new Date(booking.respondBy.getTime() - BOOKING_REMIND_BEFORE_MS);
       if (!booking.reminderSentAt && now.getTime() >= remindAt.getTime() && now.getTime() < booking.respondBy.getTime()) {
         const owners = booking.establishment.owners;
-        if (!reachable(owners)) {
-          await alertUnreachable(
-            mail,
-            `booking:${booking.id}`,
-            `Une demande de réservation pour « ${booking.establishment.name} » expire bientôt et aucun propriétaire n’a d’adresse e-mail.`
-          );
-          return;
-        }
         const sent = await sendOwnerReminders(
           mail,
           owners,
@@ -140,29 +162,42 @@ async function expireBookings(mail: MailService, now: Date) {
   }
 }
 
-/** Vrai quand tous les destinataires ont reçu l’avis ; l’idempotence épargne ceux déjà servis. */
+/**
+ * Vrai quand tous les propriétaires joignables ont reçu l’avis et que
+ * chaque copropriétaire injoignable a été signalé à l’admin (alerte
+ * confirmée, identifiée par propriétaire). Le compteur de l’appelant
+ * n’avance que dans ce cas ; l’idempotence épargne ceux déjà servis.
+ */
 async function sendOwnerReminders(mail: MailService, owners: OwnerLink[], subject: string, text: string, event: string): Promise<boolean> {
-  let sent = 0;
-  let failed = 0;
+  if (owners.length === 0) return false;
+  let ok = true;
   for (const link of owners) {
     const email = link.owner.email?.trim();
-    if (!email || !isValidMailAddress(email)) continue;
+    if (!email || !isValidMailAddress(email)) {
+      const who = `${link.owner.firstName} ${link.owner.lastName}`.trim();
+      const alerted = await alertUnreachable(
+        mail,
+        `${event}:noemail:${link.owner.id}`,
+        `Un propriétaire (${who || link.owner.id}) n’a pas d’adresse e-mail valide et n’a pas reçu l’avis « ${subject} ». ${text}`
+      );
+      if (!alerted) ok = false;
+      continue;
+    }
     try {
-      const ok = await mail.sendNotice({
+      const sent = await mail.sendNotice({
         to: email,
         name: `${link.owner.firstName} ${link.owner.lastName}`.trim(),
         subject,
         text,
         event
       });
-      if (ok) sent++;
-      else failed++;
+      if (!sent) ok = false;
     } catch (error) {
-      failed++;
+      ok = false;
       logMailFailure("reminder", error);
     }
   }
-  return sent > 0 && failed === 0;
+  return ok;
 }
 
 async function remindCalendars(mail: MailService, now: Date) {

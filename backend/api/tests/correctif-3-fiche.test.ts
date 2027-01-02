@@ -59,10 +59,13 @@ describe("correctif 3 : vidage après publication", () => {
     const { id, agent } = await complete();
     await set(id, { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: "PUBLISHED" });
     const patch = (body: object) => agent.patch(`/api/admin/establishments/${id}`).send(body);
-    expect((await patch({ rentalKind: "UNFURNISHED_MONTHLY" })).status).toBe(200);
-    expect((await patch({ maxGuests: null })).status).toBe(200);
-    expect((await patch({ rentalKind: "FURNISHED_TOURISM" })).body).toMatchObject({ error: "LISTING_FIELDS_EMPTY", fields: ["capacity"] });
-    expect((await patch({ rentalKind: "FURNISHED_TOURISM", acceptEmpty: ["capacity"] })).status).toBe(200);
+    // En attente de rétablissement, la nature est verrouillée comme sur un logement publié.
+    const kind = await patch({ rentalKind: "UNFURNISHED_MONTHLY" });
+    expect(kind.status).toBe(409);
+    expect(kind.body.error).toBe("RENTAL_KIND_LOCKED");
+    expect((await patch({ maxGuests: null })).body).toMatchObject({ error: "LISTING_FIELDS_EMPTY", fields: ["capacity"] });
+    expect((await patch({ maxGuests: null, acceptEmpty: ["capacity"] })).status).toBe(200);
+    expect(await row(id)).toMatchObject({ rentalKind: "FURNISHED_TOURISM", identityRestoreStatus: "PUBLISHED" });
   });
 });
 

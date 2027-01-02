@@ -1,5 +1,5 @@
 import React from "react";
-import { api, apiUrl, type IcalConflict, type IcalOverview } from "../lib/api";
+import { api, apiUrl, type IcalConflict, type IcalOverview, type IcalRelease } from "../lib/api";
 import { stayDay } from "../lib/money";
 import { AdminFeedback, useAdminAction } from "./AdminAction";
 
@@ -39,6 +39,24 @@ export function IcalConflicts({ conflicts, showLodging = false }: { conflicts: I
   );
 }
 
+export function IcalReleaseRanges({ release }: { release: IcalRelease }) {
+  const hidden = release.rangesTotal - release.ranges.length;
+  return (
+    <div className="mt-2 text-slate-800">
+      <p className="font-semibold">{release.nights} nuit{release.nights > 1 ? "s" : ""} à libérer :</p>
+      {release.cumulativeNights > release.nights ? (
+        <p>Disparition cumulée : {release.cumulativeNights} nuits depuis la base de référence du calendrier.</p>
+      ) : null}
+      <ul className="list-disc pl-5">
+        {release.ranges.map((x, i) => <li key={`${x.startDate}-${i}`}>{span(x.startDate, x.endDate)}</li>)}
+      </ul>
+      {hidden > 0 ? (
+        <p>… et {hidden} autres périodes — {release.nights} nuits en {release.rangesTotal} périodes au total.</p>
+      ) : null}
+    </div>
+  );
+}
+
 export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> }) {
   const [data, setData] = React.useState<IcalOverview | null>(null);
   const [url, setUrl] = React.useState("");
@@ -64,17 +82,24 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
       throw { error: "ICAL_SYNC_FAILED" };
     }
   };
-  if (!loadFailed && (!data || data.enabled === false)) return null;
+  // Fermé aux propriétaires : le panneau ne paraît que s’il existe déjà quelque
+  // chose à gérer, et alors en mode restreint (ni ajout, ni synchro, ni création).
+  const restricted = data?.enabled === false;
+  const hasExisting = Boolean(data && (data.feeds.length || data.exportCreatedAt || data.conflicts.length));
+  if (!loadFailed && (!data || (restricted && !hasExisting))) return null;
 
   return (
     <section className="sdg-card mt-6 p-4 md:p-5">
       <h2 className="text-sm font-extrabold tracking-tight text-slate-900">Synchronisation Airbnb et Booking (iCal)</h2>
       {loadFailed ? <p role="alert" className="mt-2 text-sm text-rose-700">La synchronisation n’a pas pu être chargée.</p> : null}
       {data?.trial ? <p className="mt-2 text-sm font-semibold text-amber-900">Mode essai : cet outil reste fermé aux propriétaires jusqu’à son activation sur le serveur (ICAL_ENABLED).</p> : null}
+      {restricted ? <p className="mt-2 text-sm font-semibold text-amber-900">La synchronisation iCal n’est pas encore ouverte à l’ajout de calendriers. Vos calendriers et votre lien d’export existants continuent de fonctionner : vous pouvez confirmer une libération de dates, supprimer un calendrier ou révoquer le lien.</p> : null}
       <AdminFeedback feedback={action.feedback} />
       <IcalConflicts conflicts={data?.conflicts ?? []} />
 
       <h3 className="mt-3 text-sm font-bold text-slate-800">Importer des dates occupées</h3>
+      {restricted ? null : (
+        <>
       <p className="mt-1 text-sm text-slate-600">Collez le lien d’export iCal fourni par Airbnb ou Booking. Il est relu environ toutes les heures. Une synchronisation réussie qui contient des dates à venir vaut mise à jour de votre calendrier. Si le calendrier distant est vide, continuez à mettre le vôtre à jour.</p>
       <form
         className="mt-2 flex flex-wrap gap-2"
@@ -90,6 +115,8 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
         <input className="sdg-input min-w-0 flex-1" type="url" required aria-label="Lien iCal Airbnb ou Booking" placeholder="https://www.airbnb.fr/calendar/ical/…" value={url} onChange={(e) => setUrl(e.target.value)} />
         <button className="sdg-btn-primary" type="submit" disabled={action.busy || !url.trim()}>Ajouter</button>
       </form>
+        </>
+      )}
       <ul className="mt-3 space-y-2">
         {(data?.feeds ?? []).map((f) => {
           const release = f.release;
@@ -104,16 +131,11 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
                 Échec de la synchronisation{f.lastAttemptAt ? ` du ${when(f.lastAttemptAt)}` : ""} : {ERRORS[f.lastError] ?? "erreur inconnue."} {f.lastSyncAt ? "Les dates déjà importées restent bloquées." : "Aucune date n’a été importée."}
               </p>
             ) : null}
-            {release ? (
-              <div className="mt-2 text-slate-800">
-                <p className="font-semibold">{release.nights} nuit{release.nights > 1 ? "s" : ""} à libérer :</p>
-                <ul className="list-disc pl-5">
-                  {release.ranges.map((x) => <li key={x.startDate}>{span(x.startDate, x.endDate)}</li>)}
-                </ul>
-              </div>
-            ) : null}
+            {release ? <IcalReleaseRanges release={release} /> : null}
             <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => checked(await api.adminSyncIcalFeed(f.id)), "Calendrier synchronisé.")}>Synchroniser maintenant</button>
+              {restricted ? null : (
+                <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => checked(await api.adminSyncIcalFeed(f.id)), "Calendrier synchronisé.")}>Synchroniser maintenant</button>
+              )}
               {release ? (
                 <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
                   try {
@@ -141,12 +163,14 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
         </div>
       ) : null}
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
-          const { path } = await api.adminCreateIcalExport();
-          setExportUrl(new URL(apiUrl(path), window.location.origin).toString());
-        }, "Lien d’export créé.", data?.exportCreatedAt ? "Remplacer le lien ? L’ancien cessera de fonctionner." : undefined)}>
-          {data?.exportCreatedAt ? "Créer un nouveau lien" : "Créer un lien d’export"}
-        </button>
+        {restricted ? null : (
+          <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
+            const { path } = await api.adminCreateIcalExport();
+            setExportUrl(new URL(apiUrl(path), window.location.origin).toString());
+          }, "Lien d’export créé.", data?.exportCreatedAt ? "Remplacer le lien ? L’ancien cessera de fonctionner." : undefined)}>
+            {data?.exportCreatedAt ? "Créer un nouveau lien" : "Créer un lien d’export"}
+          </button>
+        )}
         {data?.exportCreatedAt ? (
           <button type="button" className="sdg-btn-danger" disabled={action.busy} onClick={() => void action.run(async () => {
             await api.adminRevokeIcalExport();

@@ -1,6 +1,6 @@
 import type { GuestProfile } from "./auth.repository.js";
 import { randomUUID } from "node:crypto";
-import { logMailFailure, trackDispatch } from "../mail/mailOutbox.js";
+import { assertMailQueueRoom, logMailFailure, trackDispatch } from "../mail/mailOutbox.js";
 import { issueSetupLink, takeAuthMailQuota } from "../../shared/accountLinks.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { revokeToken, signAuthToken } from "../../middleware/auth.js";
@@ -98,14 +98,22 @@ export class AuthService {
     return { ok: true };
   }
 
-  /** Le quota n’est pris qu’une fois l’envoi décidé, et rendu si la mise en file échoue. */
-  private async withinQuota(email: string, send: () => Promise<void>) {
+  /**
+   * Le quota n’est pris qu’une fois l’envoi décidé, et rendu si la mise en
+   * file échoue sans effet de bord. Dès qu’un compte est créé, keepQuota()
+   * le conserve : sinon chaque alias +tag créerait un compte de plus
+   * pendant une panne de file, quota remboursé à chaque fois.
+   */
+  private async withinQuota(email: string, send: (keepQuota: () => void) => Promise<void>) {
     const refund = await takeAuthMailQuota(email);
     if (!refund) return;
+    let kept = false;
     try {
-      await send();
+      await send(() => {
+        kept = true;
+      });
     } catch (e) {
-      await refund();
+      if (!kept) await refund();
       throw e;
     }
   }
@@ -116,7 +124,9 @@ export class AuthService {
       const eligible = (u: { isGuest: boolean; role: string; blockedAt: Date | null }) => u.isGuest && u.role === "CLIENT" && !u.blockedAt;
       let user = await this.users.findByEmailNormalized(email);
       if (user && !eligible(user)) return;
-      await this.withinQuota(email, async () => {
+      // File pleine : aucun compte créé, aucun quota consommé.
+      await assertMailQueueRoom("guest-claim", undefined, email);
+      await this.withinQuota(email, async (keepQuota) => {
         if (!user) {
           // Aucun accès ni coordonnée avant preuve de l’adresse : tout se choisit via le lien reçu.
           try {
@@ -127,6 +137,7 @@ export class AuthService {
               selfRegistered: true,
               preferredLocale: locale
             });
+            keepQuota();
           } catch (e) {
             if ((e as { code?: string }).code === "P2002") throw new Error("REGISTER_RACE", { cause: e });
             throw e;
@@ -198,14 +209,20 @@ export class AuthService {
       const mailLocale = parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : user.preferredLocale);
       await this.withinQuota(email, async () => {
         if (user.isGuest) return this.sendGuestClaimLink(user, mailLocale);
-        const token = await issueSetupLink(user.id, LINK_TTL_MS);
-        await this.mail.sendPasswordReset({
-          to: user.email,
-          name: user.profileName?.trim() || "",
-          resetUrl: `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`,
-          locale: mailLocale,
-          event: randomUUID()
-        });
+        await assertMailQueueRoom("password-reset", undefined, email);
+        const { token, rollback } = await issueSetupLink(user.id, LINK_TTL_MS);
+        try {
+          await this.mail.sendPasswordReset({
+            to: user.email,
+            name: user.profileName?.trim() || "",
+            resetUrl: `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`,
+            locale: mailLocale,
+            event: randomUUID()
+          });
+        } catch (e) {
+          await rollback().catch(() => {});
+          throw e;
+        }
       });
     });
   }
@@ -214,14 +231,20 @@ export class AuthService {
     user: { id: string; email: string; profileName: string | null; preferredLocale?: "fr" | "en" },
     locale: UiLocale = "fr"
   ): Promise<void> {
-    const token = await issueSetupLink(user.id, LINK_TTL_MS);
-    await this.mail.sendGuestAccountClaim({
-      to: user.email,
-      name: user.profileName?.trim() || "",
-      setupUrl: `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`,
-      locale: parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : locale),
-      event: randomUUID()
-    });
+    await assertMailQueueRoom("guest-claim", undefined, user.email);
+    const { token, rollback } = await issueSetupLink(user.id, LINK_TTL_MS);
+    try {
+      await this.mail.sendGuestAccountClaim({
+        to: user.email,
+        name: user.profileName?.trim() || "",
+        setupUrl: `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`,
+        locale: parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : locale),
+        event: randomUUID()
+      });
+    } catch (e) {
+      await rollback().catch(() => {});
+      throw e;
+    }
   }
 
   async me(userId: string): Promise<AuthUserView> {

@@ -13,7 +13,7 @@ import { getEnv } from "../config/env.js";
 export interface ObjectStorage {
   presignPutObject(key: string, contentType: string, contentLength: number): Promise<{ uploadUrl: string }>;
   deleteObject(key: string): Promise<void>;
-  getObjectStream(key: string): Promise<{ ContentType?: string; Body?: unknown }>;
+  getObjectStream(key: string): Promise<{ ContentType?: string; ContentLength?: number; Body?: unknown }>;
   putObjectBuffer(key: string, body: Buffer, contentType: string): Promise<void>;
   /** Copie un objet vers une nouvelle clé (no-op si identique). Retourne false si la source est absente. */
   copyObject(fromKey: string, toKey: string): Promise<boolean>;

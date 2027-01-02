@@ -46,19 +46,27 @@ async function setup() {
 }
 
 describe("6 : interrupteur iCal", () => {
-  it("fermé par défaut : aucune route pour le propriétaire, l’admin peut essayer", async () => {
+  it("fermé par défaut : créations refusées au propriétaire, existant gérable, l’admin peut essayer", async () => {
     delete process.env.ICAL_ENABLED;
     const s = await setup();
     const feed = await prisma.icalFeed.create({ data: { establishmentId: s.id, url: URL_A, provider: "Airbnb" } });
-    expect((await s.agent.get("/api/admin/ical")).body).toMatchObject({ enabled: false, feeds: [] });
+    const extra = await prisma.icalFeed.create({
+      data: { establishmentId: s.id, url: "https://ical.booking.com/v1/export?t=x", provider: "Booking" }
+    });
+    await prisma.icalExport.create({ data: { establishmentId: s.id, tokenHash: "x".repeat(64) } });
+    const overview = (await s.agent.get("/api/admin/ical")).body;
+    expect(overview).toMatchObject({ enabled: false, trial: false });
+    expect(overview.feeds.map((f: { id: string }) => f.id).sort()).toEqual([feed.id, extra.id].sort());
+    expect(overview.exportCreatedAt).not.toBeNull();
     for (const r of [
       await s.agent.post("/api/admin/ical/feeds").send({ url: URL_A }),
       await s.agent.post(`/api/admin/ical/feeds/${feed.id}/sync`),
-      await s.agent.delete(`/api/admin/ical/feeds/${feed.id}`),
-      await s.agent.post("/api/admin/ical/export"),
-      await s.agent.delete("/api/admin/ical/export")
+      await s.agent.post(`/api/admin/ical/feeds/${feed.id}/sync`).send({ acceptRelease: true }),
+      await s.agent.post("/api/admin/ical/export")
     ]) expect([r.status, r.body.error]).toEqual([403, "ICAL_DISABLED"]);
     expect(remote.calls).toBe(0);
+    expect((await s.agent.delete(`/api/admin/ical/feeds/${extra.id}`)).status).toBe(200);
+    expect((await s.agent.delete("/api/admin/ical/export")).status).toBe(200);
     const a = await createAdmin();
     await prisma.user.update({ where: { id: a.id }, data: { activeEstablishmentId: s.id } });
     const admin = await loginCookieClient(a);

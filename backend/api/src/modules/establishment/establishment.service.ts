@@ -1,6 +1,6 @@
 import { assertEmptyAccepted, assertNotEmptied, emptyListingFields, guardsEmptyFields } from "../../shared/listingFields.js";
 import { lockLodging } from "../../shared/lodgingLock.js";
-import { CLEARED_UNPAID, hideRestorable, restoreHidden, subscriptionYearsToPrepare, UNPAID_OWNER, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
+import { CLEARED_UNPAID, effectivePublic, hideRestorable, restorable, restoreHidden, subscriptionYearsToPrepare, UNPAID_OWNER, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
 import { assertEmailFree, issueSetupLink } from "../../shared/accountLinks.js";
 import { randomUUID } from "node:crypto";
 import { cleanupObject } from "../../shared/storageCleanup.js";
@@ -12,6 +12,7 @@ import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { joinTenantNames, signaturesForManager } from "../mail/quittancePdf.js";
 import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import { alertUnreachableOwners, quittanceOwnerCopies, type MailService, type QuittanceMailPayload } from "../mail/mail.service.js";
+import { assertMailQueueRoom } from "../mail/mailOutbox.js";
 import { AppError } from "../../shared/http.js";
 import { DEFAULT_PAGE, PUBLIC_REVIEWS_PAGE_SIZE, type Page } from "../../shared/pagination.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
@@ -108,23 +109,51 @@ function publicPriceFrom(
   return seasonal ?? null;
 }
 
-/** Transition manuelle refusée tant qu’un rétablissement automatique est attendu. */
-async function transitionUnlessRestorable(id: string, publicationStatus: "PENDING_REVIEW" | "HIDDEN") {
+/**
+ * Transition manuelle refusée tant qu’un rétablissement automatique est attendu.
+ * `from` borne les états d’origine : un rétablissement survenu après la lecture
+ * de l’appelant ne doit pas être écrasé par la transition.
+ */
+async function transitionUnlessRestorable(
+  id: string,
+  publicationStatus: "PENDING_REVIEW" | "HIDDEN",
+  from?: Array<"DRAFT" | "PENDING_REVIEW" | "HIDDEN">
+) {
   const { count } = await prisma.establishment.updateMany({
-    where: { id, archivedAt: null, hiddenForUnpaid: false, identityRestoreStatus: null },
+    where: {
+      id,
+      archivedAt: null,
+      hiddenForUnpaid: false,
+      identityRestoreStatus: null,
+      ...(from ? { publicationStatus: { in: from } } : {})
+    },
     data: { publicationStatus, isVisible: false, restoreVisible: null, ...CLEARED_UNPAID }
   });
   if (count) return;
-  const row = await prisma.establishment.findUnique({ where: { id }, select: { archivedAt: true, hiddenForUnpaid: true } });
+  const row = await prisma.establishment.findUnique({
+    where: { id },
+    select: { archivedAt: true, hiddenForUnpaid: true, publicationStatus: true, identityRestoreStatus: true }
+  });
   if (!row) throw new AppError("NOT_FOUND", 404);
   if (row.archivedAt) throw archivedError();
-  throw new AppError(
-    "RESTORE_PENDING",
-    409,
-    row.hiddenForUnpaid
-      ? "Ce logement est masqué pour impayé. Il retrouvera automatiquement son état précédent après le règlement de l’abonnement."
-      : "Ce logement est masqué en attendant la vérification d’identité. Il retrouvera automatiquement son état précédent après cette vérification."
-  );
+  if (row.hiddenForUnpaid || row.identityRestoreStatus != null) {
+    throw new AppError(
+      "RESTORE_PENDING",
+      409,
+      row.hiddenForUnpaid
+        ? "Ce logement est masqué pour impayé. Il retrouvera automatiquement son état précédent après le règlement de l’abonnement."
+        : "Ce logement est masqué en attendant la vérification d’identité. Il retrouvera automatiquement son état précédent après cette vérification."
+    );
+  }
+  if (row.publicationStatus === "PUBLISHED") throw new AppError("ALREADY_PUBLISHED", 409);
+  if (row.publicationStatus === "PENDING_WITHDRAWAL") {
+    throw new AppError(
+      "WITHDRAWAL_PENDING",
+      409,
+      "Ce logement est en attente de retrait. Il reste visible et réservable jusqu’à la décision de l’admin."
+    );
+  }
+  throw new AppError("RESTORE_PENDING", 409, "Ce logement est en attente de rétablissement automatique.");
 }
 
 const archivedError = () => new AppError("ESTABLISHMENT_ARCHIVED", 409, "Ce logement est archivé. Désarchivez-le d’abord.");
@@ -714,13 +743,19 @@ export class EstablishmentService {
 
   /** Envoie uniquement un lien d’activation à usage unique. Aucun mot de passe n’est transmis. */
   private async deliverAccountAccess(userId: string, email: string, name: string) {
-    // Renvoi demandé par un gestionnaire du compte : l’ancien lien est révoqué.
-    const token = await issueSetupLink(userId, 72 * 60 * 60 * 1000, { rotate: true });
-    const setupUrl = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`;
+    let rollback: (() => Promise<void>) | undefined;
     try {
+      // File pleine : l’ancien lien reste valable.
+      await assertMailQueueRoom("account-confirmation", undefined, email);
+      // Renvoi demandé par un gestionnaire du compte : l’ancien lien est révoqué.
+      const issued = await issueSetupLink(userId, 72 * 60 * 60 * 1000, { rotate: true });
+      rollback = issued.rollback;
+      const token = issued.token;
+      const setupUrl = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`;
       await this.mail.sendAccountConfirmation({ to: email, name, setupUrl, event: randomUUID() });
       return { ok: true as const, to: email };
     } catch (error: unknown) {
+      await rollback?.().catch(() => {});
       const message = error instanceof Error ? error.message : "";
       return {
         ok: false as const,
@@ -955,8 +990,13 @@ export class EstablishmentService {
     }
     const existing = await this.establishments.findOwnerLink(establishmentId, ownerId);
     if (existing) throw new AppError("ALREADY_OWNER", 409);
-    await this.establishments.attachOwner(establishmentId, ownerId);
-    await hideRestorable(prisma, { id: establishmentId, owners: { some: UNPAID_OWNER } }, "unpaid");
+    await prisma.$transaction(async (tx) => {
+      await this.establishments.attachOwner(establishmentId, ownerId, tx);
+      // Un impayé entrant masque un logement publié ; un vérifié entrant peut
+      // rétablir une attente identité, ou lui faire passer la main à l’impayé.
+      await hideRestorable(tx, { id: establishmentId, owners: { some: UNPAID_OWNER } }, "unpaid");
+      await restoreHidden(tx, { id: establishmentId });
+    });
     return { ok: true as const };
   }
 
@@ -984,93 +1024,117 @@ export class EstablishmentService {
   }
 
   async update(userId: string, role: AppRole, establishmentId: string, body: UpdateEstablishmentBody) {
-    const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
-    if (!existing) throw new AppError("FORBIDDEN", 403);
-    if (body.rentalKind && body.rentalKind !== existing.rentalKind) {
-      if (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL") {
+    const scoped = await this.establishments.findForAdmin(establishmentId, userId, role);
+    if (!scoped) throw new AppError("FORBIDDEN", 403);
+    // Gardes et écritures sous verrou de ligne, sur l’état relu : une attente de
+    // rétablissement née après le contrôle de périmètre verrouille encore la fiche.
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Establishment" WHERE id = ${establishmentId} FOR UPDATE`;
+      const existing = await tx.establishment.findUnique({ where: { id: establishmentId } });
+      if (!existing) throw new AppError("NOT_FOUND", 404);
+      if (body.rentalKind && body.rentalKind !== existing.rentalKind && effectivePublic(existing)) {
         throw new AppError(
           "RENTAL_KIND_LOCKED",
           409,
           "Un logement publié ne peut pas changer de type de location sans retrait validé par l’admin."
         );
       }
-    }
-    if (body.rentalKind === "FURNISHED_TOURISM" && existing.rentalKind !== "FURNISHED_TOURISM") {
-      const tenants = await this.establishments.countTenants(establishmentId);
-      if (tenants > 0) throw new AppError("HAS_TENANTS", 409);
-    }
-    if (role === "MANAGER") {
-      if (
-        body.tenantName !== undefined ||
-        body.tenantEmail !== undefined ||
-        body.monthlyRentCents !== undefined ||
-        body.monthlyChargesCents !== undefined
-      ) {
-        throw new AppError("FORBIDDEN", 403);
+      if (body.rentalKind === "FURNISHED_TOURISM" && existing.rentalKind !== "FURNISHED_TOURISM") {
+        const tenants = await tx.monthlyTenant.count({ where: { establishmentId } });
+        if (tenants > 0) throw new AppError("HAS_TENANTS", 409);
       }
-    }
-    const coverMediaId = body.coverMediaId;
-    if (coverMediaId) {
-      const image = await this.establishments.findPublishedImage(establishmentId, coverMediaId);
-      if (!image) throw new AppError("COVER_NOT_FOUND", 400);
-    }
-    if (body.isVisible !== undefined && role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
-    if (body.isVisible && existing.archivedAt) throw archivedError();
-    if (
-      body.isVisible === false &&
-      (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL")
-    ) {
-      throw new AppError(
-        "WITHDRAWAL_REQUIRED",
-        409,
-        "Un logement publié ne peut devenir invisible qu’après validation du retrait par l’admin."
-      );
-    }
-    let city = body.city;
-    if (body.city !== undefined) {
-      const trimmed = body.city.trim();
-      if (!trimmed) {
-        if (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL") {
-          throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+      if (role === "MANAGER") {
+        if (
+          body.tenantName !== undefined ||
+          body.tenantEmail !== undefined ||
+          body.monthlyRentCents !== undefined ||
+          body.monthlyChargesCents !== undefined
+        ) {
+          throw new AppError("FORBIDDEN", 403);
         }
-        city = "";
-      } else {
-        const resolved = resolveL2Commune(trimmed);
-        if (!resolved) throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
-        city = resolved;
       }
-    }
-    if (guardsEmptyFields(existing)) {
-      const { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed } = body;
-      assertNotEmptied(existing, { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed }, body.acceptEmpty);
-    } else if (body.rentalKind === "FURNISHED_TOURISM" && guardsEmptyFields({ ...existing, rentalKind: body.rentalKind })) {
-      // Retour au saisonnier avant un rétablissement automatique : mêmes exigences qu’à la publication.
-      const { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed } = body;
-      const patch = Object.fromEntries(Object.entries({ cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed }).filter(([, v]) => v !== undefined));
-      const settings = await prisma.siteSettings.findUnique({ where: { establishmentId } });
-      assertEmptyAccepted(emptyListingFields({ ...existing, ...patch, checkInTime: settings?.checkInTime, checkOutTime: settings?.checkOutTime }), body.acceptEmpty);
-    }
-    const updated = await this.establishments.updateForAdmin(establishmentId, {
-      name: body.name?.trim(),
-      rentalKind: body.rentalKind,
-      tenantName: body.tenantName === undefined ? undefined : body.tenantName?.trim() || null,
-      tenantEmail: body.tenantEmail === undefined ? undefined : body.tenantEmail?.trim() || null,
-      monthlyRentCents: body.monthlyRentCents,
-      monthlyChargesCents: body.monthlyChargesCents,
-      description: body.description === undefined ? undefined : body.description.trim(),
-      descriptionEn: body.descriptionEn === undefined ? undefined : body.descriptionEn.trim(),
-      cancellationPolicyEn: body.cancellationPolicyEn === undefined ? undefined : body.cancellationPolicyEn.trim(),
-      coverMediaId,
-      isVisible: role === "ADMIN" ? body.isVisible : undefined,
-      maxGuests: body.maxGuests,
-      tourismRegistrationNumber: body.tourismRegistrationNumber,
-      petsAllowed: body.petsAllowed,
-      smokingAllowed: body.smokingAllowed,
-      partiesAllowed: body.partiesAllowed,
-      pmrAccessible: body.pmrAccessible,
-      cancellationPolicy: body.cancellationPolicy,
-      depositCents: body.depositCents,
-      depositReturnDays: body.depositReturnDays
+      const coverMediaId = body.coverMediaId;
+      if (coverMediaId) {
+        const image = await tx.portfolioMedia.findFirst({
+          where: { id: coverMediaId, establishmentId, isPublished: true, type: "image" },
+          select: { id: true }
+        });
+        if (!image) throw new AppError("COVER_NOT_FOUND", 400);
+      }
+      if (body.isVisible !== undefined && role !== "ADMIN") throw new AppError("FORBIDDEN", 403);
+      if (body.isVisible && existing.archivedAt) throw archivedError();
+      if (
+        body.isVisible === false &&
+        (existing.publicationStatus === "PUBLISHED" || existing.publicationStatus === "PENDING_WITHDRAWAL")
+      ) {
+        throw new AppError(
+          "WITHDRAWAL_REQUIRED",
+          409,
+          "Un logement publié ne peut devenir invisible qu’après validation du retrait par l’admin."
+        );
+      }
+      let city = body.city;
+      if (body.city !== undefined) {
+        const trimmed = body.city.trim();
+        if (!trimmed) {
+          if (effectivePublic(existing)) {
+            throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+          }
+          city = "";
+        } else {
+          const resolved = resolveL2Commune(trimmed);
+          if (!resolved) throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
+          city = resolved;
+        }
+      }
+      if (guardsEmptyFields(existing)) {
+        const { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed } = body;
+        assertNotEmptied(existing, { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed }, body.acceptEmpty);
+      }
+      const row = await tx.establishment.update({
+        where: { id: establishmentId },
+        data: {
+          name: body.name?.trim(),
+          rentalKind: body.rentalKind,
+          tenantName: body.tenantName === undefined ? undefined : body.tenantName?.trim() || null,
+          tenantEmail: body.tenantEmail === undefined ? undefined : body.tenantEmail?.trim() || null,
+          monthlyRentCents: body.monthlyRentCents,
+          monthlyChargesCents: body.monthlyChargesCents,
+          description: body.description === undefined ? undefined : body.description.trim(),
+          descriptionEn: body.descriptionEn === undefined ? undefined : body.descriptionEn.trim(),
+          cancellationPolicyEn: body.cancellationPolicyEn === undefined ? undefined : body.cancellationPolicyEn.trim(),
+          coverMediaId,
+          isVisible: role === "ADMIN" ? body.isVisible : undefined,
+          maxGuests: body.maxGuests,
+          tourismRegistrationNumber: body.tourismRegistrationNumber,
+          petsAllowed: body.petsAllowed,
+          smokingAllowed: body.smokingAllowed,
+          partiesAllowed: body.partiesAllowed,
+          pmrAccessible: body.pmrAccessible,
+          cancellationPolicy: body.cancellationPolicy,
+          depositCents: body.depositCents,
+          depositReturnDays: body.depositReturnDays
+        }
+      });
+      if (body.name !== undefined || body.address !== undefined || body.city !== undefined) {
+        const identity = {
+          ...(body.name !== undefined ? { studioName: body.name.trim() } : {}),
+          ...(body.address !== undefined ? { address: body.address.trim() || null } : {}),
+          ...(body.city !== undefined ? { city: (city ?? "").trim() || null } : {})
+        };
+        await tx.siteSettings.upsert({
+          where: { establishmentId },
+          update: identity,
+          create: {
+            establishmentId,
+            studioName: identity.studioName ?? "Établissement",
+            address: identity.address ?? null,
+            city: identity.city ?? null,
+            equipments: []
+          }
+        });
+      }
+      return row;
     });
     if (role !== "ADMIN") {
       const envMail = this.mail;
@@ -1078,13 +1142,6 @@ export class EstablishmentService {
         to: (await import("../../config/env.js")).getEnv().ADMIN_EMAIL,
         subject: `Fiche modifiée : ${updated.name}`,
         text: `Le propriétaire a modifié la fiche « ${updated.name} ». La publication reste inchangée.`
-      });
-    }
-    if (body.name !== undefined || body.address !== undefined || body.city !== undefined) {
-      await this.establishments.savePublicIdentity(establishmentId, {
-        ...(body.name !== undefined ? { studioName: body.name.trim() } : {}),
-        ...(body.address !== undefined ? { address: body.address.trim() || null } : {}),
-        ...(body.city !== undefined ? { city: (city ?? "").trim() || null } : {})
       });
     }
     return {
@@ -1117,7 +1174,7 @@ export class EstablishmentService {
         "Ce logement est en attente de retrait. Il reste visible et réservable jusqu’à la décision de l’admin."
       );
     }
-    await transitionUnlessRestorable(establishmentId, "PENDING_REVIEW");
+    await transitionUnlessRestorable(establishmentId, "PENDING_REVIEW", ["DRAFT", "PENDING_REVIEW", "HIDDEN"]);
     return { ok: true as const, publicationStatus: "PENDING_REVIEW" as const };
   }
 
@@ -1309,6 +1366,17 @@ export class EstablishmentService {
         throw new AppError("ADMIN_DELETE_REQUIRED", 403, "Ce logement a un historique (réservations, avis, locataires, messages). Seul l’administrateur peut l’archiver.");
       }
     }
+    if (restorable(existing)) {
+      throw new AppError(
+        "RESTORE_PENDING",
+        409,
+        existing.hiddenForUnpaid
+          ? "Ce logement est masqué pour impayé. Il retrouvera automatiquement son état précédent après le règlement de l’abonnement ; il ne peut pas être supprimé définitivement avant."
+          : existing.identityRestoreStatus
+            ? "Ce logement est masqué en attendant la vérification d’identité. Il retrouvera automatiquement son état précédent après cette vérification ; il ne peut pas être supprimé définitivement avant."
+            : "Ce logement est archivé depuis un état publié. Désarchivez-le et validez son retrait avant de le supprimer définitivement."
+      );
+    }
     if (isPublicPublicationStatus(existing.publicationStatus)) {
       throw new AppError("WITHDRAWAL_REQUIRED", 409, "Validez d’abord le retrait de ce logement avant de le supprimer.");
     }
@@ -1320,7 +1388,7 @@ export class EstablishmentService {
     const replacement = await this.establishments.findReplacement(establishmentId);
     if (!replacement) throw new AppError("LAST_ESTABLISHMENT", 409);
     const media = await prisma.portfolioMedia.findMany({ where: { establishmentId }, select: { s3Key: true, thumbS3Key: true } });
-    await this.establishments.deleteEstablishment(establishmentId, replacement.id, existing.isDefault);
+    await this.establishments.deleteEstablishment(establishmentId, replacement.id);
     for (const key of media.flatMap((m) => [m.s3Key, m.thumbS3Key])) {
       if (key) if (this.storage) await cleanupObject(this.storage, key);
     }
@@ -1397,7 +1465,6 @@ export class EstablishmentService {
     const owners = await this.establishments.listOwnerContacts(establishmentId);
     const ownerIds = [...new Set(owners.map((link) => link.owner.id))];
     if (ownerIds.length < 1) throw new AppError("OWNERS_REQUIRED", 409);
-    alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance");
     const signatures = signaturesForManager(
       owners.map((link) => link.owner),
       userId,
@@ -1417,7 +1484,6 @@ export class EstablishmentService {
       const primary = spec.recipients[0];
       if (!primary) throw new AppError("NO_GUEST_EMAIL", 400);
       const blocked = new Set(spec.recipients.map((person) => person.email.toLowerCase()));
-      alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance");
     const copies = quittanceOwnerCopies(owners.map((link) => link.owner), primary.email, body.bailleurEmail).filter(
         (copy) => !blocked.has(copy.email.toLowerCase())
       );
@@ -1466,10 +1532,18 @@ export class EstablishmentService {
       if (!known) throw new AppError("NO_GUEST_EMAIL", 400);
       if (wanted !== known) throw new AppError("QUITTANCE_RECIPIENT", 400);
     }
-
     if (body.splitByTenant) {
       const lines = body.occupants ?? [];
       if (lines.length < 1) throw new AppError("QUITTANCE_PARTIES_REQUIRED", 409);
+      for (const line of lines) {
+        if (!line.tenantEmail.trim()) throw new AppError("NO_GUEST_EMAIL", 400);
+        if ((line.rentCents ?? 0) + (line.chargesCents ?? 0) <= 0) throw new AppError("QUITTANCE_PARTIES_REQUIRED", 409);
+      }
+    }
+    await alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance", `quittance:${establishmentId}`);
+
+    if (body.splitByTenant) {
+      const lines = body.occupants ?? [];
       const sent: string[] = [];
       let ownerEmails: string[] = [];
       for (const line of lines) {
@@ -1547,6 +1621,7 @@ export class EstablishmentService {
       email,
       receipt.bailleurEmail
     );
+    await alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance", `receipt:${receiptId}`);
     const tenantName = displayName(tenant.firstName, tenant.lastName) || tenant.name;
     await this.dispatchMonthlyQuittance({
       establishmentId,
@@ -1617,7 +1692,7 @@ export class EstablishmentService {
       status: "PENDING"
     });
     try {
-      await this.mail.sendQuittance({ ...input.mail, event: recorded.id });
+      await this.mail.sendQuittance(input.mail);
     } catch (e: unknown) {
       await this.establishments.markQuittance(recorded.id, "FAILED");
       const name = e instanceof Error ? e.message : "";

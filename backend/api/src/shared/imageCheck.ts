@@ -13,13 +13,28 @@ export function sniffMediaType(b: Buffer): string | null {
   if (text(0, 6) === "GIF87a" || text(0, 6) === "GIF89a") return "image/gif";
   if (b.length >= 4 && b.readUInt32BE(0) === 0x1a45dfa3) return "video/webm";
   if (text(4, 8) === "ftyp") {
-    const brand = text(8, 12);
-    // Images HEIF/AVIF/CR3 : la marque peut aussi figurer parmi les marques compatibles.
-    const box = Math.min(b.readUInt32BE(0), b.length, 256);
-    for (let i = 8; i + 4 <= Math.max(box, 12); i += i === 8 ? 8 : 4) {
-      if (/^(hei[cmsx]|hev[cmsx]|mi[af]1|msf1|avi[fs]|crx )/.test(text(i, i + 4))) return null;
+    // Liste blanche vidéo, toutes marques : une marque image (HEIF/AVIF/CR3…)
+    // ou inconnue, majeure ou compatible, n'est jamais une vidéo.
+    const VIDEO_BRANDS = new Set([
+      "qt  ", "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "iso7", "iso8", "iso9",
+      "mp41", "mp42", "mp4v", "avc1", "avc3", "hvc1", "hev1", "dvh1", "dvhe",
+      "av01", "vp08", "vp09", "dash", "dsms", "dsdh", "msdh", "msix",
+      "cmfc", "cmfs", "cmf2", "cmfl", "cmfh", "piff", "M4V ", "M4P ",
+      "3gp4", "3gp5", "3gp6", "3gp7", "3g2a", "3g2b", "F4V ", "f4v ", "kddi", "mmp4"
+    ]);
+    if (b.length < 16) return null;
+    const declared = b.readUInt32BE(0);
+    const header = declared === 1 ? 16 : 8;
+    if (declared === 1 && b.length < 24) return null;
+    const size = declared === 0 ? b.length : declared === 1 ? Number(b.readBigUInt64BE(8)) : declared;
+    if (!Number.isSafeInteger(size) || size < header + 8 || size > b.length || size > 4096) return null;
+    if ((size - header - 8) % 4 !== 0) return null;
+    const major = text(header, header + 4);
+    if (!VIDEO_BRANDS.has(major)) return null;
+    for (let i = header + 8; i + 4 <= size; i += 4) {
+      if (!VIDEO_BRANDS.has(text(i, i + 4))) return null;
     }
-    return brand === "qt  " ? "video/quicktime" : "video/mp4";
+    return major === "qt  " ? "video/quicktime" : "video/mp4";
   }
   if (["moov", "mdat", "wide", "free"].includes(text(4, 8))) return "video/quicktime";
   return null;

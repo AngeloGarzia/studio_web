@@ -1,5 +1,5 @@
 import { cleanupObject } from "../../shared/storageCleanup.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { ObjectStorage } from "../../infra/s3.js";
 import { AppError } from "../../shared/http.js";
@@ -22,7 +22,10 @@ async function streamToBuffer(body: unknown, maxBytes = PORTFOLIO_IMAGE_MAX_BYTE
   for await (const chunk of body as AsyncIterable<Buffer>) {
     const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += part.length;
-    if (size > maxBytes) throw new AppError("FILE_TOO_LARGE", 400);
+    if (size > maxBytes) {
+      (body as { destroy?: () => void }).destroy?.();
+      throw new AppError("FILE_TOO_LARGE", 400);
+    }
     chunks.push(part);
   }
   return Buffer.concat(chunks);
@@ -84,52 +87,121 @@ export class PortfolioService {
   async getPublicStream(id: string, variant?: string) {
     const media = await this.media.findPublishedById(id);
     if (!media) throw new AppError("NOT_FOUND", 404);
-    const key = variant === "thumb" && media.thumbS3Key ? media.thumbS3Key : media.s3Key;
-    const legacy = media.type !== "video" && !media.metadataStripped && key === media.s3Key;
+    const isThumb = variant === "thumb" && Boolean(media.thumbS3Key);
+    const key = isThumb ? media.thumbS3Key! : media.s3Key;
     const slot = `${media.id}:${key}`;
-    if (legacy && (this.refused.get(slot) ?? 0) > Date.now()) throw new AppError("NOT_FOUND", 404);
-    let obj: Awaited<ReturnType<ObjectStorage["getObjectStream"]>>;
-    try {
-      obj = await this.storage.getObjectStream(key);
-    } catch {
-      throw new AppError("NOT_FOUND", 404);
+    // Décision sur le contenu, jamais sur type/metadataStripped/clé déclarés.
+    const refusedUntil = this.refused.get(slot) ?? 0;
+    if (refusedUntil > Date.now()) throw new AppError("NOT_FOUND", 404);
+    if (refusedUntil) this.refused.delete(slot);
+    if (isThumb || media.type !== "video") {
+      let job = this.stripping.get(slot);
+      if (!job) {
+        job = this.serveCleanImage(media.id, media.s3Key, key, slot).finally(() => this.stripping.delete(slot));
+        this.stripping.set(slot, job);
+      }
+      const done = await job;
+      return { ContentType: done.type, Body: Readable.from([done.body]) };
     }
-    if (!legacy) return obj;
-    // Photo antérieure au nettoyage : traitée une fois, à la première lecture.
-    let job = this.stripping.get(slot);
-    if (job) (obj.Body as { destroy?: () => void } | undefined)?.destroy?.();
-    else {
-      job = this.stripLegacy(media.id, key, slot, obj).finally(() => this.stripping.delete(slot));
-      this.stripping.set(slot, job);
-    }
-    const done = await job;
-    return { ContentType: done.type, Body: Readable.from([done.body]) };
+    return this.serveVerifiedVideo(media.id, key, slot);
   }
 
   private readonly stripping = new Map<string, Promise<{ body: Buffer; type: string }>>();
-  /** Images impossibles à nettoyer : 404 mémorisé, sans relire le stockage. */
+  /** Objets impossibles à servir proprement : 404 mémorisé, sans relire le stockage. */
   private readonly refused = new Map<string, number>();
+  /** Hashes des sorties de nettoyage : prouvées propres, jamais le flag en base. */
+  private readonly cleanHashes = new Set<string>();
 
   private refuse(id: string, slot: string, ms = REFUSED_MS): never {
-    console.error(`[media] image non servie, nettoyage impossible ${id}`);
+    console.error(`[media] objet public non servi ${id}`);
     if (this.refused.size >= 5000) this.refused.delete(this.refused.keys().next().value!);
     this.refused.set(slot, Date.now() + ms);
     throw new AppError("NOT_FOUND", 404);
   }
 
-  private async stripLegacy(id: string, key: string, slot: string, obj: { Body?: unknown }) {
-    const raw = await streamToBuffer(obj.Body, PORTFOLIO_VIDEO_MAX_BYTES).catch((e) =>
+  private async serveCleanImage(id: string, mainKey: string, key: string, slot: string) {
+    let obj: Awaited<ReturnType<ObjectStorage["getObjectStream"]>>;
+    try {
+      obj = await this.storage.getObjectStream(key);
+    } catch {
+      return this.refuse(id, slot, 60_000);
+    }
+    if ((obj.ContentLength ?? 0) > PORTFOLIO_IMAGE_MAX_BYTES) {
+      (obj.Body as { destroy?: () => void } | undefined)?.destroy?.();
+      return this.refuse(id, slot);
+    }
+    const raw = await streamToBuffer(obj.Body, PORTFOLIO_IMAGE_MAX_BYTES).catch((e) =>
       this.refuse(id, slot, e instanceof AppError ? REFUSED_MS : 60_000)
     );
-    // Format inconnu (HEIC, AVIF, TIFF…) : jamais servi brut.
+    const sniffed = sniffMediaType(raw);
+    if (!sniffed?.startsWith("image/")) return this.refuse(id, slot);
+    const hash = createHash("sha256").update(raw).digest("hex");
+    if (this.cleanHashes.has(hash)) return { body: raw, type: sniffed };
+    // Format non réencodable (HEIC, AVIF, TIFF…) : jamais servi brut.
     const clean = await stripImageMetadata(raw).catch(() => this.refuse(id, slot));
+    if (this.cleanHashes.size >= 5000) this.cleanHashes.delete(this.cleanHashes.values().next().value!);
+    this.cleanHashes.add(createHash("sha256").update(clean.body).digest("hex"));
     try {
       await this.storage.putObjectBuffer(key, clean.body, clean.type);
-      await this.media.markStripped(id, key);
+      if (key === mainKey) await this.media.markStripped(id, key);
     } catch {
       console.error(`[media] original nettoyé non enregistré ${id}`);
     }
     return clean;
+  }
+
+  private async serveVerifiedVideo(id: string, key: string, slot: string) {
+    let obj: Awaited<ReturnType<ObjectStorage["getObjectStream"]>>;
+    try {
+      obj = await this.storage.getObjectStream(key);
+    } catch {
+      return this.refuse(id, slot, 60_000);
+    }
+    const destroy = () => (obj.Body as { destroy?: () => void } | undefined)?.destroy?.();
+    if ((obj.ContentLength ?? 0) > PORTFOLIO_VIDEO_MAX_BYTES) {
+      destroy();
+      return this.refuse(id, slot);
+    }
+    // Amorce bornée : signature seule, jamais l'objet entier bufferisé.
+    const iterator = (obj.Body as AsyncIterable<Buffer>)[Symbol.asyncIterator]();
+    const head: Buffer[] = [];
+    let headBytes = 0;
+    let needed = 12;
+    let exhausted = false;
+    while (headBytes < needed) {
+      const next = await iterator.next().catch(() => null);
+      if (!next || next.done) { exhausted = true; break; }
+      const part = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+      head.push(part);
+      headBytes += part.length;
+      const prefix = Buffer.concat(head);
+      if (prefix.length >= 8 && prefix.subarray(4, 8).toString("latin1") === "ftyp") {
+        const declared = prefix.readUInt32BE(0);
+        needed = declared === 1 ? 4096 : declared === 0 ? 4096 : Math.min(declared, 4096);
+        if (declared > 4096 && declared !== 1) { destroy(); return this.refuse(id, slot); }
+        if (declared === 1 && prefix.length >= 16 && Number(prefix.readBigUInt64BE(8)) > 4096) { destroy(); return this.refuse(id, slot); }
+      }
+    }
+    const prefix = Buffer.concat(head);
+    const sniffed = sniffMediaType(prefix);
+    if (!sniffed?.startsWith("video/")) {
+      destroy();
+      return this.refuse(id, slot);
+    }
+    async function* rest() {
+      yield prefix;
+      if (exhausted) return;
+      let total = prefix.length;
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) return;
+        const part = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+        total += part.length;
+        if (total > PORTFOLIO_VIDEO_MAX_BYTES) { destroy(); return; }
+        yield part;
+      }
+    }
+    return { ContentType: sniffed, Body: Readable.from(rest()) };
   }
 
   async upload(body: UploadPortfolioBody) {

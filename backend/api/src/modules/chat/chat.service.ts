@@ -121,8 +121,8 @@ export class ChatService {
           establishment: { include: { owners: { include: { owner: true } } } }
         }
       });
-      // Un e-mail au plus par conversation, destinataire et heure.
-      const event = `chat:${conversationId}:${Math.floor(Date.now() / 3_600_000)}`;
+      // Un e-mail au plus par conversation, destinataire et heure glissante.
+      const event = `chat:${conversationId}`;
       if (role === "CLIENT") {
         for (const link of conv?.establishment.owners ?? []) {
           const email = link.owner.email?.trim() ?? "";
@@ -131,7 +131,8 @@ export class ChatService {
             to: email,
             name: `${link.owner.firstName} ${link.owner.lastName}`.trim(),
             subject: "Nouveau message d’un locataire",
-            text: "Vous avez reçu un nouveau message dans la messagerie balaruc.fr."
+            text: "Vous avez reçu un nouveau message dans la messagerie balaruc.fr.",
+            dedupeMs: 3_600_000
           });
         }
       } else if (conv?.client.email) {
@@ -143,7 +144,8 @@ export class ChatService {
           subject: copy.chatSubject,
           text: copy.chatText,
           locale,
-          event
+          event,
+          dedupeMs: 3_600_000
         });
       }
     }

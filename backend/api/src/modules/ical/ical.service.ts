@@ -20,7 +20,7 @@ const ECHO_GRACE_MS = 2 * DAY;
 type Feed = { id: string; establishmentId: string; url: string; provider: string; lastError?: string | null; lastSyncAt?: Date | null; urlHash?: string | null };
 type Span = [number, number];
 type Echo = { s: number; e: number; gone?: number };
-type Snapshot = { id: string; at: number; nights: number; lost: Span[]; warnings: IcalWarning[]; events: Array<[string, number, number, boolean, string?]> };
+type Snapshot = { id: string; at: number; nights: number; cumulative?: number; lost: Span[]; warnings: IcalWarning[]; events: Array<[string, number, number, boolean, string?]> };
 type Range = { startDate: Date; endDate: Date };
 
 const PURPOSE = "ical-url";
@@ -119,8 +119,42 @@ async function notifyOwners(mail: MailService, establishmentId: string, event: s
 
 const changed = () => new AppError("ICAL_SNAPSHOT_CHANGED", 409);
 
-/** `acceptRelease` : identifiant de l’instantané vu, appliqué tel quel sans relire le flux. */
-export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), acceptRelease?: string): Promise<void> {
+/** Alerte de suspension, dédupliquée par semaine écoulée depuis le début de la suspension. */
+async function notifyHeld(
+  mail: MailService,
+  feed: Pick<Feed, "id" | "provider" | "establishmentId">,
+  hold: { nights: number; since: number },
+  now: Date
+): Promise<void> {
+  const period = Math.floor((+now - hold.since) / REALERT_MS);
+  await notifyOwners(mail, feed.establishmentId, `ical-held:${feed.id}:${hold.since}:${period}`, (name) => ({
+    subject: `Synchronisation suspendue : ${name}`,
+    text: `Le calendrier ${feed.provider} de « ${name} » ne contient plus ${hold.nights} nuit(s) occupée(s) à venir. Par précaution, ces dates restent bloquées sur balaruc.fr. Vérifiez le calendrier ${feed.provider}, puis confirmez la libération depuis la page Calendrier. Ce rappel revient chaque semaine tant que la suspension dure.`
+  }));
+}
+
+/**
+ * Rappel hebdomadaire des suspensions en cours, sans relire les flux :
+ * un flux devenu illisible ne doit pas faire taire l’alerte pendant que P2 est gelée.
+ */
+export async function alertHeldFeeds(mail: MailService, now = new Date()): Promise<void> {
+  const rows = await prisma.icalFeed.findMany({
+    where: { heldSince: { not: null } },
+    orderBy: { heldSince: "asc" },
+    take: 500,
+    select: { id: true, provider: true, establishmentId: true, heldSince: true, heldSnapshot: true }
+  });
+  for (const row of rows) {
+    const snap = row.heldSnapshot as Snapshot | null;
+    await notifyHeld(mail, row, { nights: snap?.nights ?? 0, since: +row.heldSince! }, now);
+  }
+}
+
+/**
+ * `acceptRelease` : identifiant de l’instantané vu, appliqué tel quel sans relire le flux.
+ * `adminResolution` : résolution par l’admin, qui lève la garde « autre logement » sur P2.
+ */
+export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), acceptRelease?: string, adminResolution = false): Promise<void> {
   const { establishmentId } = feed;
   let events: IcalEvent[];
   const warnings = new Set<IcalWarning>();
@@ -170,7 +204,7 @@ export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), 
   const fresh = await prisma.$transaction(
     async (tx) => {
       await lockLodging(tx, establishmentId);
-      const state = await tx.icalFeed.findUnique({ where: { id: feed.id }, select: { heldSince: true, heldSnapshot: true, echoes: true } });
+      const state = await tx.icalFeed.findUnique({ where: { id: feed.id }, select: { heldSince: true, heldSnapshot: true, echoes: true, guardSpans: true } });
       if (!state) return [];
       const confirmed = await tx.booking.findMany({
         where: { establishmentId, status: "CONFIRMED", endDate: { gt: new Date(today) } },
@@ -205,7 +239,17 @@ export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), 
       const after = nights(kept.map((e) => [+e.start, +e.end]), today);
       const lost = new Set([...before].filter((t) => !after.has(t)));
       const lostSpans = spans(lost);
-      const suspicious = lost.size > 0 && (lost.size === before.size || (lost.size >= 3 && lost.size * 2 > before.size));
+      // Base du garde-fou : nuits futures hors ignorées, initialisée à l’existant.
+      // Elle ne recule pas à chaque synchro acceptée (union), sinon une érosion
+      // de quelques nuits à la fois ne suspendrait jamais.
+      const guard = state.guardSpans ? nights(state.guardSpans as Span[], today) : before;
+      const guardMeasured = new Set([...guard].filter((t) => !ignored.has(t)));
+      const cumulativeLost = [...guardMeasured].filter((t) => !after.has(t)).length;
+      const suspicious =
+        lost.size > 0 &&
+        (lost.size === before.size ||
+          (lost.size >= 3 && lost.size * 2 > before.size) ||
+          (cumulativeLost >= 3 && cumulativeLost * 2 > guardMeasured.size));
       const snapId = sha256(JSON.stringify([lostSpans, spans(after)]));
       const seenSnap = state.heldSnapshot as Snapshot | null;
       if (acceptRelease) {
@@ -216,7 +260,7 @@ export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), 
         const since = state.heldSince ?? now;
         held = { nights: lost.size, since: +since };
         const snapshot: Snapshot = {
-          id: snapId, at: outdated ? seenSnap!.at : +now, nights: lost.size, lost: lostSpans, warnings: [...warnings],
+          id: snapId, at: outdated ? seenSnap!.at : +now, nights: lost.size, cumulative: cumulativeLost, lost: lostSpans, warnings: [...warnings],
           events: events.map((e) => (e.source ? [e.uid, +e.start, +e.end, e.generic, e.source] : [e.uid, +e.start, +e.end, e.generic]))
         };
         await tx.icalFeed.update({ where: { id: feed.id }, data: { lastError: "ICAL_SUSPICIOUS", heldSince: since, heldSnapshot: snapshot as Prisma.InputJsonValue } });
@@ -263,15 +307,24 @@ export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), 
         data: {
           lastSyncAt: acceptRelease ? new Date((state.heldSnapshot as Snapshot).at) : now,
           lastError: elsewhere ? "ICAL_OTHER_LODGING" : [...warnings][0] ?? null,
-          heldSince: null, heldSnapshot: Prisma.DbNull, echoes: [...echoes.values()]
+          heldSince: null, heldSnapshot: Prisma.DbNull, echoes: [...echoes.values()],
+          // Synchro acceptée : la base garde l’union. Confirmation : elle repart de l’instantané confirmé.
+          guardSpans: spans(acceptRelease ? after : new Set([...guard, ...after])) as Prisma.InputJsonValue
         }
       });
-      // P2 : seul un flux non vide, propre à ce logement et relu à l’instant vaut mise à jour.
-      if (events.length && !elsewhere && !acceptRelease) {
-        await tx.establishment.update({ where: { id: establishmentId }, data: { calendarUpdatedAt: now, calendarReminderCount: 0, calendarReminderAt: null } });
-      } else if (state.heldSince && !elsewhere && events.length) {
-        // Fin de suspension : le délai P2 gelé repart de zéro.
-        await tx.establishment.update({ where: { id: establishmentId }, data: { calendarUpdatedAt: now, calendarReminderCount: 0, calendarReminderAt: null } });
+      // P2 : un flux non vide, propre à ce logement et relu à l’instant vaut mise à jour.
+      // La résolution d’une suspension aussi, même instantané vide : le délai gelé repart
+      // de zéro. La garde « autre logement » ne cède que devant une résolution admin.
+      // Dans les deux cas, un autre flux encore suspendu maintient le gel.
+      const cleanSync = events.length > 0 && !elsewhere && !acceptRelease;
+      const resolution = Boolean(state.heldSince) && (adminResolution || !elsewhere);
+      if (cleanSync || resolution) {
+        const otherHeld = await tx.icalFeed.count({
+          where: { establishmentId, id: { not: feed.id }, heldSince: { not: null } }
+        });
+        if (!otherHeld) {
+          await tx.establishment.update({ where: { id: establishmentId }, data: { calendarUpdatedAt: now, calendarReminderCount: 0, calendarReminderAt: null } });
+        }
       }
       return [...overlaps.values()].filter((o) => !known.has(o.bookingId));
     },
@@ -280,13 +333,7 @@ export async function syncFeed(mail: MailService, feed: Feed, now = new Date(), 
   // La liste a changé depuis l’affichage : la nouvelle est enregistrée pour être relue.
   if (outdated) throw changed();
   const hold = held as { nights: number; since: number } | null;
-  if (hold) {
-    const period = Math.floor((+now - hold.since) / REALERT_MS);
-    await notifyOwners(mail, establishmentId, `ical-held:${feed.id}:${hold.since}:${period}`, (name) => ({
-      subject: `Synchronisation suspendue : ${name}`,
-      text: `Le calendrier ${feed.provider} de « ${name} » ne contient plus ${hold.nights} nuit(s) occupée(s) à venir. Par précaution, ces dates restent bloquées sur balaruc.fr. Vérifiez le calendrier ${feed.provider}, puis confirmez la libération depuis la page Calendrier. Ce rappel revient chaque semaine tant que la suspension dure.`
-    }));
-  }
+  if (hold) await notifyHeld(mail, feed, hold, now);
   if (!fresh.length) return;
   const dates = fresh.map((o) => `du ${utcYmd(o.startDate)} au ${utcYmd(o.endDate)}`).join(", ");
   await notifyOwners(mail, establishmentId, `ical-conflict:${feed.id}:${now.getTime()}`, (name) => ({
@@ -357,7 +404,13 @@ const feedView = {
 function toView<T extends { _count: { blocks: number }; heldSnapshot: unknown }>({ _count, heldSnapshot, ...f }: T) {
   const snap = heldSnapshot as Snapshot | null;
   const release = snap
-    ? { id: snap.id, nights: snap.nights, ranges: snap.lost.slice(0, 50).map(([s, e]) => ({ startDate: utcYmd(new Date(s)), endDate: utcYmd(new Date(e)) })) }
+    ? {
+        id: snap.id,
+        nights: snap.nights,
+        cumulativeNights: snap.cumulative ?? snap.nights,
+        rangesTotal: snap.lost.length,
+        ranges: snap.lost.slice(0, 50).map(([s, e]) => ({ startDate: utcYmd(new Date(s)), endDate: utcYmd(new Date(e)) }))
+      }
     : null;
   return { ...f, blocks: _count.blocks, release };
 }
@@ -406,9 +459,11 @@ export class IcalService {
   }
 
   async sync(establishmentId: string, id: string, acceptRelease?: string | boolean) {
-    await this.lodging(establishmentId);
-    const feed = await this.feed(establishmentId, id);
     if (acceptRelease === true) throw changed();
+    // Confirmer une libération reste possible sur un logement archivé ou mensuel :
+    // seule la synchro ordinaire exige un logement saisonnier actif.
+    if (typeof acceptRelease !== "string") await this.lodging(establishmentId);
+    const feed = await this.feed(establishmentId, id);
     await syncFeed(this.mail, feed, new Date(), acceptRelease || undefined);
     const row = await prisma.icalFeed.findUnique({ where: { id }, select: feedView });
     if (!row) throw new AppError("NOT_FOUND", 404);
@@ -418,8 +473,19 @@ export class IcalService {
   async removeFeed(establishmentId: string, id: string) {
     await prisma.$transaction(async (tx) => {
       await lockLodging(tx, establishmentId);
-      const { count } = await tx.icalFeed.deleteMany({ where: { id, establishmentId } });
-      if (!count) throw new AppError("NOT_FOUND", 404);
+      const feed = await tx.icalFeed.findFirst({ where: { id, establishmentId }, select: { heldSince: true } });
+      if (!feed) throw new AppError("NOT_FOUND", 404);
+      await tx.icalFeed.delete({ where: { id } });
+      // Supprimer le dernier flux suspendu lève le gel P2, comme une résolution.
+      if (feed.heldSince) {
+        const otherHeld = await tx.icalFeed.count({ where: { establishmentId, heldSince: { not: null } } });
+        if (!otherHeld) {
+          await tx.establishment.update({
+            where: { id: establishmentId },
+            data: { calendarUpdatedAt: new Date(), calendarReminderCount: 0, calendarReminderAt: null }
+          });
+        }
+      }
     });
     return { ok: true as const };
   }
@@ -462,5 +528,30 @@ export class IcalService {
 
   allConflicts() {
     return conflicts();
+  }
+
+  /** Toutes les suspensions en cours, quel que soit le logement (archivé ou mensuel compris). */
+  async heldFeeds() {
+    const rows = await prisma.icalFeed.findMany({
+      where: { heldSince: { not: null } },
+      orderBy: { heldSince: "asc" },
+      take: 200,
+      select: { ...feedView, establishmentId: true, heldSince: true, establishment: { select: { name: true } } }
+    });
+    return rows.map(({ establishment, ...row }) => ({ ...toView(row), lodgingName: establishment.name }));
+  }
+
+  /** Résolution admin par flux, sans logement courant ni condition d’activité. */
+  async resolveHeld(id: string, acceptRelease: string) {
+    const feed = await prisma.icalFeed.findUnique({ where: { id } });
+    if (!feed) throw new AppError("NOT_FOUND", 404);
+    await syncFeed(this.mail, feed, new Date(), acceptRelease, true);
+    const row = await prisma.icalFeed.findUnique({
+      where: { id },
+      select: { ...feedView, establishmentId: true, heldSince: true, establishment: { select: { name: true } } }
+    });
+    if (!row) throw new AppError("NOT_FOUND", 404);
+    const { establishment, ...rest } = row;
+    return { ...toView(rest), lodgingName: establishment.name };
   }
 }
