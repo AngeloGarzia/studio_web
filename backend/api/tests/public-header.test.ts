@@ -7,27 +7,85 @@ const i18nSource = readFileSync(resolve(process.cwd(), "../../frontend/web/src/l
 const cssSource = readFileSync(resolve(process.cwd(), "../../frontend/web/src/index.css"), "utf8");
 
 describe("en-tête public responsive", () => {
-  it("affiche la navigation du mockup et conserve la barre mobile", () => {
+  it("affiche quatre menus avec sous-menus et conserve la barre mobile", () => {
     expect(appSource).toContain("sdg-site-header");
     expect(appSource).toContain("balaruc.fr");
     expect(appSource).not.toContain("Studio des Grenadiers");
     expect(appSource).toContain("Balaruc-les-Bains");
-    expect(appSource).toContain('t("nav.home")');
-    expect(appSource).toContain('t("nav.lodgings")');
-    expect(appSource).toContain('t("nav.map")');
-    expect(appSource).toContain('t("nav.infos")');
-    expect(appSource).toContain('t("nav.login")');
-    expect(appSource).toContain('t("nav.propose")');
-    expect(appSource).toContain('t("nav.lodgingsTab")');
-    expect(i18nSource).toContain("Accueil");
-    expect(i18nSource).toContain("Nos logements");
-    expect(i18nSource).toContain("Carte");
-    expect(i18nSource).toContain("Infos curistes");
-    expect(i18nSource).toContain("Se connecter");
-    expect(i18nSource).toContain("Proposer mon bien");
-    expect(i18nSource).toContain("Logements");
+
+    for (const key of ["nav.tenant", "nav.discover", "nav.owners", "nav.mySpace"]) {
+      expect(appSource).toContain(`"${key}"`);
+    }
+    for (const label of ["Locataire", "Découvrir", "Propriétaires", "Mon espace"]) {
+      expect(i18nSource).toContain(label);
+    }
+    for (const label of ["Tenants", "Discover", "Owners", "My account"]) {
+      expect(i18nSource).toContain(label);
+    }
+
+    for (const key of [
+      "nav.lodgings",
+      "nav.mapLodgings",
+      "home.monthlyTitle",
+      "nav.how",
+      "nav.discoverBalaruc",
+      "nav.infos",
+      "nav.practical",
+      "nav.portfolio",
+      "nav.propose",
+      "nav.myProperties",
+      "nav.rentalManagement",
+      "nav.messages",
+      "nav.bookings",
+      "nav.account",
+      "nav.loginShort",
+      "nav.register",
+      "nav.logout"
+    ]) {
+      expect(appSource).toContain(`"${key}"`);
+    }
+    for (const target of [
+      '"sdg-catalog"',
+      '"sdg-carte"',
+      '"sdg-monthly-title"',
+      '"comment-ca-marche"',
+      '"/infos-pratiques"',
+      '"/portfolio"',
+      '"/admin/etablissements"',
+      '"/admin/locataires"',
+      '"/chat"',
+      '"/mon-compte"',
+      '"/connexion"',
+      '"/inscription"'
+    ]) {
+      expect(appSource).toContain(target);
+    }
+
+    expect(appSource).toContain('className="sdg-site-propose"');
+    expect(appSource).not.toContain('className="sdg-site-login"');
+
+    expect(appSource).toContain("aria-haspopup");
+    expect(appSource).toContain("aria-expanded");
+    expect(appSource).toContain("aria-controls");
+    expect(appSource).toContain('"Escape"');
+    expect(appSource).toContain("pointerdown");
+    expect(appSource).toContain("ArrowDown");
+    expect(appSource).toContain("MobileMainMenu");
+    expect(appSource).toContain("DesktopMainMenu");
+
+    expect(appSource).toContain("isClient");
+    expect(appSource).toContain("monthlyBackoffice");
+    expect(appSource).toContain("isMonthlyBackofficeRole");
+
     expect(appSource).toContain("sdg-nav-bottom");
+    expect(appSource).toContain('t("nav.lodgingsTab")');
+    expect(appSource).toContain('t("nav.hello"');
+    expect(appSource).toContain("sdg-site-greeting");
+
     expect(cssSource).toContain(".sdg-site-header");
+    expect(cssSource).toContain(".sdg-main-menu-panel");
+    expect(cssSource).toMatch(/\.sdg-site-nav-link-active \{[^}]*box-shadow: inset 0 -3px 0 #f59e0b/);
     expect(cssSource).toMatch(/@media \(min-width: 768px\)[\s\S]*\.sdg-site-nav/);
+    expect(cssSource).toMatch(/\.sdg-site-nav \{[^}]*flex-wrap: nowrap/);
   });
 });

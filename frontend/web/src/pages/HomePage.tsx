@@ -416,13 +416,13 @@ export function HomePage() {
 
   React.useEffect(() => {
     const hash = location.hash.replace(/^#/, "");
-    if (hash !== "comment-ca-marche" && hash !== "sdg-catalog" && hash !== "sdg-carte") return;
+    if (hash !== "comment-ca-marche" && hash !== "sdg-catalog" && hash !== "sdg-carte" && hash !== "sdg-monthly-title") return;
     if (visitId !== null) return;
     const node = document.getElementById(hash);
     if (!node) return;
     const timer = window.setTimeout(() => node.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     return () => window.clearTimeout(timer);
-  }, [location.hash, visitId, catalog.length]);
+  }, [location.hash, visitId, catalog.length, monthlyCatalog.length]);
 
   React.useEffect(() => {
     if (slug || visitId !== null) return;

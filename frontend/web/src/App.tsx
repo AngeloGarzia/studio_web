@@ -101,6 +101,213 @@ function BurgerIcon({ open }: { open: boolean }) {
   );
 }
 
+type MainMenuItem = {
+  key: string;
+  label: string;
+  hint?: string;
+  active?: boolean;
+  badge?: boolean;
+  onSelect: () => void;
+};
+
+type MainMenuGroup = {
+  key: string;
+  label: string;
+  badge?: boolean;
+  items: MainMenuItem[];
+};
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`sdg-main-menu-chevron${open ? " sdg-main-menu-chevron-open" : ""}`}
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden
+    >
+      <path
+        fillRule="evenodd"
+        d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.17l3.71-3.94a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+        clipRule="evenodd"
+      />
+    </svg>
+  );
+}
+
+function MainMenuItemButton({
+  item,
+  variant,
+  onDone
+}: {
+  item: MainMenuItem;
+  variant: "desktop" | "mobile";
+  onDone: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role={variant === "desktop" ? "menuitem" : undefined}
+      className={`sdg-main-menu-item sdg-main-menu-item-${variant}${item.active ? " sdg-main-menu-item-active" : ""}`}
+      aria-current={item.active ? "page" : undefined}
+      onClick={() => {
+        onDone();
+        item.onSelect();
+      }}
+    >
+      <span className="sdg-main-menu-item-label">
+        {item.label}
+        {item.badge ? <AttentionMark className="sdg-main-menu-item-badge" /> : null}
+      </span>
+      {item.hint ? <span className="sdg-main-menu-item-hint">{item.hint}</span> : null}
+    </button>
+  );
+}
+
+function DesktopMainMenu({ groups, ariaLabel }: { groups: MainMenuGroup[]; ariaLabel: string }) {
+  const [openKey, setOpenKey] = React.useState<string | null>(null);
+  const rootRef = React.useRef<HTMLElement | null>(null);
+  const buttonRefs = React.useRef(new Map<string, HTMLButtonElement>());
+  const panelRefs = React.useRef(new Map<string, HTMLDivElement>());
+
+  React.useEffect(() => {
+    if (!openKey) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpenKey(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenKey(null);
+        buttonRefs.current.get(openKey)?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [openKey]);
+
+  const focusItem = (groupKey: string, index: number) => {
+    const items = panelRefs.current.get(groupKey)?.querySelectorAll<HTMLButtonElement>("[role='menuitem']");
+    if (!items || items.length === 0) return;
+    items[Math.max(0, Math.min(index, items.length - 1))]?.focus();
+  };
+
+  return (
+    <nav ref={rootRef} className="sdg-site-nav" aria-label={ariaLabel} onMouseLeave={() => setOpenKey(null)}>
+      {groups.map((group) => {
+        const open = openKey === group.key;
+        const active = group.items.some((item) => item.active);
+        return (
+          <div
+            key={group.key}
+            className="sdg-main-menu-group"
+            onMouseEnter={() => setOpenKey(group.key)}
+          >
+            <button
+              ref={(node) => {
+                if (node) buttonRefs.current.set(group.key, node);
+                else buttonRefs.current.delete(group.key);
+              }}
+              type="button"
+              className={`sdg-site-nav-link sdg-main-menu-btn${active ? " sdg-site-nav-link-active" : ""}`}
+              aria-haspopup="true"
+              aria-expanded={open}
+              aria-controls={`sdg-main-menu-${group.key}`}
+              onClick={() => setOpenKey(open ? null : group.key)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setOpenKey(group.key);
+                  window.setTimeout(() => focusItem(group.key, 0), 0);
+                }
+              }}
+            >
+              {group.label}
+              {group.badge ? <AttentionMark className="sdg-main-menu-item-badge" /> : null}
+              <ChevronIcon open={open} />
+            </button>
+            {open ? (
+              <div
+                ref={(node) => {
+                  if (node) panelRefs.current.set(group.key, node);
+                  else panelRefs.current.delete(group.key);
+                }}
+                id={`sdg-main-menu-${group.key}`}
+                className="sdg-main-menu-panel"
+                role="menu"
+                aria-label={group.label}
+                onKeyDown={(event) => {
+                  const items = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>("[role='menuitem']")
+                  );
+                  const index = items.indexOf(document.activeElement as HTMLButtonElement);
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    focusItem(group.key, index + 1 >= items.length ? 0 : index + 1);
+                  } else if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    focusItem(group.key, index <= 0 ? items.length - 1 : index - 1);
+                  } else if (event.key === "Home") {
+                    event.preventDefault();
+                    focusItem(group.key, 0);
+                  } else if (event.key === "End") {
+                    event.preventDefault();
+                    focusItem(group.key, items.length - 1);
+                  } else if (event.key === "Tab") {
+                    setOpenKey(null);
+                  }
+                }}
+              >
+                {group.items.map((item) => (
+                  <MainMenuItemButton key={item.key} item={item} variant="desktop" onDone={() => setOpenKey(null)} />
+                ))}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+
+function MobileMainMenu({ groups, onDone }: { groups: MainMenuGroup[]; onDone: () => void }) {
+  const [openKey, setOpenKey] = React.useState<string | null>(null);
+  return (
+    <div className="sdg-mobile-main-menu">
+      {groups.map((group) => {
+        const open = openKey === group.key;
+        const active = group.items.some((item) => item.active);
+        return (
+          <div key={group.key} className="sdg-mobile-main-menu-group">
+            <button
+              type="button"
+              className={`sdg-nav-link sdg-mobile-main-menu-btn${active ? " sdg-nav-link-active" : ""}`}
+              aria-expanded={open}
+              aria-controls={`sdg-mobile-menu-${group.key}`}
+              onClick={() => setOpenKey(open ? null : group.key)}
+            >
+              <span className="sdg-main-menu-item-label">
+                {group.label}
+                {group.badge ? <AttentionMark className="sdg-main-menu-item-badge" /> : null}
+              </span>
+              <ChevronIcon open={open} />
+            </button>
+            {open ? (
+              <div id={`sdg-mobile-menu-${group.key}`} className="sdg-mobile-main-menu-items">
+                {group.items.map((item) => (
+                  <MainMenuItemButton key={item.key} item={item} variant="mobile" onDone={onDone} />
+                ))}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
   const { state, logout } = useAuth();
   const { locale, t } = useLocale();
@@ -284,6 +491,164 @@ function Shell({ children }: { children: React.ReactNode }) {
     </NavLinkItem>
   );
 
+  const navLabel = (key: Parameters<typeof t>[0], french: string) => (publicUi ? t(key) : french);
+  const homeSectionActive = (hash: string) => location.pathname === "/" && location.hash === `#${hash}`;
+  const pathActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
+  const goPath = (to: string) => () => navigate(to);
+  const authed = state.status === "authed";
+  const monthlyBackoffice = authed && isMonthlyBackofficeRole(state.me.role);
+
+  const mainMenuGroups: MainMenuGroup[] = [
+    {
+      key: "locataire",
+      label: navLabel("nav.tenant", "Locataire"),
+      items: [
+        {
+          key: "lodgings",
+          label: navLabel("nav.lodgings", "Nos logements"),
+          hint: navLabel("nav.hintLodgings", "Recherche par dates et voyageurs"),
+          active: homeSectionActive("sdg-catalog"),
+          onSelect: () => goHomeSection("sdg-catalog")
+        },
+        {
+          key: "map",
+          label: navLabel("nav.mapLodgings", "Carte des logements"),
+          active: homeSectionActive("sdg-carte"),
+          onSelect: () => goHomeSection("sdg-carte")
+        },
+        {
+          key: "monthly",
+          label: navLabel("home.monthlyTitle", "Locations au mois"),
+          hint: navLabel("nav.hintMonthly", "Rubrique séparée du catalogue saisonnier"),
+          active: homeSectionActive("sdg-monthly-title"),
+          onSelect: () => goHomeSection("sdg-monthly-title")
+        },
+        {
+          key: "how-tenant",
+          label: navLabel("nav.how", "Comment ça marche"),
+          hint: navLabel("nav.hintHowTenant", "Mise en relation directe, sans frais locataire"),
+          active: homeSectionActive("comment-ca-marche"),
+          onSelect: goHowItWorks
+        }
+      ]
+    },
+    {
+      key: "decouvrir",
+      label: navLabel("nav.discover", "Découvrir"),
+      items: [
+        {
+          key: "balaruc-thau",
+          label: navLabel("nav.discoverBalaruc", "Balaruc et l’étang de Thau"),
+          onSelect: () => goHomeSection("sdg-carte")
+        },
+        {
+          key: "spa-info",
+          label: navLabel("nav.infos", "Infos curistes"),
+          active: pathActive("/infos-pratiques"),
+          onSelect: goPath("/infos-pratiques")
+        },
+        {
+          key: "practical-info",
+          label: navLabel("nav.practical", "Infos pratiques"),
+          onSelect: goPath("/infos-pratiques")
+        },
+        {
+          key: "portfolio",
+          label: navLabel("nav.portfolio", "Portfolio"),
+          active: pathActive("/portfolio"),
+          onSelect: goPath("/portfolio")
+        }
+      ]
+    },
+    {
+      key: "proprietaires",
+      label: navLabel("nav.owners", "Propriétaires"),
+      items: [
+        {
+          key: "propose",
+          label: navLabel("nav.propose", "Proposer mon bien"),
+          hint: navLabel("nav.hintPropose", "Gratuit en 2027"),
+          onSelect: proposeLodging
+        },
+        {
+          key: "how-owner",
+          label: navLabel("nav.how", "Comment ça marche"),
+          hint: navLabel("nav.hintHowOwner", "Validation, calendrier et contrat"),
+          onSelect: goHowItWorks
+        },
+        {
+          key: "my-properties",
+          label: navLabel("nav.myProperties", "Mes biens et calendrier"),
+          active: pathActive("/admin/etablissements") || pathActive("/admin/calendrier"),
+          onSelect: isManager
+            ? goPath("/admin/etablissements")
+            : () => navigate("/connexion", { state: { next: "/admin/etablissements" } })
+        },
+        ...(monthlyBackoffice
+          ? [
+              {
+                key: "rental-management",
+                label: navLabel("nav.rentalManagement", "Gestion locative"),
+                hint: navLabel("nav.hintManagement", "Quittances et locataires au mois"),
+                active: pathActive("/admin/locataires") || pathActive("/admin/quittance"),
+                onSelect: goPath("/admin/locataires")
+              }
+            ]
+          : [])
+      ]
+    },
+    {
+      key: "mon-espace",
+      label: navLabel("nav.mySpace", "Mon espace"),
+      badge: showBurgerAttention,
+      items: authed
+        ? [
+            {
+              key: "messages",
+              label: navLabel("nav.messages", "Messages"),
+              active: pathActive("/chat"),
+              badge: showBurgerAttention,
+              onSelect: goPath("/chat")
+            },
+            ...(isClient
+              ? [
+                  {
+                    key: "bookings",
+                    label: navLabel("nav.bookings", "Mes réservations"),
+                    active: pathActive("/mon-compte"),
+                    onSelect: goPath("/mon-compte")
+                  }
+                ]
+              : []),
+            {
+              key: "account",
+              label: navLabel("nav.account", "Mon compte"),
+              active: !isClient && pathActive("/mon-compte"),
+              onSelect: goPath("/mon-compte")
+            },
+            {
+              key: "logout",
+              label: navLabel("nav.logout", "Déconnexion"),
+              onSelect: () => void logout()
+            }
+          ]
+        : [
+            {
+              key: "login",
+              label: navLabel("nav.loginShort", "Connexion"),
+              active: pathActive("/connexion"),
+              onSelect: goPath("/connexion")
+            },
+            {
+              key: "register",
+              label: navLabel("nav.register", "Inscription"),
+              active: pathActive("/inscription"),
+              onSelect: goPath("/inscription")
+            }
+          ]
+    }
+  ];
+
   return (
     <div className="sdg-bg min-h-dvh">
       <header className="sdg-site-header">
@@ -324,48 +689,14 @@ function Shell({ children }: { children: React.ReactNode }) {
             </button>
           ) : null}
 
-          <nav className="sdg-site-nav" aria-label={publicUi ? t("nav.main") : "Navigation principale"}>
-            <button
-              type="button"
-              className={`sdg-site-nav-link${location.pathname === "/" ? " sdg-site-nav-link-active" : ""}`}
-              onClick={goCatalog}
-            >
-              {publicUi ? t("nav.home") : "Accueil"}
-            </button>
-            <button type="button" className="sdg-site-nav-link" onClick={() => goHomeSection("sdg-catalog")}>
-              {publicUi ? t("nav.lodgings") : "Nos logements"}
-            </button>
-            <button type="button" className="sdg-site-nav-link" onClick={() => goHomeSection("sdg-carte")}>
-              {publicUi ? t("nav.map") : "Carte"}
-            </button>
-            <NavLinkItem to="/infos-pratiques" onNavigate={() => setOpen(false)}>
-              {publicUi ? t("nav.infos") : "Infos curistes"}
-            </NavLinkItem>
-            <NavLinkItem to="/portfolio" onNavigate={() => setOpen(false)}>
-              {publicUi ? t("nav.portfolio") : "Portfolio"}
-            </NavLinkItem>
-            <NavLinkItem to="/chat" onNavigate={() => setOpen(false)} badge={showBurgerAttention}>
-              {publicUi ? t("nav.messages") : "Messages"}
-            </NavLinkItem>
-            {state.status === "authed" && state.me.role === "CLIENT" ? (
-              <NavLinkItem to="/mon-compte" onNavigate={() => setOpen(false)}>
-                {publicUi ? t("nav.bookings") : "Mes réservations"}
-              </NavLinkItem>
-            ) : null}
-          </nav>
+          <DesktopMainMenu
+            groups={mainMenuGroups}
+            ariaLabel={publicUi ? t("nav.main") : "Navigation principale"}
+          />
 
           {publicUi ? <LanguageSelector /> : null}
 
           <div className="sdg-site-actions">
-            {state.status === "authed" ? (
-              <button type="button" className="sdg-site-login" onClick={() => void logout()}>
-                {publicUi ? t("nav.logout") : "Déconnexion"}
-              </button>
-            ) : (
-              <Link className="sdg-site-login" to="/connexion">
-                {publicUi ? t("nav.login") : "Se connecter"}
-              </Link>
-            )}
             <button type="button" className="sdg-site-propose" onClick={proposeLodging}>
               {publicUi ? t("nav.propose") : "Proposer mon bien"}
             </button>
@@ -412,19 +743,42 @@ function Shell({ children }: { children: React.ReactNode }) {
             </div>
             <div className="border-t border-slate-200 px-4 py-4">
               <div className="flex flex-col gap-0.5">
-                <NavLinkItem to="/" onNavigate={() => setOpen(false)} end>
-                  {publicUi ? t("nav.home") : "Accueil"}
+                <NavLinkItem to="/admin/etablissements" onNavigate={() => setOpen(false)}>
+                  Établissements
                 </NavLinkItem>
-                <button type="button" className="sdg-nav-link" onClick={() => goHomeSection("sdg-catalog")}>
-                  {publicUi ? t("nav.lodgings") : "Nos logements"}
-                </button>
-                <button type="button" className="sdg-nav-link" onClick={() => goHomeSection("sdg-carte")}>
-                  {publicUi ? t("nav.map") : "Carte"}
-                </button>
-                <button type="button" className="sdg-nav-link" onClick={goHowItWorks}>
-                  {publicUi ? t("nav.how") : "Comment ça marche"}
-                </button>
-                <NavLinks state={state} chatUnread={showBurgerAttention} placement="drawer" onNavigate={() => setOpen(false)} />
+                <NavLinkItem to="/admin/utilisateurs" onNavigate={() => setOpen(false)}>
+                  Utilisateurs
+                </NavLinkItem>
+                <NavLinkItem to="/admin/calendrier" onNavigate={() => setOpen(false)}>
+                  Calendrier
+                </NavLinkItem>
+                {monthlyBackoffice ? (
+                  <NavLinkItem to="/admin/quittance" onNavigate={() => setOpen(false)}>
+                    Quittance
+                  </NavLinkItem>
+                ) : null}
+                <NavLinkItem to="/admin/portfolio" onNavigate={() => setOpen(false)}>
+                  Médias
+                </NavLinkItem>
+                {monthlyBackoffice ? (
+                  <NavLinkItem to="/admin/locataires" onNavigate={() => setOpen(false)}>
+                    Locataires
+                  </NavLinkItem>
+                ) : null}
+                <NavLinkItem to="/chat" onNavigate={() => setOpen(false)} badge={showBurgerAttention}>
+                  Messages
+                </NavLinkItem>
+                {state.status === "authed" && isAdminRole(state.me.role) ? (
+                  <NavLinkItem to="/admin/acces" onNavigate={() => setOpen(false)}>
+                    Logs d’accès
+                  </NavLinkItem>
+                ) : null}
+                <NavLinkItem to="/admin/parametres" onNavigate={() => setOpen(false)}>
+                  Paramètres
+                </NavLinkItem>
+                <NavLinkItem to="/" onNavigate={() => setOpen(false)} end>
+                  Retour au site
+                </NavLinkItem>
               </div>
             </div>
             <div className="sdg-nav-footer mt-auto px-4 py-4">
@@ -464,42 +818,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                   {sheetLink("/admin/parametres", "Paramètres")}
                 </>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    className="sdg-nav-link"
-                    onClick={() => {
-                      setMobileSheet(null);
-                      goHowItWorks();
-                    }}
-                  >
-                    {publicUi ? t("nav.how") : "Comment ça marche"}
-                  </button>
-                  {sheetLink("/infos-pratiques", publicUi ? t("nav.infos") : "Infos curistes")}
-                  {sheetLink("/portfolio", publicUi ? t("nav.portfolio") : "Portfolio")}
-                  {!isManager ? (
-                    <button type="button" className="sdg-nav-link" onClick={proposeLodging}>
-                      {publicUi ? t("nav.propose") : "Proposer mon bien"}
-                    </button>
-                  ) : null}
-                  {state.status === "authed" ? (
-                    <>
-                      <div className="sdg-nav-user px-3 pt-2">{state.me.email}</div>
-                      <button
-                        type="button"
-                        className="sdg-nav-link"
-                        onClick={() => {
-                          setMobileSheet(null);
-                          void logout();
-                        }}
-                      >
-                        {publicUi ? t("nav.logout") : "Déconnexion"}
-                      </button>
-                    </>
-                  ) : (
-                    sheetLink("/inscription", publicUi ? t("nav.createAccount") : "Créer un compte")
-                  )}
-                </>
+                <MobileMainMenu groups={mainMenuGroups} onDone={() => setMobileSheet(null)} />
               )}
             </div>
           </div>
@@ -596,149 +915,6 @@ function NavLinkItem({
         {badge ? <AttentionMark className="h-3.5 w-3.5 shrink-0 text-amber-500" /> : null}
       </span>
     </Link>
-  );
-}
-
-const OWNER_NAV = [
-  { to: "/admin/calendrier", label: "Calendrier" },
-  { to: "/admin/quittance", label: "Quittance", monthly: true },
-  { to: "/admin/portfolio", label: "Médias" },
-  { to: "/admin/locataires", label: "Locataire", monthly: true }
-] as const;
-
-function pathIsOwnerSection(pathname: string) {
-  return OWNER_NAV.some((item) => pathname === item.to || pathname.startsWith(`${item.to}/`));
-}
-
-function OwnerNavGroup({ onNavigate, placement }: { onNavigate: () => void; placement: "drawer" | "bar" }) {
-  const location = useLocation();
-  const { state } = useAuth();
-  const items = OWNER_NAV.filter(
-    (item) => !("monthly" in item && item.monthly) || (state.status === "authed" && isMonthlyBackofficeRole(state.me.role))
-  );
-  const sectionActive = pathIsOwnerSection(location.pathname);
-  const rootRef = React.useRef<HTMLDivElement | null>(null);
-  const [expanded, setExpanded] = React.useState(placement === "drawer" && sectionActive);
-
-  React.useEffect(() => {
-    if (placement === "bar") setExpanded(false);
-    else if (sectionActive) setExpanded(true);
-  }, [location.pathname, placement, sectionActive]);
-
-  React.useEffect(() => {
-    if (!expanded || placement !== "bar") return;
-    const onPointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setExpanded(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setExpanded(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [expanded, placement]);
-
-  const close = () => {
-    setExpanded(false);
-    onNavigate();
-  };
-
-  return (
-    <div ref={rootRef} className={placement === "bar" ? "relative shrink-0" : undefined}>
-      <button
-        type="button"
-        className={`sdg-nav-link sdg-nav-group-btn${sectionActive ? " sdg-nav-link-active" : ""}`}
-        aria-expanded={expanded}
-        aria-controls={`sdg-owner-nav-${placement}`}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span className="flex items-center justify-between gap-2">
-          Propriétaire
-          <svg
-            className={`h-4 w-4 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}
-            viewBox="0 0 20 20"
-            fill="currentColor"
-            aria-hidden
-          >
-            <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-          </svg>
-        </span>
-      </button>
-      {expanded && placement === "drawer" ? (
-        <div id={`sdg-owner-nav-${placement}`} className="sdg-nav-sub ml-3 border-l border-slate-200 pl-1">
-          {items.map((item) => (
-            <NavLinkItem key={item.to} to={item.to} onNavigate={close}>
-              {item.label}
-            </NavLinkItem>
-          ))}
-        </div>
-      ) : null}
-      {expanded && placement === "bar" ? (
-        <div id={`sdg-owner-nav-${placement}`} className="sdg-nav-owner-panel" role="menu">
-          {items.map((item) => (
-            <NavLinkItem key={item.to} to={item.to} onNavigate={close}>
-              {item.label}
-            </NavLinkItem>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function NavLinks({
-  state,
-  onNavigate,
-  chatUnread,
-  placement
-}: {
-  state: ReturnType<typeof useAuth>["state"];
-  onNavigate: () => void;
-  chatUnread?: boolean;
-  placement: "drawer" | "bar";
-}) {
-  const { t } = useLocale();
-  const location = useLocation();
-  const publicUi = !location.pathname.startsWith("/admin");
-  return (
-    <>
-      <NavLinkItem to="/infos-pratiques" onNavigate={onNavigate}>
-        {placement === "bar" ? (publicUi ? t("nav.infosShort") : "Infos") : publicUi ? t("nav.infos") : "Infos curistes"}
-      </NavLinkItem>
-      <NavLinkItem to="/portfolio" onNavigate={onNavigate}>
-        {publicUi ? t("nav.portfolio") : "Portfolio"}
-      </NavLinkItem>
-      <NavLinkItem to="/chat" onNavigate={onNavigate} badge={chatUnread}>
-        {publicUi ? t("nav.messages") : "Messages"}
-      </NavLinkItem>
-      {state.status === "authed" && state.me.role === "CLIENT" && (
-        <NavLinkItem to="/mon-compte" onNavigate={onNavigate}>
-          {publicUi ? t("nav.bookings") : "Mes réservations"}
-        </NavLinkItem>
-      )}
-      {state.status === "authed" && isManagerRole(state.me.role) && (
-        <>
-          <NavLinkItem to="/admin/etablissements" onNavigate={onNavigate}>
-            Établissements
-          </NavLinkItem>
-          <NavLinkItem to="/admin/utilisateurs" onNavigate={onNavigate}>
-            Utilisateurs
-          </NavLinkItem>
-          <OwnerNavGroup onNavigate={onNavigate} placement={placement} />
-          {isAdminRole(state.me.role) ? (
-            <NavLinkItem to="/admin/acces" onNavigate={onNavigate}>
-              Logs d’accès
-            </NavLinkItem>
-          ) : null}
-          <NavLinkItem to="/admin/parametres" onNavigate={onNavigate}>
-            Paramètres
-          </NavLinkItem>
-        </>
-      )}
-    </>
   );
 }
 
