@@ -380,9 +380,9 @@ export class MailService {
   }
 
   private async loadOwnerContact(): Promise<OwnerContact> {
-    const row = await this.settings.findFirst();
+    const row = await (this.settings.findForMail ? this.settings.findForMail() : this.settings.findFirst());
     return {
-      studioName: row?.studioName?.trim() || "Studio des Grenadiers",
+      studioName: row?.studioName?.trim() || (row ? "Studio des Grenadiers" : "balaruc.fr"),
       ownerName: row?.ownerName?.trim() || null,
       phone: row?.phone?.trim() || null,
       publicEmail: row?.publicEmail?.trim() || null,
