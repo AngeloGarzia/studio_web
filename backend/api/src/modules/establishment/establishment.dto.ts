@@ -14,8 +14,11 @@ export const PublicEstablishmentQuerySchema = z.object({
   place: z.string().trim().max(80).optional(),
   arrival: optionalYmd,
   departure: optionalYmd,
-  travelers: z.enum(["1", "2", "3", "4"]).optional(),
-  stayKind: z.enum(["CURE", "VACATION"]).optional(),
+  travelers: z
+    .string()
+    .regex(/^([1-9]|[12][0-9]|30)$/)
+    .optional(),
+  nearThermes: z.enum(["1", "true"]).optional(),
   pmr: z.enum(["1", "true"]).optional()
 });
 export type PublicEstablishmentQuery = z.infer<typeof PublicEstablishmentQuerySchema>;

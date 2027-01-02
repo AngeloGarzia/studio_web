@@ -263,6 +263,7 @@ export function HomePage() {
   const [monthlyCatalog, setMonthlyCatalog] = React.useState<typeof catalog>([]);
   const [lodgingFacts, setLodgingFacts] = React.useState<{
     maxGuests?: number;
+    distanceThermesKm?: number | null;
     pmrAccessible?: boolean;
     petsAllowed?: boolean | null;
     smokingAllowed?: boolean | null;
@@ -290,9 +291,7 @@ export function HomePage() {
       summaryEn?: string;
       descriptionEn?: string;
       city: string;
-      address: string | null;
-      latitude: number | null;
-      longitude: number | null;
+      distanceThermesKm: number | null;
       surfaceM2?: number | null;
       maxGuests?: number;
       equipments?: string[];
@@ -377,6 +376,7 @@ export function HomePage() {
               : lodging.cancellationPolicy;
         setLodgingFacts({
           maxGuests: lodging.maxGuests,
+          distanceThermesKm: lodging.distanceThermesKm,
           pmrAccessible: lodging.pmrAccessible,
           petsAllowed: lodging.petsAllowed,
           smokingAllowed: lodging.smokingAllowed,
@@ -435,7 +435,7 @@ export function HomePage() {
   React.useEffect(() => {
     if (slug || visitId !== null) return;
     void api
-      .publicEstablishments({ ...catalogSearch, pmr: catalogSearch.pmr ? "1" : undefined })
+      .publicEstablishments({ place: catalogSearch.place, arrival: catalogSearch.arrival, departure: catalogSearch.departure, travelers: catalogSearch.travelers, pmr: catalogSearch.pmr ? "1" : undefined, nearThermes: catalogSearch.nearThermes ? "1" : undefined })
       .then((rows) => {
         setCatalog(rows);
         setCatalogError(null);
@@ -557,7 +557,7 @@ export function HomePage() {
     if (!catalogSearch.arrival || !catalogSearch.departure) return;
     setSelect({ start: catalogSearch.arrival, end: catalogSearch.departure });
     if (catalogSearch.travelers) {
-      setNotes((current) => current || t("booking.guestCountNote", { count: catalogSearch.travelers }));
+      setGuestCount(catalogSearch.travelers);
     }
   }, [lodgingReady, catalogSearch.arrival, catalogSearch.departure, catalogSearch.travelers, t]);
 
@@ -1121,6 +1121,9 @@ export function HomePage() {
                     <p className="sdg-listing-card__price">{catalogPriceLabel(t, lodging.priceFrom)}</p>
                   </div>
                   {lodging.city ? <p className="sdg-listing-card__city">{lodging.city}</p> : null}
+                  {lodging.distanceThermesKm != null ? (
+                    <p className="sdg-listing-card__city">{t("lodging.distanceThermes", { km: lodging.distanceThermesKm })}</p>
+                  ) : null}
                   <p className="sdg-listing-card__kind">
                     {lodging.rentalKind === "UNFURNISHED_MONTHLY" ? t("home.monthlyKind") : t("home.furnishedKind")}
                   </p>
@@ -1188,7 +1191,7 @@ export function HomePage() {
                   type="button"
                   className="sdg-btn-soft mt-3"
                   onClick={() => {
-                    const empty = { place: "", arrival: "", departure: "", stayKind: "" as const, travelers: "" as const, pmr: false };
+                    const empty = { place: "", arrival: "", departure: "", travelers: "", pmr: false, nearThermes: false };
                     saveCatalogSearch(empty);
                     setCatalogSearch(empty);
                     navigate("/");
@@ -1287,6 +1290,7 @@ export function HomePage() {
         {lodgingFacts ? (
           <div className="mt-4 max-w-3xl space-y-1 text-sm text-slate-700">
             {lodgingFacts.maxGuests ? <p>{t("lodging.capacity", { count: lodgingFacts.maxGuests })}</p> : null}
+            {lodgingFacts.distanceThermesKm != null ? <p>{t("lodging.distanceThermes", { km: lodgingFacts.distanceThermesKm })}</p> : null}
             {lodgingFacts.pmrAccessible ? <p>{t("lodging.pmr")}</p> : null}
             {lodgingFacts.petsAllowed != null ? (
               <p>{t("lodging.pets", { value: lodgingFacts.petsAllowed ? t("lodging.accepted") : t("lodging.notAccepted") })}</p>
@@ -1769,7 +1773,7 @@ export function HomePage() {
                 <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div>
                     <label className="sdg-label">{t("booking.guestCount")}</label>
-                    <input className="sdg-input" inputMode="numeric" value={guestCount} onChange={(e) => setGuestCount(e.target.value)} />
+                    <input className="sdg-input" type="number" min={1} max={lodgingFacts?.maxGuests ?? 30} inputMode="numeric" value={guestCount} onChange={(e) => setGuestCount(e.target.value)} />
                   </div>
                   <label className="flex items-center gap-2 text-sm text-slate-700">
                     <input

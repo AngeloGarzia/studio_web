@@ -149,7 +149,7 @@ export function InfosPratiquesPage() {
           </div>
           <div>
             <dt className="font-semibold text-slate-600">{t("infos.address")}</dt>
-            <dd className="mt-0.5 whitespace-pre-line">{settings?.address?.trim() ? settings.address.trim() : "—"}</dd>
+            <dd className="mt-0.5 whitespace-pre-line">{settings?.city?.trim() ? settings.city.trim() : "—"}</dd>
           </div>
           {settings?.lodgingType || settings?.surfaceM2 != null ? (
             <div>
@@ -172,7 +172,7 @@ export function InfosPratiquesPage() {
         </dl>
       </div>
 
-      {settings?.address?.trim() ? <PropertyMap address={settings.address.trim()} title={studio} /> : null}
+      {settings?.city?.trim() ? <PropertyMap address={settings.city.trim()} title={studio} /> : null}
     </div>
   );
 }

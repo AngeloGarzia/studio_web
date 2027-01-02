@@ -61,7 +61,7 @@ export class PrismaCalendarRepository implements CalendarRepository {
       this.prisma.booking.findMany({
         where: {
           establishmentId: currentEstablishmentId(),
-          status: { in: ["PENDING", "CONFIRMED"] },
+          status: "CONFIRMED",
           startDate: { lt: toDate },
           endDate: { gt: fromDate }
         },
@@ -95,7 +95,7 @@ export class PrismaCalendarRepository implements CalendarRepository {
     return this.prisma.booking.findFirst({
       where: {
         establishmentId: currentEstablishmentId(),
-        status: { in: ["PENDING", "CONFIRMED"] },
+        status: "CONFIRMED",
         startDate: { lt: end },
         endDate: { gt: start }
       },

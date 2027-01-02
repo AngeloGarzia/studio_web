@@ -344,7 +344,7 @@ describe("règles métier", () => {
     expect(res.body).toEqual({ error: "MIN_NIGHTS" });
   });
 
-  it("R7 : une demande PENDING retire le logement de la recherche datée", async () => {
+  it("R7 : une demande PENDING ne retire pas le logement de la recherche datée (non bloquante)", async () => {
     const lodging = await seedVisibleEstablishment("Logement R7");
     await httpClient().post("/api/public/booking-request").send({
       startDate: "2027-09-01",
@@ -354,7 +354,7 @@ describe("règles métier", () => {
       phone: "0601020304"
     });
     const dated = await httpClient().get("/api/public/establishments?arrival=2027-09-01&departure=2027-09-04");
-    expect(dated.body.some((row: { id: string }) => row.id === lodging.id)).toBe(false);
+    expect(dated.body.some((row: { id: string }) => row.id === lodging.id)).toBe(true);
   });
 
   it("R8 : aucune clause de non-présentation n’est exposée", async () => {

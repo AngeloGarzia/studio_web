@@ -1,9 +1,7 @@
 import React from "react";
 import {
   catalogSearchError,
-  type CatalogSearchCriteria,
-  type CatalogStayKind,
-  type CatalogTravelers
+  type CatalogSearchCriteria
 } from "../lib/catalogSearch";
 import { useLocale } from "../lib/locale";
 
@@ -102,29 +100,26 @@ export function CatalogSearchBar({
         />
       </label>
       <label className="sdg-catalog-search__field">
-        <span>{t("search.stayKind")}</span>
-        <select
+        <span>{t("search.travelers")}</span>
+        <input
           className="sdg-input"
-          value={draft.stayKind}
-          onChange={(event) => setDraft({ ...draft, stayKind: event.target.value as CatalogStayKind })}
-        >
-          <option value="">{t("search.all")}</option>
-          <option value="CURE">{t("search.cure")}</option>
-          <option value="VACATION">{t("search.vacation")}</option>
-        </select>
+          type="number"
+          min={1}
+          max={30}
+          inputMode="numeric"
+          value={draft.travelers}
+          onChange={(event) => setDraft({ ...draft, travelers: event.target.value })}
+        />
       </label>
       <label className="sdg-catalog-search__field">
-        <span>{t("search.travelers")}</span>
+        <span>{t("search.nearThermes")}</span>
         <select
           className="sdg-input"
-          value={draft.travelers}
-          onChange={(event) => setDraft({ ...draft, travelers: event.target.value as CatalogTravelers })}
+          value={draft.nearThermes ? "1" : ""}
+          onChange={(event) => setDraft({ ...draft, nearThermes: event.target.value === "1" })}
         >
           <option value="">{t("search.all")}</option>
-          <option value="1">{t("search.travelerOne")}</option>
-          <option value="2">{t("search.travelersN", { count: 2 })}</option>
-          <option value="3">{t("search.travelersN", { count: 3 })}</option>
-          <option value="4">{t("search.travelersN", { count: 4 })}</option>
+          <option value="1">{t("search.nearThermesShort")}</option>
         </select>
       </label>
       <label className="sdg-catalog-search__field">

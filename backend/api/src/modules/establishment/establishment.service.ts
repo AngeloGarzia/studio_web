@@ -6,6 +6,7 @@ import { AppError } from "../../shared/http.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import { isMonthlyBackofficeRole, type AppRole } from "../../shared/roles.js";
 import { CITY_OUT_OF_SCOPE_MESSAGE, resolveL2Commune } from "../../shared/communes.js";
+import { distanceThermesKm } from "../../shared/thermes.js";
 import { prisma } from "../../infra/db.js";
 import { hashPassword, hashRandomGuestPassword, makeSetupToken, normalizeEmail } from "../../shared/password.js";
 import { assertStayRange, parseStayDate } from "../../shared/stayDates.js";
@@ -215,7 +216,11 @@ export class EstablishmentService {
       const unavailable = new Set(await this.establishments.listUnavailableEstablishmentIds(start, end));
       filtered = filtered.filter((row) => !unavailable.has(row.id));
     }
-    return filtered.map((row) => this.toPublicCard(row, minNightByEstablishment.get(row.id)));
+    const cards = filtered.map((row) => this.toPublicCard(row, minNightByEstablishment.get(row.id)));
+    if (query.nearThermes) {
+      cards.sort((a, b) => (a.distanceThermesKm ?? Number.POSITIVE_INFINITY) - (b.distanceThermesKm ?? Number.POSITIVE_INFINITY));
+    }
+    return cards;
   }
 
   async getPublicBySlug(slug: string) {
@@ -312,9 +317,8 @@ export class EstablishmentService {
       summary: summarizeDescription(row.description),
       summaryEn: row.descriptionEn?.trim() ? summarizeDescription(row.descriptionEn) : "",
       city: row.settings?.city?.trim() ?? "",
-      address: row.settings?.address?.trim() || null,
-      latitude: row.settings?.latitude ?? null,
-      longitude: row.settings?.longitude ?? null,
+      // Adresse exacte et GPS précis jamais publics : commune et distance indicative seulement.
+      distanceThermesKm: distanceThermesKm(row.settings?.latitude, row.settings?.longitude),
       surfaceM2: row.settings?.surfaceM2 ?? null,
       maxGuests: row.maxGuests,
       pmrAccessible: Boolean(row.pmrAccessible),

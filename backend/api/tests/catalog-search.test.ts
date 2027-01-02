@@ -12,14 +12,14 @@ const cssSource = readFileSync(resolve(process.cwd(), "../../frontend/web/src/in
 describe("barre de recherche du catalogue", () => {
   it("filtre le catalogue, vit dans l’URL et ouvre une fiche par slug", () => {
     expect(homeSource).toContain("CatalogSearchBar");
-    expect(homeSource).toContain("publicEstablishments({ ...catalogSearch, pmr: catalogSearch.pmr ? \"1\" : undefined })");
+    expect(homeSource).toContain("nearThermes: catalogSearch.nearThermes");
     expect(homeSource).toContain("/logement/");
     expect(homeSource).toContain('t("home.noMatch")');
     expect(searchSource).toContain('t("search.place")');
     expect(searchSource).toContain('t("search.arrival")');
     expect(searchSource).toContain('t("search.departure")');
-    expect(searchSource).toContain('t("search.cure")');
-    expect(searchSource).toContain('t("search.vacation")');
+    expect(searchSource).not.toContain("stayKind");
+    expect(searchSource).toContain('t("search.nearThermes")');
     expect(searchSource).toContain('t("search.travelers")');
     expect(searchSource).toContain('t("search.submit")');
     expect(searchSource).not.toContain("Balaruc-les-Bains et environs");
@@ -27,8 +27,7 @@ describe("barre de recherche du catalogue", () => {
     expect(i18nSource).toContain("Lieu");
     expect(i18nSource).toContain("Arrivée");
     expect(i18nSource).toContain("Départ");
-    expect(i18nSource).toContain("Cure (3 semaines)");
-    expect(i18nSource).toContain("Vacances");
+    expect(i18nSource).toContain("Près des thermes");
     expect(i18nSource).toContain("Voyageurs");
     expect(i18nSource).toContain("Rechercher");
     expect(criteriaSource).toContain("catalogSearchToParams");

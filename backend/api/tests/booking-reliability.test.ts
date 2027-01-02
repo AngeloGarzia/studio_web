@@ -20,7 +20,7 @@ async function seedStayWorld() {
 }
 
 describe("fiabilité des réservations", () => {
-  it("deux demandes simultanées : une seule réussit", async () => {
+  it("deux demandes simultanées PENDING : les deux réussissent, seule la confirmation bloque (R7)", async () => {
     await seedStayWorld();
 
     const [first, second] = await Promise.all([
@@ -29,10 +29,8 @@ describe("fiabilité des réservations", () => {
     ]);
 
     const statuses = [first.status, second.status].sort();
-    expect(statuses).toEqual([200, 409]);
-    const failed = first.status === 409 ? first : second;
-    expect(failed.body).toEqual({ error: "DATES_UNAVAILABLE" });
-    expect(await prisma.booking.count()).toBe(1);
+    expect(statuses).toEqual([200, 200]);
+    expect(await prisma.booking.count()).toBe(2);
   });
 
   it("refuse les dates passées pour une demande publique et un client", async () => {

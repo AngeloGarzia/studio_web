@@ -233,7 +233,7 @@ export class PrismaEstablishmentRepository {
     const [bookings, blocks] = await Promise.all([
       this.prisma.booking.findMany({
         where: {
-          status: { in: ["PENDING", "CONFIRMED"] },
+          status: "CONFIRMED",
           startDate: { lt: end },
           endDate: { gt: start },
           establishment: PUBLIC_SEASONAL_WHERE

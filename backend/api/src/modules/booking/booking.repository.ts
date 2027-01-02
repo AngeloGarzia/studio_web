@@ -124,7 +124,7 @@ export class PrismaBookingRepository implements BookingRepository {
       where: {
         establishmentId: currentEstablishmentId(),
         ...(excludeId ? { id: { not: excludeId } } : {}),
-        status: { in: ["PENDING", "CONFIRMED"] },
+        status: "CONFIRMED",
         startDate: { lt: end },
         endDate: { gt: start }
       },

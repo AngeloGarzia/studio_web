@@ -37,7 +37,7 @@ describe("recherche publique et fiches logement", () => {
     expect(res.body[0]).not.toHaveProperty("monthlyRentCents");
   });
 
-  it("filtre les dates : libre, occupé partiellement, bloc, PENDING bloquant", async () => {
+  it("filtre les dates : libre, occupé partiellement, bloc, PENDING non bloquant", async () => {
     const free = await seedLodging({ name: "Libre", slug: "libre" });
     const partial = await seedLodging({ name: "Partiel", slug: "partiel" });
     const blocked = await seedLodging({ name: "Bloqué", slug: "bloque" });
@@ -80,7 +80,7 @@ describe("recherche publique et fiches logement", () => {
     const res = await httpClient().get("/api/public/establishments?arrival=2027-07-10&departure=2027-07-14");
     expect(res.status).toBe(200);
     const slugs = res.body.map((row: { slug: string }) => row.slug).sort();
-    expect(slugs).toEqual(["libre"]);
+    expect(slugs).toEqual(["demande", "libre"]);
     expect(slugs).not.toContain("partiel");
     expect(slugs).not.toContain("bloque");
     expect(free.slug).toBe("libre");

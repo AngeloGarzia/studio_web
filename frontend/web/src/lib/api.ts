@@ -379,16 +379,16 @@ export const api = {
     arrival?: string;
     departure?: string;
     travelers?: string;
-    stayKind?: string;
     pmr?: string;
+    nearThermes?: string;
   }) => {
     const params = new URLSearchParams();
     if (query?.place) params.set("place", query.place);
     if (query?.arrival) params.set("arrival", query.arrival);
     if (query?.departure) params.set("departure", query.departure);
     if (query?.travelers) params.set("travelers", query.travelers);
-    if (query?.stayKind) params.set("stayKind", query.stayKind);
     if (query?.pmr) params.set("pmr", query.pmr);
+    if (query?.nearThermes) params.set("nearThermes", query.nearThermes);
     const suffix = params.toString();
     return request<
       Array<{
@@ -400,9 +400,7 @@ export const api = {
         summaryEn?: string;
         descriptionEn?: string;
         city: string;
-        address: string | null;
-        latitude: number | null;
-        longitude: number | null;
+        distanceThermesKm: number | null;
         surfaceM2: number | null;
         maxGuests: number;
         pmrAccessible?: boolean;
@@ -424,9 +422,7 @@ export const api = {
         summaryEn?: string;
         descriptionEn?: string;
         city: string;
-        address: string | null;
-        latitude: number | null;
-        longitude: number | null;
+        distanceThermesKm: number | null;
         surfaceM2: number | null;
         maxGuests: number;
         equipments: string[];
@@ -446,9 +442,7 @@ export const api = {
       descriptionEn?: string;
       cancellationPolicyEn?: string;
       city: string;
-      address: string | null;
-      latitude: number | null;
-      longitude: number | null;
+      distanceThermesKm: number | null;
       surfaceM2: number | null;
       maxGuests: number;
       pmrAccessible?: boolean;

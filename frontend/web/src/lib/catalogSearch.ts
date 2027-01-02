@@ -1,29 +1,25 @@
 import { t } from "./i18n";
 
-export type CatalogStayKind = "" | "CURE" | "VACATION";
-export type CatalogTravelers = "" | "1" | "2" | "3" | "4";
+export type CatalogTravelers = string;
 
 export type CatalogSearchCriteria = {
   place: string;
   arrival: string;
   departure: string;
-  stayKind: CatalogStayKind;
   travelers: CatalogTravelers;
   pmr: boolean;
+  nearThermes: boolean;
 };
 
 const STORAGE_KEY = "sdg_catalog_search";
 
 export function emptyCatalogSearch(): CatalogSearchCriteria {
-  return { place: "", arrival: "", departure: "", stayKind: "", travelers: "", pmr: false };
-}
-
-function asStayKind(value: unknown): CatalogStayKind {
-  return value === "CURE" || value === "VACATION" ? value : "";
+  return { place: "", arrival: "", departure: "", travelers: "", pmr: false, nearThermes: false };
 }
 
 function asTravelers(value: unknown): CatalogTravelers {
-  return value === "1" || value === "2" || value === "3" || value === "4" ? value : "";
+  const text = typeof value === "string" ? value.trim() : "";
+  return /^([1-9]|[12][0-9]|30)$/.test(text) ? text : "";
 }
 
 function asPlace(value: unknown): string {
@@ -39,9 +35,9 @@ function normalizeCriteria(parsed: Partial<CatalogSearchCriteria>): CatalogSearc
     place: asPlace(parsed.place),
     arrival: asYmd(parsed.arrival),
     departure: asYmd(parsed.departure),
-    stayKind: asStayKind(parsed.stayKind),
     travelers: asTravelers(parsed.travelers),
-    pmr: parsed.pmr === true
+    pmr: parsed.pmr === true,
+    nearThermes: parsed.nearThermes === true
   };
 }
 
@@ -66,9 +62,9 @@ export function catalogSearchFromParams(params: URLSearchParams): CatalogSearchC
     place: params.get("place") ?? "",
     arrival: params.get("arrival") ?? "",
     departure: params.get("departure") ?? "",
-    stayKind: (params.get("stayKind") ?? "") as CatalogStayKind,
-    travelers: (params.get("travelers") ?? "") as CatalogTravelers,
-    pmr: params.get("pmr") === "1"
+    travelers: params.get("travelers") ?? "",
+    pmr: params.get("pmr") === "1",
+    nearThermes: params.get("nearThermes") === "1"
   });
 }
 
@@ -77,9 +73,9 @@ export function catalogSearchToParams(criteria: CatalogSearchCriteria): URLSearc
   if (criteria.place) params.set("place", criteria.place);
   if (criteria.arrival) params.set("arrival", criteria.arrival);
   if (criteria.departure) params.set("departure", criteria.departure);
-  if (criteria.stayKind) params.set("stayKind", criteria.stayKind);
   if (criteria.travelers) params.set("travelers", criteria.travelers);
   if (criteria.pmr) params.set("pmr", "1");
+  if (criteria.nearThermes) params.set("nearThermes", "1");
   return params;
 }
 
@@ -90,7 +86,7 @@ export function catalogSearchQuery(criteria: CatalogSearchCriteria): string {
 }
 
 export function hasCatalogSearch(criteria: CatalogSearchCriteria): boolean {
-  return Boolean(criteria.place || criteria.arrival || criteria.departure || criteria.stayKind || criteria.travelers || criteria.pmr);
+  return Boolean(criteria.place || criteria.arrival || criteria.departure || criteria.travelers || criteria.pmr || criteria.nearThermes);
 }
 
 export function readCatalogSearchPreferringUrl(params: URLSearchParams): CatalogSearchCriteria {
@@ -115,15 +111,12 @@ export function catalogSearchSummary(criteria: CatalogSearchCriteria, locale: "f
     parts.push(t("search.fromTo", locale, { from: formatFr(criteria.arrival), to: formatFr(criteria.departure) }));
   } else if (criteria.arrival) parts.push(t("search.from", locale, { from: formatFr(criteria.arrival) }));
   if (criteria.place) parts.push(criteria.place);
-  if (criteria.stayKind === "CURE") parts.push(t("search.cureShort", locale));
-  if (criteria.stayKind === "VACATION") parts.push(t("search.vacationShort", locale));
   if (criteria.travelers === "1") parts.push(t("search.travelerOne", locale));
   if (criteria.travelers && criteria.travelers !== "1") parts.push(t("search.travelersN", locale, { count: criteria.travelers }));
   if (criteria.pmr) parts.push(t("search.pmrShort", locale));
+  if (criteria.nearThermes) parts.push(t("search.nearThermesShort", locale));
   if (parts.length === 0) return null;
-  const stayNote =
-    criteria.stayKind === "CURE" || criteria.stayKind === "VACATION" ? t("search.stayNote", locale) : "";
-  return `${t("search.summary", locale, { parts: parts.join(" · ") })}${stayNote}`;
+  return t("search.summary", locale, { parts: parts.join(" · ") });
 }
 
 function formatFr(ymd: string): string {

@@ -14,7 +14,8 @@ export class SettingsService {
       heroPoints: row.heroPoints,
       heroPointsEn: row.heroPointsEn,
       ownerName: row.ownerName,
-      address: row.address,
+      // Adresse exacte jamais publique : commune seulement, adresse complète après confirmation.
+      address: null,
       city: row.city,
       phone: row.phone,
       publicEmail: row.publicEmail,
