@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { listMailFailures } from "../mail/mailOutbox.js";
 import { z } from "zod";
 import { requireAdmin, requireAuth, requireSuperAdmin } from "../../middleware/auth.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
@@ -22,6 +23,11 @@ const ChargeBody = z.object({
 
 export function createComplianceRouter(service: ComplianceService): Router {
   const r = Router();
+  r.get(
+    "/admin/mail-failures",
+    requireSuperAdmin,
+    asyncHandler(async (_req, res) => res.json(await listMailFailures()))
+  );
   r.post(
     "/reviews",
     requireAuth,

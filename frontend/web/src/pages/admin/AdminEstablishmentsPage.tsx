@@ -125,6 +125,7 @@ function messageOf(e: unknown) {
   if (code === "COVER_NOT_FOUND") return "Choisissez une photo publiée de cet établissement.";
   if (code === "LAST_OWNER") return "Un établissement doit garder au moins un propriétaire.";
   if (code === "ALREADY_OWNER") return "Ce propriétaire est déjà rattaché à cet établissement.";
+  if (code === "QUITTANCE_RECIPIENT") return "La quittance ne peut être envoyée qu’à l’adresse enregistrée sur la fiche du locataire. Modifiez d’abord sa fiche.";
   if (code === "NO_GUEST_EMAIL") return "Indiquez l’e-mail du locataire avant d’envoyer la quittance.";
   if (code === "OWNERS_REQUIRED" || code === "QUITTANCE_PARTIES_REQUIRED") {
     return "Une quittance doit concerner au moins un propriétaire et un locataire.";
@@ -161,7 +162,7 @@ function QuittanceModal({
   const [bailleurPhone, setBailleurPhone] = React.useState(owners.find((owner) => owner.phone)?.phone ?? "");
   const [bailleurEmail, setBailleurEmail] = React.useState(owners.find((owner) => owner.email)?.email ?? "");
   const [name, setName] = React.useState(tenantName);
-  const [email, setEmail] = React.useState(tenantEmail);
+  const email = tenantEmail;
   const [logement, setLogement] = React.useState(
     [establishment.studioName || establishment.name, establishment.address].filter(Boolean).join(", ")
   );
@@ -486,7 +487,7 @@ function QuittanceModal({
                       </label>
                       <label className="text-sm font-semibold text-slate-700">
                         E-mail
-                        <input className="sdg-input mt-1" type="email" value={share.email} onChange={(event) => updateShare(share.tenantId, { email: event.target.value })} />
+                        <input className="sdg-input mt-1" type="email" value={share.email} readOnly title="Adresse modifiable sur la fiche du locataire" />
                       </label>
                       {splitByTenant ? (
                         <>
@@ -522,7 +523,7 @@ function QuittanceModal({
               </label>
               <label className="text-sm font-semibold text-slate-700">
                 E-mail du locataire
-                <input className="sdg-input mt-1" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <input className="sdg-input mt-1" type="email" value={email} readOnly title="Adresse modifiable sur la fiche du locataire" />
               </label>
             </>
           )}

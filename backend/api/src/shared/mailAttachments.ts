@@ -1,6 +1,9 @@
 import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import { AppError } from "./http.js";
+import { sniffFileType } from "./fileSniff.js";
+
+export const MAX_ATTACHMENTS_TOTAL_BYTES = 10_000_000;
 
 const ALLOWED = new Set(["application/pdf", "image/jpeg", "image/jpg", "image/png", "image/webp"]);
 const ALLOWED_EXT = new Set(["pdf", "jpg", "jpeg", "png", "webp"]);
@@ -17,7 +20,15 @@ const upload = multer({
 /** Pièces jointes optionnelles d’un envoi de quittance, en plus du PDF. */
 export function quittanceUpload(req: Request, res: Response, next: NextFunction) {
   upload.array("attachments", 8)(req, res, (err: unknown) => {
-    if (!err) return next();
+    if (!err) {
+      const files = Array.isArray(req.files) ? req.files : [];
+      if (files.reduce((sum, f) => sum + f.size, 0) > MAX_ATTACHMENTS_TOTAL_BYTES) return next(new AppError("ATTACHMENT_TOO_LARGE", 400));
+      for (const f of files) {
+        const real = sniffFileType(f.buffer);
+        if (!real || real !== contentTypeOf(f.mimetype, f.originalname)) return next(new AppError("ATTACHMENT_TYPE", 400));
+      }
+      return next();
+    }
     const code = err instanceof Error ? err.message : "";
     const multerCode = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
     if (code === "ATTACHMENT_TYPE") return next(new AppError("ATTACHMENT_TYPE", 400));

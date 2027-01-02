@@ -355,6 +355,10 @@ export function AdminQuittancePage() {
         return;
       }
     }
+    if (mailFiles.reduce((sum, file) => sum + file.size, 0) > 10_000_000) {
+      setMailStatus("Les pièces jointes dépassent 10 Mo au total.");
+      return;
+    }
     setSendingMail(true);
     setMailStatus(null);
     try {
@@ -394,7 +398,8 @@ export function AdminQuittancePage() {
       else if (code === "STAY_NOT_STARTED") setMailStatus("Le séjour n’a pas encore commencé.");
       else if (code === "STAY_NOT_CONFIRMED") setMailStatus("La réservation n’est pas confirmée.");
       else if (code === "ATTACHMENT_TYPE") setMailStatus("Les pièces jointes doivent être un PDF, un JPEG, un PNG ou un WebP.");
-      else if (code === "ATTACHMENT_TOO_LARGE") setMailStatus("Une pièce jointe dépasse 8 Mo.");
+      else if (code === "ATTACHMENT_TOO_LARGE") setMailStatus("Pièces jointes trop lourdes : 8 Mo par fichier et 10 Mo au total.");
+      else if (code === "QUITTANCE_RECIPIENT") setMailStatus("La quittance ne peut être envoyée qu’à l’adresse enregistrée sur la fiche du locataire.");
       else if (code === "TOO_MANY_ATTACHMENTS") setMailStatus("Huit pièces jointes au maximum.");
       else setMailStatus("L’envoi a échoué.");
     } finally {
@@ -666,7 +671,7 @@ export function AdminQuittancePage() {
                 ))}
               </ul>
             ) : (
-              <p className="mt-1 text-sm text-slate-600">PDF, JPEG, PNG ou WebP. Huit fichiers au maximum, 8 Mo chacun. Ils s’ajoutent au PDF de la quittance.</p>
+              <p className="mt-1 text-sm text-slate-600">PDF, JPEG, PNG ou WebP. Huit fichiers au maximum, 8 Mo chacun et 10 Mo au total. Ils s’ajoutent au PDF de la quittance.</p>
             )}
           </div>
 

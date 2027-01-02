@@ -7,6 +7,7 @@ export function AdminCompliancePanel() {
   const [listingReports, setListingReports] = React.useState<Awaited<ReturnType<typeof api.adminListingReports>>>([]);
   const [userReports, setUserReports] = React.useState<Awaited<ReturnType<typeof api.adminUserReports>>>([]);
   const [deletions, setDeletions] = React.useState<Awaited<ReturnType<typeof api.adminDeletionRequests>>>([]);
+  const [mailFailures, setMailFailures] = React.useState<Awaited<ReturnType<typeof api.adminMailFailures>>>([]);
   const [error, setError] = React.useState<string | null>(null);
 
   const reload = React.useCallback(async () => {
@@ -20,6 +21,7 @@ export function AdminCompliancePanel() {
     setListingReports(nextListings);
     setUserReports(nextUsers);
     setDeletions(nextDeletions);
+    setMailFailures(await api.adminMailFailures().catch(() => []));
   }, []);
 
   React.useEffect(() => {
@@ -34,6 +36,17 @@ export function AdminCompliancePanel() {
       <p className="mt-1 text-sm text-slate-600">Avis, signalements et demandes de suppression de compte.</p>
       {error ? <p role="alert" className="mt-2 text-sm font-semibold text-rose-700">{error}</p> : null}
       <AdminFeedback feedback={action.feedback} />
+
+      {mailFailures.length > 0 ? (
+        <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+          <h3 className="font-bold">E-mails non distribués après plusieurs essais</h3>
+          <ul className="mt-1 space-y-1">
+            {mailFailures.map((m) => (
+              <li key={m.id}>{new Date(m.createdAt).toLocaleString("fr-FR")} · {m.toEmail} · {m.subject} ({m.lastError})</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <h3 className="mt-4 text-sm font-bold text-slate-800">Avis en attente</h3>
       {reviews.length === 0 ? <p className="mt-1 text-sm text-slate-600">Aucun avis en attente.</p> : null}

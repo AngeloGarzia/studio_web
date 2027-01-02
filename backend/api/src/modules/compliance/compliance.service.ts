@@ -145,6 +145,7 @@ export class ComplianceService {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new AppError("NOT_FOUND", 404);
     await prisma.$transaction(async (tx) => {
+      await tx.mailOutbox.deleteMany({ where: { toEmail: user.email.trim().toLowerCase() } });
       await tx.message.updateMany({
         where: { senderId: userId },
         data: { body: "[message supprimé]" }

@@ -674,3 +674,33 @@ model AccessLog {
   userRole     String?
 }
 
+
+/// E-mails critiques en échec, en attente d’un nouvel essai.
+model MailOutbox {
+  id            String   @id @default(cuid())
+  label         String
+  toEmail       String
+  toName        String?
+  subject       String
+  text          String
+  html          String
+  status        String   @default("PENDING")
+  attempts      Int      @default(1)
+  lastError     String   @default("")
+  nextAttemptAt DateTime
+  createdAt     DateTime @default(now())
+
+  @@index([status, nextAttemptAt])
+  @@index([toEmail])
+}
+
+model JobLock {
+  name        String   @id
+  holder      String
+  lockedUntil DateTime
+}
+
+model JobAlert {
+  key       String   @id
+  createdAt DateTime @default(now())
+}

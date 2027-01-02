@@ -359,6 +359,8 @@ async function request<T = unknown>(path: string, init?: RequestInit): Promise<T
 }
 
 export const api = {
+  adminMailFailures: () =>
+    request<Array<{ id: string; label: string; toEmail: string; subject: string; attempts: number; lastError: string; createdAt: string }>>("/admin/mail-failures"),
   health: () => request<{ ok: boolean }>("/health"),
   publicPing: () => request<{ ok: boolean }>("/public/ping", { method: "POST" }),
 

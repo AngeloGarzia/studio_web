@@ -1303,6 +1303,18 @@ export class EstablishmentService {
       return copies;
     };
 
+    // Destinataires limités aux adresses enregistrées sur les fiches locataires, vérifiés avant tout envoi.
+    const requested = body.splitByTenant || body.occupants?.length ? (body.occupants ?? []) : [{ tenantId: body.tenantId, tenantEmail: body.tenantEmail }];
+    for (const line of requested) {
+      const found = await this.establishments.findTenant(establishmentId, line.tenantId);
+      if (!found) throw new AppError("NOT_FOUND", 404);
+      const wanted = line.tenantEmail.trim().toLowerCase();
+      if (!wanted) continue;
+      const known = found.email?.trim().toLowerCase();
+      if (!known) throw new AppError("NO_GUEST_EMAIL", 400);
+      if (wanted !== known) throw new AppError("QUITTANCE_RECIPIENT", 400);
+    }
+
     if (body.splitByTenant) {
       const lines = body.occupants ?? [];
       if (lines.length < 1) throw new AppError("QUITTANCE_PARTIES_REQUIRED", 409);

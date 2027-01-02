@@ -1,3 +1,4 @@
+import { logMailFailure } from "../mail/mailOutbox.js";
 import type { ChatEmitter } from "../../infra/socket.js";
 import { AppError } from "../../shared/http.js";
 import { hashRandomGuestPassword, hashSetupToken, makeSetupToken, normalizeEmail } from "../../shared/password.js";
@@ -167,7 +168,14 @@ export class BookingService {
       where: { id, status: "PENDING" },
       data: { status: "EXPIRED" }
     });
-    return updated.count > 0;
+    if (updated.count === 0) return false;
+    const row = await prisma.booking.findUnique({ where: { id }, include: { user: true } });
+    if (row?.user?.email) {
+      const locale = parseUiLocale(row.guestLocale === "en" || row.user.preferredLocale === "en" ? "en" : "fr");
+      const copy = mailCopy(locale);
+      this.mail.notifyNotice({ to: row.user.email, name: row.user.profileName, subject: copy.expiredSubject, text: copy.expiredText, locale });
+    }
+    return true;
   }
 
   private assertOpenRequest(booking: { status: string; respondBy: Date | null }) {
@@ -803,7 +811,7 @@ export class BookingService {
       if (!existing) throw new AppError("NOT_FOUND", 404);
       if (existing.status === "EXPIRED") throw new AppError("BOOKING_EXPIRED", 409);
       if (this.requestDeadlinePassed(existing)) {
-        await prisma.booking.updateMany({ where: { id, status: "PENDING" }, data: { status: "EXPIRED" } });
+        await this.expireIfDeadlinePassed(id, existing);
         throw new AppError("BOOKING_EXPIRED", 409);
       }
       const allowed =
@@ -886,6 +894,7 @@ export class BookingService {
       if (name === "MAIL_DISABLED" || message === "MAIL_DISABLED") {
         throw new AppError("MAIL_DISABLED", 503);
       }
+      logMailFailure("booking-notice", e);
       throw new AppError("MAIL_SEND_FAILED", 502);
     }
     if (role === "MANAGER") return { ok: true as const };
@@ -929,6 +938,7 @@ export class BookingService {
     } catch (e: unknown) {
       const name = e instanceof Error ? e.message : "";
       if (name === "MAIL_DISABLED") throw new AppError("MAIL_DISABLED", 503);
+      logMailFailure("counter-proposal", e);
       throw new AppError("MAIL_SEND_FAILED", 502);
     }
     if (role === "MANAGER") return { ok: true as const };
