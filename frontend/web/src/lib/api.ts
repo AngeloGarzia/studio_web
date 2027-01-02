@@ -116,7 +116,7 @@ export type StayCheck = {
   nights: number;
   totalCents: number | null;
 };
-export type ExpectedProposal = { priceCents: number | null; startDate: string; endDate: string };
+export type ExpectedProposal = { priceCents: number | null; startDate: string; endDate: string; depositCents: number | null; ancillaryTotalCents: number };
 export type DecisionDetails = {
   lodgingName?: string;
   startDate: string;
@@ -259,6 +259,7 @@ export type AdminSettingsPayload = {
   checkOutTime?: string | null;
   bookingAutoConfirm?: boolean;
   maintenanceMode?: boolean;
+  acceptEmpty?: string[];
 };
 
 export type DirectoryAccount = {
@@ -402,12 +403,19 @@ async function requestPages<T>(path: string, pages = 1): Promise<T[]> {
 export const directoryCounts = (d: DirectoryPayload | null) =>
   [d?.owners, d?.tenants, d?.users, d?.establishments, d?.managers].map((rows) => rows?.length ?? 0);
 
-async function requestDirectory(pages = 1): Promise<DirectoryPayload> {
+const withQuery = (path: string, params: Record<string, string | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) q.set(k, v);
+  return q.toString() ? `${path}?${q}` : path;
+};
+
+async function requestDirectory(pages = 1, q = ""): Promise<DirectoryPayload> {
+  const path = withQuery("/admin/directory", { q: q.slice(0, 120) });
   const keys = ["owners", "tenants", "users", "establishments", "managers"] as const;
-  const all = await request<DirectoryPayload>(pageUrl("/admin/directory", 0));
+  const all = await request<DirectoryPayload>(pageUrl(path, 0));
   let last = all;
   for (let i = 1; i < pages && directoryCounts(last).some((n) => n >= PAGE_SIZE); i++) {
-    last = await request<DirectoryPayload>(pageUrl("/admin/directory", i * PAGE_SIZE));
+    last = await request<DirectoryPayload>(pageUrl(path, i * PAGE_SIZE));
     for (const k of keys) (all[k] as unknown[] | undefined)?.push(...(last[k] ?? []));
   }
   return all;
@@ -420,18 +428,19 @@ export type IcalOverview = { feeds: IcalFeed[]; exportCreatedAt: string | null; 
 export const api = {
   adminIcal: () => request<IcalOverview>("/admin/ical"),
   adminAddIcalFeed: (url: string) => request<IcalFeed>("/admin/ical/feeds", { method: "POST", body: JSON.stringify({ url }) }),
-  adminSyncIcalFeed: (id: string) => request<IcalFeed>(`/admin/ical/feeds/${id}/sync`, { method: "POST" }),
+  adminSyncIcalFeed: (id: string, acceptRelease?: boolean) => request<IcalFeed>(`/admin/ical/feeds/${id}/sync`, { method: "POST", ...(acceptRelease ? { body: JSON.stringify({ acceptRelease }) } : {}) }),
+  adminSubscriptionReminders: () => request<{ active: boolean; amountCents?: number; paymentMethod?: string }>("/admin/subscription-reminders"),
   adminRemoveIcalFeed: (id: string) => request<{ ok: true }>(`/admin/ical/feeds/${id}`, { method: "DELETE" }),
   adminCreateIcalExport: () => request<{ path: string }>("/admin/ical/export", { method: "POST" }),
   adminRevokeIcalExport: () => request<{ ok: true }>("/admin/ical/export", { method: "DELETE" }),
   adminIcalConflicts: () => request<IcalConflict[]>("/admin/ical-conflicts"),
   adminStorageFailures: () => request<Array<{ id: string; key: string; lastError: string; createdAt: string }>>("/admin/storage-failures"),
-  adminUnverifiedListings: () =>
-    request<Array<{ id: string; name: string; owners: Array<{ id: string; firstName: string; lastName: string; email: string | null; phone: string | null }> }>>("/admin/unverified-listings"),
+  adminUnverifiedListings: (pages = 1) =>
+    requestPages<{ id: string; name: string; owners: Array<{ id: string; firstName: string; lastName: string; email: string | null; phone: string | null }> }>("/admin/unverified-listings", pages),
   setupPasswordDetails: (token: string) =>
-    request<{ confirmProfile: boolean; profileName?: string; phone?: string }>("/auth/setup-password/details", { method: "POST", body: JSON.stringify({ token }) }),
-  adminMailFailures: () =>
-    request<Array<{ id: string; label: string; toEmail: string; subject: string; attempts: number; lastError: string; createdAt: string }>>("/admin/mail-failures"),
+    request<{ confirmProfile: boolean; profileName?: string; phone?: string; residenceAddress?: string }>("/auth/setup-password/details", { method: "POST", body: JSON.stringify({ token }) }),
+  adminMailFailures: (pages = 1) =>
+    requestPages<{ status?: string; id: string; label: string; toEmail: string; subject: string; attempts: number; lastError: string; createdAt: string }>("/admin/mail-failures", pages),
   health: () => request<{ ok: boolean }>("/health"),
   publicPing: () => request<{ ok: boolean }>("/public/ping", { method: "POST" }),
 
@@ -439,7 +448,7 @@ export const api = {
   savePreferredLocale: (locale: "fr" | "en") =>
     request<{ ok: true }>("/me/locale", { method: "PUT", body: JSON.stringify({ locale }) }),
   login: (email: string, password: string) => request("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
-  setupPassword: (token: string, password: string, profile?: { profileName: string; phone: string }) =>
+  setupPassword: (token: string, password: string, profile?: { profileName: string; phone: string; residenceAddress?: string }) =>
     request("/auth/setup-password", { method: "POST", body: JSON.stringify({ token, password, ...profile }) }),
   forgotPassword: (email: string) =>
     request<{ ok: true }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
@@ -606,6 +615,7 @@ export const api = {
       grandTotalCents: number | null;
       depositCents?: number | null;
       depositReturnDays?: number | null;
+      acceptEmpty?: string[];
     }>("/public/booking-pricing-preview", { method: "POST", body: JSON.stringify(payload) }),
   publicBookingRequest: (payload: { startDate: string; endDate: string; name?: string; email?: string; phone?: string; notes?: string; equipment?: string; guestCount?: number; capacityOverflowRequested?: boolean; locale?: "fr" | "en"; verificationCode?: string }) =>
     request<{ ok: true; verificationRequired?: boolean }>("/public/booking-request", { method: "POST", body: JSON.stringify(payload) }),
@@ -629,8 +639,9 @@ export const api = {
   myBookings: (pages = 1) => requestPages<ClientBooking>("/bookings/me", pages),
 
   adminBookings: (pages = 1) => requestPages<AdminBooking>("/admin/bookings", pages),
-  /** Les quittances calculent sur tout l’historique. */
-  adminAllBookings: () => requestPages<AdminBooking>("/admin/bookings", Number.POSITIVE_INFINITY),
+  /** Recherche sur tout l’historique, côté serveur. */
+  adminSearchBookings: (f: { q?: string; status?: string; started?: boolean }, pages = 1) =>
+    requestPages<AdminBooking>(withQuery("/admin/bookings", { q: f.q?.slice(0, 120), status: f.status, started: f.started ? "1" : undefined }), pages),
   adminBookingsInRange: (from: string, to: string) =>
     requestPages<AdminBooking>(`/admin/bookings?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, Number.POSITIVE_INFINITY),
   adminClients: () =>
@@ -982,7 +993,7 @@ export const api = {
     request<{ ok: true; to: string; owners?: string[] }>(`/admin/establishments/${establishmentId}/tenants/${tenantId}/receipts/${receiptId}/send`, {
       method: "POST"
     }),
-  adminDirectory: (pages = 1) => requestDirectory(pages),
+  adminDirectory: (pages = 1, q = "") => requestDirectory(pages, q),
   adminUpdateDirectoryOwner: (ownerId: string, payload: DirectoryOwnerPayload) =>
     request<DirectoryPayload>(`/admin/directory/owners/${ownerId}`, { method: "PATCH", body: JSON.stringify(payload) }),
   adminSaveOwnerSignature: (ownerId: string, png: string) =>

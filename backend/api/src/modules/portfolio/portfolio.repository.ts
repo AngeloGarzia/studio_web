@@ -8,6 +8,7 @@ export interface PortfolioRepository {
   findAllOrdered(): Promise<PortfolioMedia[]>;
   findById(id: string): Promise<PortfolioMedia | null>;
   findPublishedById(id: string): Promise<PortfolioMedia | null>;
+  markStripped(id: string): Promise<void>;
   /** Dossier S3 stable de l’établissement courant (créé au besoin). */
   ensureMediaFolder(establishmentId?: string): Promise<string>;
   create(data: {
@@ -22,7 +23,7 @@ export interface PortfolioRepository {
   delete(id: string): Promise<void>;
   update(
     id: string,
-    data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string; s3Key: string; uploadPending: boolean }>
+    data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string; s3Key: string; uploadPending: boolean; metadataStripped: boolean }>
   ): Promise<PortfolioMedia>;
   findImagesMissingThumb(): Promise<Array<{ id: string; s3Key: string }>>;
   listEstablishmentsForMedia(): Promise<Array<{ id: string; name: string; mediaFolder: string | null }>>;
@@ -51,6 +52,10 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
 
   findById(id: string) {
     return this.prisma.portfolioMedia.findFirst({ where: { id, establishmentId: currentEstablishmentId() } });
+  }
+
+  async markStripped(id: string) {
+    await this.prisma.portfolioMedia.updateMany({ where: { id }, data: { metadataStripped: true } });
   }
 
   async findPublishedById(id: string) {
@@ -110,7 +115,7 @@ export class PrismaPortfolioRepository implements PortfolioRepository {
 
   async update(
     id: string,
-    data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string; s3Key: string; uploadPending: boolean }>
+    data: Partial<{ title: string; publicUrl: string | null; order: number; isPublished: boolean; thumbS3Key: string; s3Key: string; uploadPending: boolean; metadataStripped: boolean }>
   ) {
     const result = await this.prisma.portfolioMedia.updateMany({
       where: { id, establishmentId: currentEstablishmentId() },

@@ -1,9 +1,11 @@
 import type { GuestProfile } from "./auth.repository.js";
-import { logMailFailure } from "../mail/mailOutbox.js";
+import { randomUUID } from "node:crypto";
+import { logMailFailure, trackDispatch } from "../mail/mailOutbox.js";
+import { issueSetupLink, takeAuthMailQuota } from "../../shared/accountLinks.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { revokeToken, signAuthToken } from "../../middleware/auth.js";
 import { AppError } from "../../shared/http.js";
-import { hashPassword, hashRandomGuestPassword, hashSetupToken, makeSetupToken, normalizeEmail, verifyPassword } from "../../shared/password.js";
+import { hashPassword, hashRandomGuestPassword, hashSetupToken, normalizeEmail, verifyPassword } from "../../shared/password.js";
 import type { AppRole } from "../../shared/roles.js";
 import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
 import type { MailService } from "../mail/mail.service.js";
@@ -13,6 +15,7 @@ import { parseUiLocale, type UiLocale } from "../../shared/uiLocale.js";
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
+const LINK_TTL_MS = 2 * 60 * 60 * 1000;
 
 export type AuthUserView = {
   id: string;
@@ -88,29 +91,38 @@ export class AuthService {
     if (userId) await this.sockets.refreshUser(userId);
   }
 
+  /** Le travail dépendant du compte part après la réponse : même durée que l’adresse existe ou non. */
+  private background(label: string, email: string, fn: () => Promise<void>): RegisterResult {
+    if (!this.mail.enabled) throw new AppError("MAIL_DISABLED", 503);
+    trackDispatch(
+      (async () => {
+        if (await takeAuthMailQuota(email)) await fn();
+      })().catch((e) => logMailFailure(label, e))
+    );
+    return { ok: true };
+  }
+
   async register(body: RegisterBody, locale: UiLocale = "fr"): Promise<RegisterResult> {
     const email = normalizeEmail(body.email);
-    if (!this.mail.enabled) throw new AppError("MAIL_DISABLED", 503);
-    let user = await this.users.findByEmailNormalized(email);
-    if (!user) {
-      // Aucun accès avant preuve de l’adresse : le mot de passe se choisit via le lien reçu.
-      try {
-        user = await this.users.createClient({
-          email,
-          passwordHash: await hashRandomGuestPassword(),
-          profileName: body.profileName,
-          phone: body.phone,
-          isGuest: true,
-          preferredLocale: locale
-        });
-      } catch (e) {
-        if ((e as { code?: string }).code === "P2002") return { ok: true };
-        throw e;
+    return this.background("guest-claim", email, async () => {
+      let user = await this.users.findByEmailNormalized(email);
+      if (!user) {
+        // Aucun accès ni coordonnée avant preuve de l’adresse : tout se choisit via le lien reçu.
+        try {
+          user = await this.users.createClient({
+            email,
+            passwordHash: await hashRandomGuestPassword(),
+            isGuest: true,
+            selfRegistered: true,
+            preferredLocale: locale
+          });
+        } catch (e) {
+          if ((e as { code?: string }).code === "P2002") return;
+          throw e;
+        }
       }
-    }
-    if (user.isGuest && user.role === "CLIENT") await this.sendGuestClaimLink(user, locale);
-    // Même réponse dans tous les cas : pas d’énumération, pas de session.
-    return { ok: true };
+      if (user.isGuest && user.role === "CLIENT" && !user.blockedAt) await this.sendGuestClaimLink(user, locale);
+    });
   }
 
   private async userForSetup(token: string) {
@@ -125,19 +137,29 @@ export class AuthService {
   async setupDetails(token: string) {
     const { user } = await this.userForSetup(token);
     if (!user.isGuest) return { confirmProfile: false as const };
-    return { confirmProfile: true as const, profileName: user.profileName ?? "", phone: user.phone ?? "" };
+    return {
+      confirmProfile: true as const,
+      profileName: user.profileName ?? "",
+      phone: user.phone ?? "",
+      ...(user.residenceAddress ? { residenceAddress: user.residenceAddress } : {})
+    };
   }
 
-  async setupPassword(body: SetupPasswordBody): Promise<AuthSessionResult> {
+  async setupPassword(body: SetupPasswordBody, locale: UiLocale = "fr"): Promise<AuthSessionResult> {
     const { user, tokenHash } = await this.userForSetup(body.token);
     let profile: GuestProfile | undefined;
     if (user.isGuest) {
       const profileName = body.profileName || null;
-      const same = profileName !== null && profileName === user.profileName?.trim();
+      // Seul ce que le titulaire a vu et confirmé survit.
+      const split = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
+      const same = profileName !== null && profileName === split;
       profile = {
         profileName,
         phone: body.phone || null,
-        ...(same ? {} : { firstName: null, lastName: null, residenceAddress: null })
+        firstName: same ? user.firstName : null,
+        lastName: same ? user.lastName : null,
+        residenceAddress: body.residenceAddress || null,
+        preferredLocale: locale
       };
     }
     const updated = await this.users.completePasswordSetup(user.id, tokenHash, await hashPassword(body.password), profile);
@@ -158,56 +180,34 @@ export class AuthService {
    */
   async forgotPassword(body: ForgotPasswordBody, locale: UiLocale = "fr"): Promise<{ ok: true }> {
     const email = normalizeEmail(body.email);
-    if (!this.mail.enabled) throw new AppError("MAIL_DISABLED", 503);
-    const user = await this.users.findByEmailNormalized(email);
-    if (user) {
+    return this.background("forgot-password", email, async () => {
+      const user = await this.users.findByEmailNormalized(email);
+      if (!user || user.blockedAt) return;
       const mailLocale = parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : user.preferredLocale);
-      const setup = makeSetupToken();
-      const expires = new Date(Date.now() + 2 * 60 * 60 * 1000);
-      await this.users.setPasswordSetup(user.id, setup.hash, expires);
-      const resetUrl = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${setup.token}`;
-      try {
-        if (user.isGuest) {
-          await this.mail.sendGuestAccountClaim({
-            to: user.email,
-            name: user.profileName?.trim() || "",
-            setupUrl: resetUrl,
-            locale: mailLocale
-          });
-        } else {
-          await this.mail.sendPasswordReset({
-            to: user.email,
-            name: user.profileName?.trim() || "",
-            resetUrl,
-            locale: mailLocale
-          });
-        }
-      } catch (e) {
-        logMailFailure("forgot-password", e);
-      }
-    }
-    return { ok: true };
+      if (user.isGuest) return this.sendGuestClaimLink(user, mailLocale);
+      const token = await issueSetupLink(user.id, LINK_TTL_MS);
+      await this.mail.sendPasswordReset({
+        to: user.email,
+        name: user.profileName?.trim() || "",
+        resetUrl: `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`,
+        locale: mailLocale,
+        event: randomUUID()
+      });
+    });
   }
 
   private async sendGuestClaimLink(
     user: { id: string; email: string; profileName: string | null; preferredLocale?: "fr" | "en" },
     locale: UiLocale = "fr"
   ): Promise<void> {
-    const setup = makeSetupToken();
-    const expires = new Date(Date.now() + 2 * 60 * 60 * 1000);
-    await this.users.setPasswordSetup(user.id, setup.hash, expires);
-    const setupUrl = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${setup.token}`;
-    try {
-      await this.mail.sendGuestAccountClaim({
-        to: user.email,
-        name: user.profileName?.trim() || "",
-        setupUrl,
-        locale: parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : locale)
-      });
-    } catch (e) {
-      // Réponse identique à un e-mail déjà pris, même si l’envoi échoue.
-      logMailFailure("guest-claim", e);
-    }
+    const token = await issueSetupLink(user.id, LINK_TTL_MS);
+    await this.mail.sendGuestAccountClaim({
+      to: user.email,
+      name: user.profileName?.trim() || "",
+      setupUrl: `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`,
+      locale: parseUiLocale(user.preferredLocale === "en" || locale === "en" ? "en" : locale),
+      event: randomUUID()
+    });
   }
 
   async me(userId: string): Promise<AuthUserView> {

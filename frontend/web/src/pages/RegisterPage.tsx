@@ -4,8 +4,6 @@ import { useLocale } from "../lib/locale";
 
 export function RegisterPage() {
   const { t } = useLocale();
-  const [profileName, setProfileName] = React.useState("");
-  const [phone, setPhone] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [pendingMail, setPendingMail] = React.useState(false);
@@ -14,11 +12,7 @@ export function RegisterPage() {
     e.preventDefault();
     setError(null);
     try {
-      await api.register({
-        email,
-        profileName: profileName || undefined,
-        phone: phone || undefined
-      });
+      await api.register({ email });
       setPendingMail(true);
     } catch (err: unknown) {
       const code = readApiError(err).code;
@@ -39,16 +33,6 @@ export function RegisterPage() {
           <p className="text-sm font-semibold text-slate-700">{t("register.pending")}</p>
         ) : (
         <form onSubmit={(e) => void submit(e)} className="space-y-4">
-          <div>
-            <label htmlFor="f-registerpage-43" className="sdg-label">{t("register.name")}</label>
-            <input id="f-registerpage-43" className="sdg-input" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
-          </div>
-
-          <div>
-            <label htmlFor="f-registerpage-48" className="sdg-label">{t("register.phone")}</label>
-            <input id="f-registerpage-48" className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          </div>
-
           <div>
             <label htmlFor="f-registerpage-53" className="sdg-label">{t("login.email")}</label>
             <input id="f-registerpage-53" className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} type="email" required />

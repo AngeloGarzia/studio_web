@@ -29,3 +29,18 @@ export function parseRange(query: unknown): DateRange | undefined {
     .refine((v) => v.to > v.from && v.to.getTime() - v.from.getTime() <= 400 * 86_400_000)
     .parse({ from, to });
 }
+/** Mots d’une recherche, tous exigés. */
+export function parseSearch(query: unknown): string[] {
+  const { q } = z.object({ q: z.string().max(120).optional() }).parse(query ?? {});
+  return (q ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 6);
+}
+
+export const contains = (term: string) => ({ contains: term, mode: "insensitive" as const });
+
+const STATUSES = ["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED"] as const;
+export type BookingFilter = { terms: string[]; status?: (typeof STATUSES)[number]; started?: boolean };
+
+export function parseBookingFilter(query: unknown): BookingFilter {
+  const { status, started } = z.object({ status: z.enum(STATUSES).optional(), started: z.literal("1").optional() }).parse(query ?? {});
+  return { terms: parseSearch(query), status, started: Boolean(started) };
+}

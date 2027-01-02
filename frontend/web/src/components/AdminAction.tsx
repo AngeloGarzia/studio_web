@@ -19,6 +19,18 @@ const MESSAGES: Record<string, string> = {
   NOT_FOUND: "Cet élément n’existe plus. Rechargez la page."
 };
 
+/** Même confirmation à la publication et quand un champ est vidé ensuite. */
+export async function acknowledgingEmpty<T>(send: (acceptEmpty?: string[]) => Promise<T>, verb = "Enregistrer"): Promise<T> {
+  try {
+    return await send();
+  } catch (e) {
+    const err = e as { error?: string; message?: string; fields?: string[] };
+    if (err?.error !== "LISTING_FIELDS_EMPTY" || !err.fields) throw e;
+    if (!window.confirm(`${err.message}\n\n${verb} quand même ? Ces informations apparaîtront comme non renseignées.`)) throw e;
+    return send(err.fields);
+  }
+}
+
 export function adminActionError(e: unknown): string {
   const { code, message } = readApiError(e);
   const detail = MESSAGES[code] || (code && message !== code ? message : "") || (code ? `(${code})` : "Réessayez dans un instant.");

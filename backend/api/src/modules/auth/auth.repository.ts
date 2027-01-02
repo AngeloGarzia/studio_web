@@ -1,4 +1,5 @@
 import type { PrismaClient, User } from "@prisma/client";
+import { findUserIdByEmail } from "../../shared/accountLinks.js";
 
 export type AuthUserRow = Pick<
   User,
@@ -17,7 +18,7 @@ export type AuthUserRow = Pick<
   | "preferredLocale"
 >;
 
-export type GuestProfile = { profileName: string | null; phone: string | null; firstName?: null; lastName?: null; residenceAddress?: null };
+export type GuestProfile = { profileName: string | null; phone: string | null; firstName: string | null; lastName: string | null; residenceAddress: string | null; preferredLocale: "fr" | "en" };
 
 export interface AuthRepository {
   findByEmailNormalized(email: string): Promise<AuthUserRow | null>;
@@ -28,14 +29,14 @@ export interface AuthRepository {
     profileName?: string | null;
     phone?: string | null;
     isGuest?: boolean;
+    selfRegistered?: boolean;
     preferredLocale?: "fr" | "en";
   }): Promise<AuthUserRow>;
   /** Renvoie true si le compte est verrouillé. */
   recordFailedLogin(id: string, maxAttempts: number, lockMs: number): Promise<boolean>;
   /** Renvoie false si un verrou a été posé entre-temps. */
   clearLoginFailures(id: string): Promise<boolean>;
-  findByPasswordSetupHash(hash: string): Promise<(AuthUserRow & { passwordSetupExpires: Date | null }) | null>;
-  setPasswordSetup(id: string, tokenHash: string, expires: Date): Promise<void>;
+  findByPasswordSetupHash(hash: string): Promise<(AuthUserRow & { passwordSetupExpires: Date | null; firstName: string | null; lastName: string | null; residenceAddress: string | null }) | null>;
   completePasswordSetup(id: string, tokenHash: string, passwordHash: string, profile?: GuestProfile): Promise<AuthUserRow | null>;
   setPreferredLocale(id: string, locale: "fr" | "en"): Promise<void>;
 }
@@ -59,9 +60,11 @@ const authUserSelect = {
 export class PrismaAuthRepository implements AuthRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  findByEmailNormalized(email: string) {
+  async findByEmailNormalized(email: string) {
+    const id = await findUserIdByEmail(email, this.prisma);
+    if (!id) return null;
     return this.prisma.user.findUnique({
-      where: { email },
+      where: { id },
       select: authUserSelect
     });
   }
@@ -79,6 +82,7 @@ export class PrismaAuthRepository implements AuthRepository {
     profileName?: string | null;
     phone?: string | null;
     isGuest?: boolean;
+    selfRegistered?: boolean;
     preferredLocale?: "fr" | "en";
   }) {
     return this.prisma.user.create({
@@ -87,6 +91,7 @@ export class PrismaAuthRepository implements AuthRepository {
         passwordHash: data.passwordHash,
         role: "CLIENT",
         isGuest: data.isGuest ?? false,
+        selfRegistered: data.selfRegistered ?? false,
         preferredLocale: data.preferredLocale ?? "fr",
         profileName: data.profileName ?? undefined,
         phone: data.phone ?? undefined
@@ -124,15 +129,11 @@ export class PrismaAuthRepository implements AuthRepository {
       where: { passwordSetupTokenHash: hash },
       select: {
         ...authUserSelect,
-        passwordSetupExpires: true
+        passwordSetupExpires: true,
+        firstName: true,
+        lastName: true,
+        residenceAddress: true
       }
-    });
-  }
-
-  async setPasswordSetup(id: string, tokenHash: string, expires: Date) {
-    await this.prisma.user.update({
-      where: { id },
-      data: { passwordSetupTokenHash: tokenHash, passwordSetupExpires: expires }
     });
   }
 
@@ -148,6 +149,8 @@ export class PrismaAuthRepository implements AuthRepository {
         passwordHash,
         passwordSetupTokenHash: null,
         passwordSetupExpires: null,
+        passwordSetupSeed: null,
+        selfRegistered: false,
         failedLoginAttempts: 0,
         lockedUntil: null,
         isGuest: false,

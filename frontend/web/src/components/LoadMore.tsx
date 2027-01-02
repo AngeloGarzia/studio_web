@@ -23,6 +23,16 @@ export function usePages() {
   return { pages, busy, failed, more, hasMore };
 }
 
+/** Valeur stabilisée après la frappe, pour interroger le serveur. */
+export function useDebounced(value: string, ms = 250) {
+  const [settled, setSettled] = React.useState(value);
+  React.useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
 export function LoadMore({
   pager,
   counts,

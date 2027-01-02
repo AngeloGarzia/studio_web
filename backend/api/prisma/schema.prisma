@@ -93,6 +93,10 @@ model User {
   /** Lien à usage unique pour choisir son mot de passe après création du compte. */
   passwordSetupTokenHash String?   @unique
   passwordSetupExpires   DateTime?
+  /// Graine d’un lien réutilisable tant qu’il est valide ; le jeton en dérive par HMAC.
+  passwordSetupSeed      String?
+  /// Compte invité ouvert par une inscription anonyme, sans coordonnées prouvées.
+  selfRegistered         Boolean   @default(false)
 
   /** Compte créé par un admin : inutilisable tant que le mot de passe n’a pas été choisi via le lien. */
   mustSetPassword Boolean @default(false)
@@ -180,6 +184,10 @@ model Establishment {
   identityRestoreStatus PublicationStatus?
   /// Archivé : conservé pour ses traces, jamais public.
   archivedAt DateTime?
+  /// Visibilité d’origine avant masquage P1 ou T7.
+  restoreVisible Boolean?
+  /// Statut d’origine avant archivage.
+  archivedStatus PublicationStatus?
 
   members            EstablishmentMember[]
   activeFor          User[]                 @relation("UserActiveEstablishment")
@@ -459,7 +467,9 @@ model IcalFeed {
   createdAt       DateTime @default(now())
   establishmentId String
   establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  /// URL chiffrée ; urlHash sert à l’unicité.
   url             String
+  urlHash         String?
   provider        String
   lastSyncAt      DateTime?
   lastAttemptAt   DateTime?
@@ -468,6 +478,7 @@ model IcalFeed {
   conflicts       IcalConflict[]
 
   @@unique([establishmentId, url])
+  @@unique([establishmentId, urlHash])
   @@index([lastAttemptAt])
 }
 
@@ -559,6 +570,8 @@ model PortfolioMedia {
   /// Dépôt en attente de vérification du contenu.
   uploadPending Boolean @default(false)
   publishOnConfirm Boolean @default(true)
+  /// Métadonnées EXIF/GPS retirées de l’original.
+  metadataStripped Boolean @default(false)
 
   establishmentId String
   establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
@@ -749,9 +762,30 @@ model MailOutbox {
   lastError     String   @default("")
   nextAttemptAt DateTime
   createdAt     DateTime @default(now())
+  /// Contenu complet chiffré, pièces jointes comprises.
+  payload        String?
+  idempotencyKey String?  @unique
 
   @@index([status, nextAttemptAt])
   @@index([toEmail])
+}
+
+/// Empreintes des événements déjà envoyés.
+model MailSent {
+  key    String   @id
+  sentAt DateTime @default(now())
+
+  @@index([sentAt])
+}
+
+/// Plafond d’envois de liens par adresse (empreinte).
+model AuthMailQuota {
+  key         String   @id
+  sends       Int      @default(1)
+  windowStart DateTime
+  lastSentAt  DateTime
+
+  @@index([windowStart])
 }
 
 model JobLock {

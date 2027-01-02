@@ -10,6 +10,8 @@ export type SendMailInput = {
   html: string;
   text: string;
   replyTo?: MailAddress;
+  /** Stable d’un essai à l’autre pour un même événement. */
+  messageId?: string;
   attachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
 };
 
@@ -44,6 +46,7 @@ export function buildSmtpMessage(from: MailAddress, input: SendMailInput) {
       content: file.content,
       contentType: file.contentType
     })),
+    ...(input.messageId ? { messageId: input.messageId } : {}),
     ...(input.replyTo ? { replyTo: smtpAddress(input.replyTo) } : {})
   };
 }

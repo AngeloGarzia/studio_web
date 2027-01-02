@@ -1,4 +1,4 @@
-import { LoadMore, usePages } from "../../components/LoadMore";
+import { LoadMore, useDebounced, usePages } from "../../components/LoadMore";
 import { directoryCounts } from "../../lib/api";
 import React from "react";
 import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
@@ -280,6 +280,7 @@ function SignatureEditor({
   canEdit: boolean;
   canRead: boolean;
 }) {
+  const titleId = React.useId();
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const drawing = React.useRef(false);
   const lastPoint = React.useRef<{ x: number; y: number } | null>(null);
@@ -415,8 +416,8 @@ function SignatureEditor({
       ) : null}
       {open ? (
         <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-900/50 p-3 sm:items-center" role="presentation" onClick={() => setOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="signature-title" className="w-full max-w-3xl rounded-2xl bg-white p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
-            <h3 id="signature-title" className="text-lg font-bold text-slate-900">
+          <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="w-full max-w-3xl rounded-2xl bg-white p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+            <h3 id={titleId} className="text-lg font-bold text-slate-900">
               {isCompany ? "Signature du mandataire" : "Signature du propriétaire"}
             </h3>
             <p className="mt-1 text-sm text-slate-600">Dessinez avec la souris ou le doigt. Cette signature est apposée sur les quittances.</p>
@@ -663,6 +664,11 @@ function OwnerTile({
           Marquer l’identité comme vérifiée
         </button>
       ) : null}
+      {canManageAccounts && owner.subscription ? (
+        <p className="mt-3 text-sm font-semibold text-slate-800">
+          Abonnement {owner.subscription.year} : {SUBSCRIPTION_LABELS[owner.subscription.status] ?? owner.subscription.status}
+        </p>
+      ) : null}
       {canManageAccounts ? (
         <button
           type="button"
@@ -674,7 +680,7 @@ function OwnerTile({
                 await api.adminMarkOwnerSubscriptionPaid(owner.id, owner.subscription?.year);
                 onSaved(await api.adminDirectory());
               },
-              "Abonnement marqué comme payé.",
+              `Abonnement ${owner.subscription?.year ?? ""} marqué comme payé.`,
               `Marquer l’abonnement ${owner.subscription?.year ?? ""} comme payé ? Seuls les logements masqués pour impayé seront remis en ligne.`
             )
           }
@@ -1203,6 +1209,14 @@ function ManagerPanel({
   );
 }
 
+const SUBSCRIPTION_LABELS: Record<string, string> = {
+  FREE: "offert",
+  DUE: "à régler",
+  OVERDUE: "en retard",
+  HIDDEN: "impayé, logements masqués",
+  PAID: "payé"
+};
+
 export function AdminUsersPage() {
   const { state } = useAuth();
   const canManageAccounts = state.status === "authed" && isAdminRole(state.me.role);
@@ -1214,13 +1228,21 @@ export function AdminUsersPage() {
 
   const pager = usePages();
   const { pages } = pager;
+  const searched = useDebounced(query.trim());
+  const [shown, setShown] = React.useState("");
+  const latest = React.useRef("");
   const reload = React.useCallback(async () => {
     setError(null);
-    setData(await api.adminDirectory(pages.current));
-  }, [pages]);
+    if (latest.current !== searched) pages.current = 1;
+    latest.current = searched;
+    const next = await api.adminDirectory(pages.current, searched);
+    if (latest.current !== searched) return;
+    setData(next);
+    setShown(searched);
+  }, [pages, searched]);
   /** Les écritures renvoient la première page : on recharge celles déjà ouvertes. */
   const applySaved = (next: DirectoryPayload) => {
-    if (pages.current > 1) void reload().catch((e: unknown) => setError(messageOf(e)));
+    if (pages.current > 1 || searched) void reload().catch((e: unknown) => setError(messageOf(e)));
     else setData(next);
   };
   const loadMore = <LoadMore pager={pager} counts={directoryCounts(data)} reload={reload} label="Afficher plus" />;
@@ -1230,8 +1252,10 @@ export function AdminUsersPage() {
   }, [reload]);
 
   const needle = query.trim().toLowerCase();
+  // Une fois la réponse du serveur reçue, elle fait foi ; le filtre local ne sert que pendant la frappe.
+  const local = needle && needle !== shown ? needle : "";
   const owners = (data?.owners ?? []).filter((owner) =>
-    matches(needle, [
+    matches(local, [
       owner.firstName,
       owner.lastName,
       owner.companyName,
@@ -1244,7 +1268,7 @@ export function AdminUsersPage() {
     ])
   );
   const tenants = (data?.tenants ?? []).filter((tenant) =>
-    matches(needle, [
+    matches(local, [
       tenant.firstName,
       tenant.lastName,
       tenant.email,

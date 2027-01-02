@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { subscriptionTerms } from "../../shared/subscription.js";
 import { listMailFailures } from "../mail/mailOutbox.js";
 import { listStorageFailures } from "../../shared/storageCleanup.js";
 import { z } from "zod";
@@ -28,10 +29,14 @@ export function createComplianceRouter(service: ComplianceService): Router {
   r.get(
     "/admin/mail-failures",
     requireSuperAdmin,
-    asyncHandler(async (_req, res) => res.json(await listMailFailures()))
+    asyncHandler(async (req, res) => res.json(await listMailFailures(parsePage(req.query))))
   );
   r.get("/admin/storage-failures", requireSuperAdmin, asyncHandler(async (_req, res) => res.json(await listStorageFailures())));
-  r.get("/admin/unverified-listings", requireSuperAdmin, asyncHandler(async (_req, res) => res.json(await service.listUnverifiedListings())));
+  r.get("/admin/unverified-listings", requireSuperAdmin, asyncHandler(async (req, res) => res.json(await service.listUnverifiedListings(parsePage(req.query)))));
+  r.get("/admin/subscription-reminders", requireSuperAdmin, (_req, res) => {
+    const terms = subscriptionTerms();
+    res.json(terms ? { active: true, ...terms } : { active: false });
+  });
   r.post(
     "/reviews",
     requireAuth,

@@ -104,7 +104,7 @@ describe("lot4.5 décisions", () => {
     await screen.findByText(/Villa Azur/);
     for (const s of ["10/06/2030", "12/06/2030", "250,50", "300", "290,50"]) expect(container.textContent).toContain(s);
     fireEvent.click(screen.getByText(t("client.accept", "fr")));
-    await waitFor(() => expect(decide).toHaveBeenCalledWith("b1", "tokentokentokentoken", true, { priceCents: 25050, startDate: "2030-06-10", endDate: "2030-06-12" }));
+    await waitFor(() => expect(decide).toHaveBeenCalledWith("b1", "tokentokentokentoken", true, { depositCents: null, ancillaryTotalCents: 4000, priceCents: 25050, startDate: "2030-06-10", endDate: "2030-06-12" }));
   });
 
   it("T5 : sans détail lisible, aucune acceptation possible", async () => {
@@ -128,7 +128,7 @@ describe("lot4.5 décisions", () => {
     expect(container.textContent).toContain("15/06/2030");
     expect(container.textContent).not.toContain("Ancien nom");
     fireEvent.click(screen.getByText(t("client.accept", "fr")));
-    await waitFor(() => expect(decide).toHaveBeenCalledWith("b1", true, { priceCents: 15000, startDate: "2030-06-10", endDate: "2030-06-15" }));
+    await waitFor(() => expect(decide).toHaveBeenCalledWith("b1", true, { depositCents: null, ancillaryTotalCents: 0, priceCents: 15000, startDate: "2030-06-10", endDate: "2030-06-15" }));
   });
 });
 

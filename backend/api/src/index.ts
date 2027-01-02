@@ -8,7 +8,7 @@ import { createApp } from "./app.js";
 import { createCompositionRoot } from "./compositionRoot.js";
 import { ensureAdmin } from "./bootstrap/ensureAdmin.js";
 import { startAccessLogPurge } from "./modules/accessLog/accessLogRetention.js";
-import { enforceVerifiedOwners, startComplianceJobs } from "./modules/compliance/complianceJobs.js";
+import { startComplianceJobs } from "./modules/compliance/complianceJobs.js";
 import { MailService } from "./modules/mail/mail.service.js";
 import { PrismaSettingsRepository } from "./modules/settings/settings.repository.js";
 import { createMailSender } from "./infra/mail.js";
@@ -29,10 +29,9 @@ httpServer.on("request", app);
 await ensureAdmin(prisma);
 startAccessLogPurge(env.ACCESS_LOG_RETENTION_DAYS);
 const jobsMail = new MailService(createMailSender(), new PrismaSettingsRepository(prisma));
-// Aucun bien sans propriétaire vérifié n’est servi, même juste après le démarrage.
-await enforceVerifiedOwners(jobsMail);
-startComplianceJobs(jobsMail);
-startIcalSync(jobsMail);
 httpServer.listen(env.PORT, () => {
+  // Le masquage P1 part en arrière-plan : une erreur de base n’empêche pas l’ouverture du port.
+  startComplianceJobs(jobsMail);
+  startIcalSync(jobsMail);
   console.log(`API running on http://localhost:${env.PORT}`);
 });

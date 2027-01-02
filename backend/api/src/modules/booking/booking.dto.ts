@@ -89,7 +89,10 @@ export const PriceProposalBodySchema = z.object({
 export type PriceProposalBody = z.infer<typeof PriceProposalBodySchema>;
 
 /** Ce que le locataire a lu : une proposition modifiée entre-temps est refusée. */
-const ExpectedProposalSchema = z.object({ priceCents: z.number().int().nullable(), startDate: z.string().max(10), endDate: z.string().max(10) }).optional();
+const ExpectedProposalSchema = z.object({ priceCents: z.number().int().nullable(), startDate: z.string().max(10), endDate: z.string().max(10),
+  depositCents: z.number().int().nullable().optional(),
+  ancillaryTotalCents: z.number().int().optional()
+}).optional();
 export type ExpectedProposal = z.infer<typeof ExpectedProposalSchema>;
 
 export const PriceProposalDecisionSchema = z.object({

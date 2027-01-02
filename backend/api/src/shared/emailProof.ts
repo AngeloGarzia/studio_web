@@ -25,7 +25,8 @@ export async function issueEmailCode(email: string): Promise<string> {
   return code;
 }
 
-export async function consumeEmailCode(email: string, code: string): Promise<void> {
+/** Réserve le code ; la fonction rendue le libère si la suite échoue. */
+export async function consumeEmailCode(email: string, code: string): Promise<() => Promise<void>> {
   const invalid = new AppError("EMAIL_CODE_INVALID", 400);
   const tried = await prisma.emailProof.updateMany({
     where: { email, attempts: { lt: MAX_ATTEMPTS }, expiresAt: { gt: new Date() }, codeHash: { not: "" } },
@@ -36,6 +37,9 @@ export async function consumeEmailCode(email: string, code: string): Promise<voi
   const hash = hashEmailCode(email, code);
   if (!row || row.codeHash.length !== hash.length || !timingSafeEqual(Buffer.from(row.codeHash), Buffer.from(hash))) throw invalid;
   // La ligne reste pour conserver le plafond d’envois horaire.
-  const used = await prisma.emailProof.updateMany({ where: { email, codeHash: hash }, data: { codeHash: "" } });
+  const used = await prisma.emailProof.updateMany({ where: { email, codeHash: hash }, data: { codeHash: `used:${hash}` } });
   if (used.count === 0) throw invalid;
+  return async () => {
+    await prisma.emailProof.updateMany({ where: { email, codeHash: `used:${hash}` }, data: { codeHash: hash, attempts: { decrement: 1 } } });
+  };
 }

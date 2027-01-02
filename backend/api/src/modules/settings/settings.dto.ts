@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcceptEmptySchema } from "../../shared/listingFields.js";
 
 /** "" / espaces → null (champs formulaire HTML). */
 function emptyToNull(v: unknown): unknown {
@@ -55,7 +56,8 @@ export const UpdateSettingsBodySchema = z.object({
   checkInTime: z.preprocess(emptyToNull, z.string().optional().nullable()),
   checkOutTime: z.preprocess(emptyToNull, z.string().optional().nullable()),
   bookingAutoConfirm: z.boolean().optional(),
-  maintenanceMode: z.boolean().optional()
+  maintenanceMode: z.boolean().optional(),
+  acceptEmpty: AcceptEmptySchema.optional()
 });
 export type UpdateSettingsBody = z.infer<typeof UpdateSettingsBodySchema>;
 

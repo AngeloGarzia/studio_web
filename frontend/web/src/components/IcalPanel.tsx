@@ -9,7 +9,14 @@ const ERRORS: Record<string, string> = {
   ICAL_INVALID: "le contenu reçu n’est pas un calendrier iCal valide.",
   ICAL_HTTP: "la plateforme a refusé l’accès. Vérifiez le lien.",
   ICAL_FORBIDDEN_ADDRESS: "l’adresse du serveur est refusée.",
-  ICAL_UNREACHABLE: "la plateforme est injoignable."
+  ICAL_UNREACHABLE: "la plateforme est injoignable.",
+  ICAL_TRUNCATED: "le calendrier reçu est incomplet.",
+  ICAL_URL_UNREADABLE: "le lien enregistré est illisible. Supprimez ce calendrier puis ajoutez-le de nouveau.",
+  ICAL_SUSPICIOUS: "la plupart des dates à venir ont disparu du calendrier distant."
+};
+const WARNINGS: Record<string, string> = {
+  ICAL_RRULE_PARTIAL: "Une répétition de dates n’a pas pu être lue en entier. Vérifiez votre calendrier.",
+  ICAL_SPAN_CAPPED: "Une période de plus d’un an a été limitée à un an."
 };
 const when = (iso: string) => new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 const span = (a: string, b: string) => `du ${stayDay(a, "fr")} au ${stayDay(b, "fr")}`;
@@ -58,7 +65,7 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
       <IcalConflicts conflicts={data?.conflicts ?? []} />
 
       <h3 className="mt-3 text-sm font-bold text-slate-800">Importer des dates occupées</h3>
-      <p className="mt-1 text-sm text-slate-600">Collez le lien d’export iCal fourni par Airbnb ou Booking. Il est relu environ toutes les heures.</p>
+      <p className="mt-1 text-sm text-slate-600">Collez le lien d’export iCal fourni par Airbnb ou Booking. Il est relu environ toutes les heures. Une synchronisation réussie vaut mise à jour de votre calendrier.</p>
       <form
         className="mt-2 flex flex-wrap gap-2"
         onSubmit={(e) => {
@@ -77,7 +84,9 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
           <li key={f.id} className="rounded-xl border border-slate-200 p-3 text-sm">
             <p className="font-semibold">{f.provider} · {f.blocks} période{f.blocks > 1 ? "s" : ""} bloquée{f.blocks > 1 ? "s" : ""}</p>
             <p className="text-slate-600">{f.lastSyncAt ? `Dernière synchronisation : ${when(f.lastSyncAt)}` : "Aucune synchronisation réussie."}</p>
-            {f.lastError ? (
+            {f.lastError && WARNINGS[f.lastError] ? (
+              <p role="alert" className="mt-1 font-semibold text-amber-900">{WARNINGS[f.lastError]}</p>
+            ) : f.lastError ? (
               <p role="alert" className="mt-1 font-semibold text-rose-700">
                 Échec de la synchronisation{f.lastAttemptAt ? ` du ${when(f.lastAttemptAt)}` : ""} : {ERRORS[f.lastError] ?? "erreur inconnue."} Les dates déjà importées restent bloquées.
               </p>
@@ -85,19 +94,22 @@ export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> })
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
                 const r = await api.adminSyncIcalFeed(f.id);
-                if (r.lastError) {
+                if (r.lastError && !WARNINGS[r.lastError]) {
                   await load();
                   throw { error: "ICAL_SYNC_FAILED" };
                 }
               }, "Calendrier synchronisé.")}>Synchroniser maintenant</button>
+              {f.lastError === "ICAL_SUSPICIOUS" ? (
+                <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(() => api.adminSyncIcalFeed(f.id, true), "Dates libérées.", `Avez-vous vérifié que ces dates sont bien libres sur ${f.provider} ? Elles redeviendront réservables.`)}>Confirmer la libération des dates</button>
+              ) : null}
               <button type="button" className="sdg-btn-danger" disabled={action.busy} onClick={() => void action.run(() => api.adminRemoveIcalFeed(f.id), "Calendrier supprimé.", "Supprimer ce calendrier ? Les dates qu’il bloque seront libérées.")}>Supprimer</button>
             </div>
           </li>
         ))}
       </ul>
 
-      <h3 className="mt-4 text-sm font-bold text-slate-800">Exporter vos réservations confirmées</h3>
-      <p className="mt-1 text-sm text-slate-600">Ce lien ne contient que les dates, sans aucune information sur vos locataires.</p>
+      <h3 className="mt-4 text-sm font-bold text-slate-800">Exporter vos réservations confirmées et vos blocages</h3>
+      <p className="mt-1 text-sm text-slate-600">Ce lien ne contient que les dates des réservations confirmées et de vos blocages manuels, sans motif ni information sur vos locataires. Les dates importées d’une autre plateforme ne sont pas réexportées.</p>
       {data?.exportCreatedAt ? <p className="mt-1 text-sm text-slate-700">Lien actif depuis le {when(data.exportCreatedAt)}.</p> : null}
       {exportUrl ? (
         <div className="mt-2">

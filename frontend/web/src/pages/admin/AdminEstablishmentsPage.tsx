@@ -1,6 +1,7 @@
 import { LoadMore, usePages } from "../../components/LoadMore";
 import React from "react";
-import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
+import { acknowledgingEmpty, AdminFeedback, useAdminAction } from "../../components/AdminAction";
+import { communeZone } from "../../lib/communes";
 import { EditEstablishmentModal } from "../../components/EditEstablishmentModal";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -71,16 +72,7 @@ const PUBLICATION_LABELS: Record<string, string> = {
   HIDDEN: "Retiré"
 };
 
-async function publishAcknowledging(id: string) {
-  try {
-    return await api.adminPublishEstablishment(id);
-  } catch (e) {
-    const err = e as { error?: string; message?: string; fields?: string[] };
-    if (err?.error !== "LISTING_FIELDS_EMPTY" || !err.fields) throw e;
-    if (!window.confirm(`${err.message}\n\nPublier quand même ? Ces informations apparaîtront comme non renseignées.`)) throw e;
-    return api.adminPublishEstablishment(id, err.fields);
-  }
-}
+const publishAcknowledging = (id: string) => acknowledgingEmpty((fields) => api.adminPublishEstablishment(id, fields), "Publier");
 
 function euros(cents: number) {
   return (cents / 100).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -962,7 +954,7 @@ function MonthlyTenants({
         {tenants.length === 0 ? <li className="text-sm text-slate-600">Aucun locataire rattaché.</li> : null}
       </ul>
       <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-4">
-        <input className="sdg-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du locataire" />
+        <input className="sdg-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du locataire" aria-label="Nom du locataire" />
         <input className="sdg-input" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="E-mail" placeholder="E-mail" type="email" />
         <input className="sdg-input" value={phone} onChange={(e) => setPhone(e.target.value)} aria-label="Téléphone" placeholder="Téléphone" />
         <button type="button" className="sdg-btn-primary" disabled={busy} onClick={() => void add()}>
@@ -1386,6 +1378,11 @@ export function AdminEstablishmentsPage() {
                 {row.isVisible ? "Visible sur l’accueil" : "Masqué sur l’accueil"}
                 {row.archivedAt ? " · Archivé" : row.publicationStatus ? ` · ${PUBLICATION_LABELS[row.publicationStatus] ?? row.publicationStatus}` : ""}
               </p>
+              {row.city?.trim() && !communeZone(row.city) ? (
+                <p className="mt-1 text-sm font-semibold text-amber-900">
+                  Commune « {row.city.trim()} » hors du périmètre : ce logement n’apparaît pas dans le catalogue. Choisissez une commune de la liste.
+                </p>
+              ) : null}
               {row.hiddenForIdentity ? (
                 <p role="status" className="mt-1 text-sm font-semibold text-amber-900">
                   {isAdmin ? "Masqué : identité du propriétaire à vérifier." : "Masqué en attendant la vérification de votre identité. Contactez l’administrateur pour le remettre en ligne."}
@@ -1398,7 +1395,7 @@ export function AdminEstablishmentsPage() {
                 Modifier
               </button>
               {row.archivedAt && isAdmin ? (
-                <button type="button" className="sdg-btn-soft" disabled={busy || action.busy} onClick={() => void action.run(() => api.adminUnarchiveEstablishment(row.id), "Logement désarchivé. Il reste retiré du catalogue.")}>
+                <button type="button" className="sdg-btn-soft" disabled={busy || action.busy} onClick={() => void action.run(() => api.adminUnarchiveEstablishment(row.id), "Logement désarchivé. Son état d’origine est rétabli.")}>
                   Désarchiver
                 </button>
               ) : null}

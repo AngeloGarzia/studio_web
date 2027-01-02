@@ -36,3 +36,19 @@ export async function checkImage(buf: Buffer, code = "UNSUPPORTED_MEDIA_TYPE"): 
   if (pixels > MAX_IMAGE_PIXELS) throw new AppError(code === "UNSUPPORTED_MEDIA_TYPE" ? "IMAGE_TOO_MANY_PIXELS" : code, 400);
   return type;
 }
+/** Réencode l’image : orientation appliquée, EXIF, GPS et XMP écartés. */
+export async function stripImageMetadata(buf: Buffer): Promise<{ body: Buffer; type: string }> {
+  const type = await checkImage(buf);
+  try {
+    const meta = await sharp(buf).metadata();
+    if ((meta.pages ?? 1) > 1) {
+      const anim = sharp(buf, { animated: true, limitInputPixels: MAX_IMAGE_PIXELS });
+      return { body: await (type === "image/gif" ? anim.gif() : anim.webp({ quality: 90 })).toBuffer(), type: type === "image/gif" ? type : "image/webp" };
+    }
+    const img = safeSharp(buf).rotate().keepIccProfile();
+    const out = type === "image/jpeg" ? img.jpeg({ quality: 90 }) : type === "image/png" ? img.png() : type === "image/webp" ? img.webp({ quality: 90 }) : img.gif();
+    return { body: await out.toBuffer(), type };
+  } catch {
+    throw new AppError("UNSUPPORTED_MEDIA_TYPE", 400);
+  }
+}

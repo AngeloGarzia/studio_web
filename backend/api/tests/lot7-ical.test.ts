@@ -139,6 +139,7 @@ describe("lot7 conflits", () => {
     expect((await agent.get("/api/admin/ical-conflicts")).status).toBe(403);
     remote.body = cal();
     await agent.post(`/api/admin/ical/feeds/${feed}/sync`);
+    await agent.post(`/api/admin/ical/feeds/${feed}/sync`).send({ acceptRelease: true });
     expect((await admin.get("/api/admin/ical-conflicts")).body).toHaveLength(0);
   });
 

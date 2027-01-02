@@ -123,9 +123,9 @@ export class ChatService {
       });
       if (role === "CLIENT") {
         for (const link of conv?.establishment.owners ?? []) {
-          const email = link.owner.email?.trim();
-          if (!email) continue;
+          const email = link.owner.email?.trim() ?? "";
           this.mail.notifyNotice({
+            ...(email ? {} : { event: `chat-noemail:${conversationId}:${link.ownerId}:${new Date().toISOString().slice(0, 10)}` }),
             to: email,
             name: `${link.owner.firstName} ${link.owner.lastName}`.trim(),
             subject: "Nouveau message d’un locataire",

@@ -37,9 +37,10 @@ const fr = {
   "booking.nightsDetail": "Détail des nuits",
   "lodging.deposit": "Caution : {{euros}} €, en plus du prix du séjour, versée directement au propriétaire.",
   "list.more": "Afficher plus",
-  "password.profileLead": "Vérifiez vos coordonnées. Un champ laissé vide sera effacé.",
+  "password.profileLead": "Indiquez ou vérifiez vos coordonnées. Un champ laissé vide sera effacé.",
   "password.name": "Nom",
   "password.phone": "Téléphone",
+  "password.address": "Adresse",
   "booking.deposit": "Caution : {{euros}} €, en plus du total, versée directement au propriétaire.",
   "booking.depositReturn": "Restitution sous {{count}} jours.",
   "booking.noDeposit": "Caution : aucune indiquée par le propriétaire.",
@@ -339,7 +340,7 @@ const fr = {
   "login.sendLink": "Envoyer le lien",
   "register.title": "Inscription",
   "register.lead": "Créez un compte pour suivre vos messages et vos réservations. Après une demande sans compte, un lien à usage unique est envoyé à l’adresse e-mail indiquée.",
-  "register.pending": "Si cette adresse peut être utilisée, un lien vient de vous être envoyé. Ouvrez-le pour choisir votre mot de passe. Si vous avez déjà un compte, connectez-vous ou utilisez « Mot de passe oublié ».",
+  "register.pending": "Si cette adresse peut être utilisée, un lien vient de vous être envoyé. Ouvrez-le pour choisir votre mot de passe et indiquer vos coordonnées. Si vous avez déjà un compte, connectez-vous ou utilisez « Mot de passe oublié ».",
   "register.name": "Nom (optionnel)",
   "register.phone": "Téléphone (optionnel)",
   "register.passwordHint": "Au moins 10 caractères, une lettre et un chiffre.",
@@ -448,7 +449,8 @@ const fr = {
   "peek.slide": "{{n}} sur {{count}}",
   "map.open": "Ouverture…",
   "map.aria": "Carte des établissements",
-  "map.zone": "{{city}} : {{count}} logement(s), zone approximative"
+  "map.zone": "{{city}} : {{count}} logement(s), zone approximative",
+  "map.outside": "Commune hors de la carte"
 } as const;
 
 export type MessageKey = keyof typeof fr;
@@ -485,9 +487,10 @@ const en: Record<MessageKey, string> = {
   "booking.nightsDetail": "Nightly breakdown",
   "lodging.deposit": "Security deposit: €{{euros}}, on top of the price of the stay, paid directly to the owner.",
   "list.more": "Show more",
-  "password.profileLead": "Please check your details. Any field left empty will be removed.",
+  "password.profileLead": "Enter or check your details. Any field left empty will be removed.",
   "password.name": "Name",
   "password.phone": "Phone",
+  "password.address": "Address",
   "booking.deposit": "Security deposit: €{{euros}}, on top of the total, paid directly to the owner.",
   "booking.depositReturn": "Returned within {{count}} days.",
   "booking.noDeposit": "Security deposit: none stated by the owner.",
@@ -787,7 +790,7 @@ const en: Record<MessageKey, string> = {
   "login.sendLink": "Send the link",
   "register.title": "Create an account",
   "register.lead": "Create an account to follow your messages and bookings. After a request without an account, a one-time link is sent to the email address given.",
-  "register.pending": "If this address can be used, a link has just been sent to you. Open it to choose your password. If you already have an account, sign in or use “Forgot password”.",
+  "register.pending": "If this address can be used, a link has just been sent to you. Open it to choose your password and enter your details. If you already have an account, sign in or use “Forgot password”.",
   "register.name": "Name (optional)",
   "register.phone": "Phone (optional)",
   "register.passwordHint": "At least 10 characters, with a letter and a number.",
@@ -896,7 +899,8 @@ const en: Record<MessageKey, string> = {
   "peek.slide": "{{n}} of {{count}}",
   "map.open": "Opening…",
   "map.aria": "Map of the homes",
-  "map.zone": "{{city}}: {{count}} home(s), approximate area"
+  "map.zone": "{{city}}: {{count}} home(s), approximate area",
+  "map.outside": "Town outside the map area"
 };
 
 export const catalogs: Record<Locale, Record<MessageKey, string>> = { fr, en };

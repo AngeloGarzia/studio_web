@@ -34,7 +34,7 @@ export class AuthController {
 
   setupPassword = asyncHandler(async (req, res) => {
     const body = SetupPasswordBodySchema.parse(req.body);
-    const result = await this.auth.setupPassword(body);
+    const result = await this.auth.setupPassword(body, localeFromRequest(req));
     setAuthCookie(res, result.token);
     return res.json(result.user);
   });

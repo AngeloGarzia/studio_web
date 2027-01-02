@@ -3,9 +3,10 @@ import { useLocale } from "../lib/locale";
 import { euros, stayDay } from "../lib/money";
 
 export function expectedProposal(d: DecisionDetails, extension: boolean): ExpectedProposal {
+  const terms = { depositCents: d.depositCents ?? null, ancillaryTotalCents: d.ancillaryTotalCents ?? 0 };
   return extension
-    ? { priceCents: d.extensionPriceCents ?? null, startDate: (d.extensionStartDate ?? d.startDate).slice(0, 10), endDate: (d.extensionEndDate ?? d.endDate).slice(0, 10) }
-    : { priceCents: d.proposedPriceCents ?? null, startDate: d.startDate.slice(0, 10), endDate: d.endDate.slice(0, 10) };
+    ? { ...terms, priceCents: d.extensionPriceCents ?? null, startDate: (d.extensionStartDate ?? d.startDate).slice(0, 10), endDate: (d.extensionEndDate ?? d.endDate).slice(0, 10) }
+    : { ...terms, priceCents: d.proposedPriceCents ?? null, startDate: d.startDate.slice(0, 10), endDate: d.endDate.slice(0, 10) };
 }
 
 /** T5/R9 : récapitulatif de ce que le locataire accepte. */

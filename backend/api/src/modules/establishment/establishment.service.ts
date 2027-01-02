@@ -1,4 +1,8 @@
-import { CLEARED_UNPAID, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
+import { assertEmptyAccepted, assertNotEmptied, emptyListingFields, guardsEmptyFields } from "../../shared/listingFields.js";
+import { lockLodging } from "../../shared/lodgingLock.js";
+import { hideRestorable, restoreHidden, subscriptionYearsToPrepare, UNPAID_OWNER, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
+import { assertEmailFree, issueSetupLink } from "../../shared/accountLinks.js";
+import { randomUUID } from "node:crypto";
 import { cleanupObject } from "../../shared/storageCleanup.js";
 import type { ObjectStorage } from "../../infra/s3.js";
 import { checkStays, fromPrices, type FromPrice, type StayCheck } from "../../shared/catalogPricing.js";
@@ -7,7 +11,7 @@ import { checkImage, safeSharp } from "../../shared/imageCheck.js";
 import { getPrimaryAppOrigin } from "../../config/appOrigin.js";
 import { joinTenantNames, signaturesForManager } from "../mail/quittancePdf.js";
 import { noopSocketAccess, type SocketAccess } from "../../infra/socket.js";
-import { quittanceOwnerCopies, type MailService, type QuittanceMailPayload } from "../mail/mail.service.js";
+import { alertUnreachableOwners, quittanceOwnerCopies, type MailService, type QuittanceMailPayload } from "../mail/mail.service.js";
 import { AppError } from "../../shared/http.js";
 import { DEFAULT_PAGE, PUBLIC_REVIEWS_PAGE_SIZE, type Page } from "../../shared/pagination.js";
 import { currentEstablishmentId } from "../../shared/establishmentContext.js";
@@ -15,7 +19,7 @@ import { isMonthlyBackofficeRole, type AppRole } from "../../shared/roles.js";
 import { CITY_OUT_OF_SCOPE_MESSAGE, resolveL2Commune } from "../../shared/communes.js";
 import { distanceThermesKm } from "../../shared/thermes.js";
 import { prisma } from "../../infra/db.js";
-import { hashPassword, hashRandomGuestPassword, makeSetupToken, normalizeEmail } from "../../shared/password.js";
+import { hashPassword, hashRandomGuestPassword, normalizeEmail } from "../../shared/password.js";
 import { assertStayRange, parseStayDate } from "../../shared/stayDates.js";
 import type { AssignManagerBody, CreateDirectoryOwnerBody, CreateDirectoryTenantBody, CreateEstablishmentBody, CreateManagerBody, CreateMonthlyTenantBody, CreateOwnerBody, NewAccountBody, PublicEstablishmentQuery, SendAccountConfirmationBody, SendMonthlyQuittanceBody, UpdateDirectoryOwnerBody, UpdateDirectoryTenantBody, UpdateEstablishmentBody, UpdateMonthlyTenantBody, UpdateOwnerBody } from "./establishment.dto.js";
 import type { PrismaEstablishmentRepository } from "./establishment.repository.js";
@@ -103,13 +107,6 @@ function publicPriceFrom(
   }
   return seasonal ?? null;
 }
-
-const EMPTY_FIELD_LABELS: Record<string, string> = {
-  cancellation: "conditions d’annulation",
-  times: "horaires d’arrivée et de départ",
-  houseRules: "règles du logement (animaux, fumeur, fêtes)",
-  capacity: "capacité d’accueil"
-};
 
 const archivedError = () => new AppError("ESTABLISHMENT_ARCHIVED", 409, "Ce logement est archivé. Désarchivez-le d’abord.");
 
@@ -454,8 +451,16 @@ export class EstablishmentService {
     }));
   }
 
+  /** Être simple membre d’un logement ne permet pas d’en modifier les propriétaires. */
+  private async assertOwnsTarget(userId: string, establishmentId: string) {
+    if (!(await prisma.establishmentOwner.count({ where: { establishmentId, owner: { userId } } }))) {
+      throw new AppError("FORBIDDEN", 403, "Seul un propriétaire de ce logement ou l’administrateur peut y rattacher un propriétaire.");
+    }
+  }
+
   async createOwner(userId: string, role: AppRole, body: CreateOwnerBody) {
     if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
+    if (role !== "ADMIN") await this.assertOwnsTarget(userId, currentEstablishmentId());
     const owner = await this.establishments.createOwner({
       firstName: body.firstName.trim(),
       lastName: body.lastName.trim(),
@@ -480,15 +485,16 @@ export class EstablishmentService {
     return { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, phone: owner.phone };
   }
 
-  directoryPage(userId: string, role: AppRole, page: Page) {
-    return this.directory(userId, role, page);
+  directoryPage(userId: string, role: AppRole, page: Page, terms: string[] = []) {
+    return this.directory(userId, role, page, terms);
   }
 
-  async directory(userId: string, role: AppRole, page: Page = DEFAULT_PAGE) {
+  async directory(userId: string, role: AppRole, page: Page = DEFAULT_PAGE, terms: string[] = []) {
     const [owners, tenants, users, monthlyEstablishments] = await this.establishments.listDirectory(
       await this.scopedEstablishmentIds(userId, role),
       page,
-      role === "MANAGER"
+      role === "MANAGER",
+      terms
     );
     const [signedRows, managerRows] = await Promise.all([
       this.establishments.ownerIdsWithSignature(owners.map((owner) => owner.id)),
@@ -498,15 +504,24 @@ export class EstablishmentService {
     const visibleUsers = users;
     const signed = new Set(signedRows.map((row) => row.id));
     const year = subscriptionYear();
+    // En décembre, l’année suivante peut être réglée d’avance, une fois l’année en cours soldée.
+    const shown = subscriptionYearsToPrepare(new Date()).at(-1)!;
+    const settled = new Set<string>();
     const subscriptions =
       role === "ADMIN"
         ? await prisma.ownerSubscription.findMany({
-            where: { ownerId: { in: owners.map((owner) => owner.id) }, OR: [{ year }, { year: { lt: year }, status: { in: ["DUE", "OVERDUE", "HIDDEN"] } }] },
+            where: { ownerId: { in: owners.map((owner) => owner.id) }, OR: [{ year: { gte: year, lte: shown } }, { year: { lt: shown }, status: { in: ["DUE", "OVERDUE", "HIDDEN"] } }] },
             orderBy: { year: "desc" },
             select: { ownerId: true, year: true, status: true }
           })
         : [];
-    const subscriptionByOwner = new Map(subscriptions.map((row) => [row.ownerId, row]));
+    const open = subscriptions.filter((row) => {
+      const keep = row.year === shown || !["FREE", "PAID"].includes(row.status);
+      if (!keep) settled.add(row.ownerId);
+      return keep;
+    });
+    const subscriptionByOwner = new Map(open.map((row) => [row.ownerId, row]));
+    const fallback = (ownerId: string) => (initialSubscriptionStatus(year) === "DUE" && !settled.has(ownerId) ? year : shown);
     return {
       owners: owners.map((owner) => ({
         id: owner.id,
@@ -523,8 +538,8 @@ export class EstablishmentService {
         ...(role === "ADMIN"
           ? {
               subscription: subscriptionByOwner.get(owner.id) ?? {
-                year,
-                status: initialSubscriptionStatus(year)
+                year: fallback(owner.id),
+                status: initialSubscriptionStatus(fallback(owner.id))
               }
             }
           : {})
@@ -583,6 +598,7 @@ export class EstablishmentService {
       const admins = await this.establishments.countAdmins();
       if (admins <= 1) throw new AppError("LAST_ADMIN", 409);
     }
+    await assertEmailFree(account.email, userId);
     try {
       await this.establishments.updateUserAccount(userId, {
         email: normalizeEmail(account.email),
@@ -666,6 +682,7 @@ export class EstablishmentService {
   }
 
   private async accountRecord(account: NewAccountBody) {
+    await assertEmailFree(account.email);
     return {
       email: normalizeEmail(account.email),
       passwordHash: await hashRandomGuestPassword(),
@@ -678,12 +695,10 @@ export class EstablishmentService {
 
   /** Envoie uniquement un lien d’activation à usage unique. Aucun mot de passe n’est transmis. */
   private async deliverAccountAccess(userId: string, email: string, name: string) {
-    const setup = makeSetupToken();
-    const expires = new Date(Date.now() + 72 * 60 * 60 * 1000);
-    await this.establishments.setPasswordSetup(userId, setup.hash, expires);
-    const setupUrl = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${setup.token}`;
+    const token = await issueSetupLink(userId, 72 * 60 * 60 * 1000, { extend: true });
+    const setupUrl = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`;
     try {
-      await this.mail.sendAccountConfirmation({ to: email, name, setupUrl });
+      await this.mail.sendAccountConfirmation({ to: email, name, setupUrl, event: randomUUID() });
       return { ok: true as const, to: email };
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "";
@@ -709,6 +724,7 @@ export class EstablishmentService {
   async createDirectoryOwner(actorId: string, role: AppRole, body: CreateDirectoryOwnerBody) {
     if (role === "MANAGER") throw new AppError("FORBIDDEN", 403);
     if (body.account) this.assertAdmin(role);
+    if (role !== "ADMIN") await this.assertOwnsTarget(actorId, currentEstablishmentId());
     const built = body.account ? await this.accountRecord(body.account) : null;
     let created;
     try {
@@ -792,6 +808,7 @@ export class EstablishmentService {
     const establishmentIds = [...new Set(body.establishmentIds)];
     const found = await this.establishments.findEstablishmentsByIds(establishmentIds);
     if (found.length !== establishmentIds.length) throw new AppError("NOT_FOUND", 404);
+    await assertEmailFree(body.email);
     let created;
     try {
       created = await this.establishments.createManagerUser({
@@ -914,10 +931,12 @@ export class EstablishmentService {
       const linkedHere = owner.establishments.some((link) => ids.includes(link.establishmentId));
       if (!linkedHere) throw new AppError("NOT_FOUND", 404);
       await this.assertCanManageOwner(userId, role, owner);
+      await this.assertOwnsTarget(userId, establishmentId);
     }
     const existing = await this.establishments.findOwnerLink(establishmentId, ownerId);
     if (existing) throw new AppError("ALREADY_OWNER", 409);
     await this.establishments.attachOwner(establishmentId, ownerId);
+    await hideRestorable(prisma, { id: establishmentId, owners: { some: UNPAID_OWNER } }, "unpaid");
     return { ok: true as const };
   }
 
@@ -1000,6 +1019,10 @@ export class EstablishmentService {
         if (!resolved) throw new AppError("CITY_OUT_OF_SCOPE", 400, CITY_OUT_OF_SCOPE_MESSAGE);
         city = resolved;
       }
+    }
+    if (guardsEmptyFields(existing)) {
+      const { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed } = body;
+      assertNotEmptied(existing, { cancellationPolicy, maxGuests, petsAllowed, smokingAllowed, partiesAllowed }, body.acceptEmpty);
     }
     const updated = await this.establishments.updateForAdmin(establishmentId, {
       name: body.name?.trim(),
@@ -1090,23 +1113,18 @@ export class EstablishmentService {
       await prisma.siteSettings.update({ where: { establishmentId }, data: { city: canonicalCity } });
     }
     if (!(await this.establishments.ownersIdentityReady(establishmentId))) throw new AppError("IDENTITY_NOT_VERIFIED", 409);
+    const unpaid = () => new AppError("SUBSCRIPTION_UNPAID", 409, "Un abonnement impayé bloque la publication de ce logement. Enregistrez d’abord le règlement.");
+    if (await prisma.establishmentOwner.count({ where: { establishmentId, ...UNPAID_OWNER } })) throw unpaid();
     // L4 autorise à compléter plus tard : un champ vide doit seulement être assumé.
     if (existing.rentalKind === "FURNISHED_TOURISM") {
-      const empty = [
-        !existing.cancellationPolicy.trim() && "cancellation",
-        (!settings?.checkInTime?.trim() || !settings?.checkOutTime?.trim()) && "times",
-        [existing.petsAllowed, existing.smokingAllowed, existing.partiesAllowed].includes(null) && "houseRules",
-        existing.maxGuests == null && "capacity"
-      ].filter((f): f is string => Boolean(f) && !acceptEmpty.includes(f as string));
-      if (empty.length) {
-        throw new AppError("LISTING_FIELDS_EMPTY", 409, `Champs non renseignés : ${empty.map((f) => EMPTY_FIELD_LABELS[f]).join(", ")}.`, { fields: empty });
-      }
+      assertEmptyAccepted(emptyListingFields({ ...existing, checkInTime: settings?.checkInTime, checkOutTime: settings?.checkOutTime }), acceptEmpty);
     }
-    const updated = await this.establishments.updateForAdmin(establishmentId, {
-      publicationStatus: "PUBLISHED",
-      isVisible: true
+    const done = await prisma.establishment.updateMany({
+      where: { id: establishmentId, archivedAt: null, owners: { none: UNPAID_OWNER } },
+      data: { publicationStatus: "PUBLISHED", isVisible: true, identityRestoreStatus: null, restoreVisible: null, hiddenForUnpaid: false, unpaidRestoreStatus: null }
     });
-    return { ok: true as const, publicationStatus: updated.publicationStatus, isVisible: updated.isVisible };
+    if (done.count === 0) throw unpaid();
+    return { ok: true as const, publicationStatus: "PUBLISHED" as const, isVisible: true };
   }
 
   async requestWithdrawal(userId: string, role: AppRole, establishmentId: string) {
@@ -1121,6 +1139,7 @@ export class EstablishmentService {
     this.assertAdmin(role);
     const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!existing) throw new AppError("NOT_FOUND", 404);
+    if (existing.archivedAt) throw archivedError();
     await this.establishments.updateForAdmin(establishmentId, { publicationStatus: "HIDDEN", isVisible: false });
     return { ok: true as const, publicationStatus: "HIDDEN" as const };
   }
@@ -1130,12 +1149,7 @@ export class EstablishmentService {
     const owner = await this.establishments.findOwner(ownerId);
     if (!owner) throw new AppError("NOT_FOUND", 404);
     await this.establishments.markOwnerIdentity(ownerId);
-    for (const status of ["PUBLISHED", "PENDING_WITHDRAWAL"] as const) {
-      await prisma.establishment.updateMany({
-        where: { identityRestoreStatus: status, publicationStatus: "HIDDEN", archivedAt: null, owners: { some: { ownerId } } },
-        data: { publicationStatus: status, isVisible: true, identityRestoreStatus: null }
-      });
-    }
+    await prisma.$transaction((tx) => restoreHidden(tx, { owners: { some: { ownerId } }, identityRestoreStatus: { not: null } }));
     return { ok: true as const };
   }
 
@@ -1291,10 +1305,26 @@ export class EstablishmentService {
     this.assertAdmin(role);
     const existing = await this.establishments.findForAdmin(establishmentId, userId, role);
     if (!existing) throw new AppError("NOT_FOUND", 404);
-    if (!archived && !existing.archivedAt) return { ok: true as const };
-    if (archived) {
+    await prisma.$transaction(async (tx) => {
+      await lockLodging(tx, establishmentId);
+      await tx.$queryRaw`SELECT "id" FROM "Establishment" WHERE "id" = ${establishmentId} FOR UPDATE`;
+      const current = await tx.establishment.findUnique({ where: { id: establishmentId } });
+      if (!current) throw new AppError("NOT_FOUND", 404);
+      if (archived === Boolean(current.archivedAt)) return;
+      if (!archived) {
+        const status = current.archivedStatus ?? "HIDDEN";
+        await tx.establishment.update({
+          where: { id: establishmentId },
+          data: isPublicPublicationStatus(status)
+            ? { archivedAt: null, archivedStatus: null, identityRestoreStatus: status }
+            : { archivedAt: null, archivedStatus: null, publicationStatus: status, isVisible: false }
+        });
+        // Retour en ligne soumis aux mêmes contrôles P1 et T7.
+        await restoreHidden(tx, { id: establishmentId });
+        return;
+      }
       const now = new Date();
-      const active = await prisma.booking.count({
+      const active = await tx.booking.count({
         where: {
           establishmentId,
           OR: [
@@ -1304,10 +1334,16 @@ export class EstablishmentService {
         }
       });
       if (active) throw new AppError("ACTIVE_BOOKINGS", 409, "Traitez d’abord les demandes en cours et les séjours à venir avant d’archiver ce logement.");
-    }
-    await prisma.establishment.update({
-      where: { id: establishmentId },
-      data: { archivedAt: archived ? new Date() : null, publicationStatus: "HIDDEN", isVisible: false, ...CLEARED_UNPAID, identityRestoreStatus: null }
+      await tx.establishment.update({
+        where: { id: establishmentId },
+        data: {
+          archivedAt: now,
+          archivedStatus: current.publicationStatus,
+          publicationStatus: "HIDDEN",
+          isVisible: false,
+          ...(isPublicPublicationStatus(current.publicationStatus) ? { restoreVisible: current.isVisible } : {})
+        }
+      });
     });
     return { ok: true as const };
   }
@@ -1335,6 +1371,7 @@ export class EstablishmentService {
     const owners = await this.establishments.listOwnerContacts(establishmentId);
     const ownerIds = [...new Set(owners.map((link) => link.owner.id))];
     if (ownerIds.length < 1) throw new AppError("OWNERS_REQUIRED", 409);
+    alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance");
     const signatures = signaturesForManager(
       owners.map((link) => link.owner),
       userId,
@@ -1354,7 +1391,8 @@ export class EstablishmentService {
       const primary = spec.recipients[0];
       if (!primary) throw new AppError("NO_GUEST_EMAIL", 400);
       const blocked = new Set(spec.recipients.map((person) => person.email.toLowerCase()));
-      const copies = quittanceOwnerCopies(owners.map((link) => link.owner), primary.email, body.bailleurEmail).filter(
+      alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance");
+    const copies = quittanceOwnerCopies(owners.map((link) => link.owner), primary.email, body.bailleurEmail).filter(
         (copy) => !blocked.has(copy.email.toLowerCase())
       );
       await this.dispatchMonthlyQuittance({
@@ -1553,7 +1591,7 @@ export class EstablishmentService {
       status: "PENDING"
     });
     try {
-      await this.mail.sendQuittance(input.mail);
+      await this.mail.sendQuittance({ ...input.mail, event: recorded.id });
     } catch (e: unknown) {
       await this.establishments.markQuittance(recorded.id, "FAILED");
       const name = e instanceof Error ? e.message : "";

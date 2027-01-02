@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcceptEmptySchema } from "../../shared/listingFields.js";
 import { SendQuittanceBodySchema } from "../booking/booking.dto.js";
 
 export const RentalKindSchema = z.enum(["FURNISHED_TOURISM", "UNFURNISHED_MONTHLY"]);
@@ -101,7 +102,8 @@ export const UpdateEstablishmentBodySchema = z.object({
   pmrAccessible: z.boolean().optional(),
   cancellationPolicy: z.string().max(4000).optional(),
   depositCents: z.number().int().nonnegative().max(100_000_000).nullable().optional(),
-  depositReturnDays: z.number().int().min(0).max(365).nullable().optional()
+  depositReturnDays: z.number().int().min(0).max(365).nullable().optional(),
+  acceptEmpty: AcceptEmptySchema.optional()
 });
 export type UpdateEstablishmentBody = z.infer<typeof UpdateEstablishmentBodySchema>;
 
@@ -203,5 +205,5 @@ export const SendMonthlyQuittanceBodySchema = SendQuittanceBodySchema.and(
 export type SendMonthlyQuittanceBody = z.infer<typeof SendMonthlyQuittanceBodySchema>;
 
 export const PublishBodySchema = z.object({
-  acceptEmpty: z.array(z.enum(["cancellation", "times", "houseRules", "capacity"])).max(4).default([])
+  acceptEmpty: AcceptEmptySchema.default([])
 });

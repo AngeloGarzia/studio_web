@@ -108,6 +108,7 @@ export function EstablishmentsMap({ establishments, choosingId, actionLabel, onS
             <span className="text-sm text-slate-700">
               <strong className="text-slate-900">{lodging.name}</strong>
               {lodging.city ? ` · ${lodging.city}` : ""}
+              {communeZone(lodging.city) ? null : <span className="block text-xs font-semibold text-amber-900">{t("map.outside")}</span>}
               {lodging.distanceThermesKm != null
                 ? ` · ${t("lodging.distanceThermes", { km: lodging.distanceThermesKm })}`
                 : ""}

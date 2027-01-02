@@ -14,7 +14,7 @@ export function ChoosePasswordPage() {
   const [confirm, setConfirm] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [profile, setProfile] = React.useState<{ profileName: string; phone: string } | null>(null);
+  const [profile, setProfile] = React.useState<{ profileName: string; phone: string; residenceAddress?: string } | null>(null);
   const [loading, setLoading] = React.useState(Boolean(token));
 
   React.useEffect(() => {
@@ -23,7 +23,7 @@ export function ChoosePasswordPage() {
     api
       .setupPasswordDetails(token)
       .then((d) => {
-        if (live && d.confirmProfile) setProfile({ profileName: d.profileName ?? "", phone: d.phone ?? "" });
+        if (live && d.confirmProfile) setProfile({ profileName: d.profileName ?? "", phone: d.phone ?? "", ...(d.residenceAddress ? { residenceAddress: d.residenceAddress } : {}) });
       })
       .catch((err: unknown) => {
         const code = err && typeof err === "object" && "error" in err ? String((err as { error: unknown }).error) : "";
@@ -87,6 +87,12 @@ export function ChoosePasswordPage() {
                 <label htmlFor="setup-phone" className="sdg-label">{t("password.phone")}</label>
                 <input id="setup-phone" className="sdg-input" type="tel" maxLength={40} autoComplete="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
               </div>
+              {profile.residenceAddress !== undefined ? (
+                <div>
+                  <label htmlFor="setup-address" className="sdg-label">{t("password.address")}</label>
+                  <input id="setup-address" className="sdg-input" maxLength={300} autoComplete="street-address" value={profile.residenceAddress} onChange={(e) => setProfile({ ...profile, residenceAddress: e.target.value })} />
+                </div>
+              ) : null}
             </>
           ) : null}
           <div>

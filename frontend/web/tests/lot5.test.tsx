@@ -34,7 +34,7 @@ describe("lot5b pagination côté client", () => {
     expect(await api.adminPublishedReviews(2)).toHaveLength(103);
     expect((await api.adminDirectory()).users).toHaveLength(100);
     expect((await api.adminDirectory(2)).users).toHaveLength(103);
-    expect(await api.adminAllBookings()).toHaveLength(103);
+    expect(await api.adminSearchBookings({ started: true }, 2)).toHaveLength(103);
   });
 
   it("chat : les messages précédents se chargent à la demande", async () => {

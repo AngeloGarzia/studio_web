@@ -49,7 +49,7 @@ export function isPublicAddress(ip: string): boolean {
   return false;
 }
 
-export async function readBounded(stream: AsyncIterable<Buffer | string>, max = ICAL_MAX_BYTES): Promise<string> {
+export async function readBounded(stream: AsyncIterable<Buffer | string>, max = ICAL_MAX_BYTES, expected?: number): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of stream) {
@@ -58,6 +58,7 @@ export async function readBounded(stream: AsyncIterable<Buffer | string>, max = 
     if (size > max) throw new IcalError("ICAL_TOO_LARGE");
     chunks.push(buf);
   }
+  if (expected !== undefined && size !== expected) throw new IcalError("ICAL_TRUNCATED");
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -99,7 +100,8 @@ export async function fetchIcal(raw: string, opts: { lookup?: Lookup; timeoutMs?
             reject(new IcalError("ICAL_HTTP"));
             return;
           }
-          readBounded(res).then(resolve, (e: unknown) => {
+          const length = Number(res.headers?.["content-length"]);
+          readBounded(res, ICAL_MAX_BYTES, Number.isFinite(length) ? length : undefined).then(resolve, (e: unknown) => {
             res.destroy();
             reject(e);
           });

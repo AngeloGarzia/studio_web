@@ -1,5 +1,5 @@
 import { IcalPanel } from "../../components/IcalPanel";
-import { LoadMore, usePages } from "../../components/LoadMore";
+import { LoadMore, useDebounced, usePages } from "../../components/LoadMore";
 import { PAGE_SIZE } from "../../lib/api";
 import React from "react";
 import { handleDayKey } from "../../lib/calendarKeys";
@@ -513,6 +513,35 @@ export function AdminCalendarPage() {
   const pager = usePages();
   const { pages } = pager;
   const [listed, setListed] = React.useState(0);
+  const [listedIds, setListedIds] = React.useState<Set<string>>(new Set());
+  const searchPager = usePages();
+  const searchPages = searchPager.pages;
+  const searched = useDebounced(bookingSearch.trim());
+  const status = bookingStatusFilter === "ALL" ? "" : bookingStatusFilter;
+  const searchKey = searched || status ? `${status}|${searched}` : "";
+  const [found, setFound] = React.useState<{ key: string; ids: Set<string> } | null>(null);
+  const [searchFailed, setSearchFailed] = React.useState(false);
+  const latestSearch = React.useRef("");
+  const runSearch = React.useCallback(async () => {
+    if (latestSearch.current !== searchKey) searchPages.current = 1;
+    latestSearch.current = searchKey;
+    setSearchFailed(false);
+    if (!searchKey) {
+      setFound(null);
+      return;
+    }
+    const rows = await api.adminSearchBookings({ q: searched, status }, searchPages.current);
+    if (latestSearch.current !== searchKey) return;
+    const fresh = rows.map((row) => ({ ...row, status: effectiveStatus(row), rawStatus: row.status }));
+    const ids = new Set(fresh.map((row) => row.id));
+    // Les résultats rejoignent la liste commune pour que la fiche détail les retrouve.
+    setBookings((prev) => [...prev.filter((row) => !ids.has(row.id)), ...fresh]);
+    setFound({ key: searchKey, ids });
+  }, [searchKey, searched, status, searchPages]);
+  const [reloads, setReloads] = React.useState(0);
+  React.useEffect(() => {
+    void runSearch().catch(() => setSearchFailed(true));
+  }, [runSearch, reloads]);
   const reload = React.useCallback(async () => {
     const [c, b] = await Promise.all([
       visibleRange ? api.adminCalendar(visibleRange.from, visibleRange.to) : api.adminCalendar(),
@@ -527,7 +556,9 @@ export function AdminCalendarPage() {
       all = [...b, ...inRange.filter((row) => !known.has(row.id))];
     }
     setCal(c);
+    setListedIds(new Set(all.map((row) => row.id)));
     setBookings(all.map((row) => ({ ...row, status: effectiveStatus(row), rawStatus: row.status })));
+    setReloads((n) => n + 1);
   }, [visibleRange, pages]);
 
   React.useEffect(() => {
@@ -1226,11 +1257,12 @@ export function AdminCalendarPage() {
       ];
       return parts.filter(Boolean).join(" ").toLowerCase();
     };
-    let rows = [...(bookings ?? [])];
+    const server = found && found.key === searchKey && q === searched.toLowerCase() ? found.ids : null;
+    let rows = (bookings ?? []).filter((b) => (server ? server.has(b.id) : listedIds.has(b.id)));
     if (bookingStatusFilter !== "ALL") {
       rows = rows.filter((b) => b.status === bookingStatusFilter);
     }
-    if (q) {
+    if (q && !server) {
       rows = rows.filter((b) => haystack(b).includes(q));
     }
     const rank = (s: string) => (s === "PENDING" ? 0 : s === "CONFIRMED" ? 1 : 2);
@@ -1242,7 +1274,7 @@ export function AdminCalendarPage() {
       return new Date(b.startDate).getTime() - new Date(a.startDate).getTime();
     });
     return rows;
-  }, [bookingSearch, bookingStatusFilter, bookings]);
+  }, [bookingSearch, bookingStatusFilter, bookings, found, searchKey, searched, listedIds]);
 
   return (
     <div className="sdg-container py-10">
@@ -1315,6 +1347,7 @@ export function AdminCalendarPage() {
                       <input
                         type="checkbox"
                         className="h-4 w-4 accent-water-600"
+                        aria-label={`Règle active : ${r.label || new Date(r.validFrom).toLocaleDateString("fr-FR")}`}
                         checked={Boolean(r.active)}
                         onChange={(e) => void patchStayPromoActive(r.id, e.target.checked)}
                       />
@@ -1723,7 +1756,7 @@ export function AdminCalendarPage() {
                 <div className="text-sm font-extrabold tracking-tight text-slate-900">Demandes / réservations</div>
                 <div className="mt-0.5 text-xs text-slate-600">
                   {filteredBookings.length} résultat{filteredBookings.length > 1 ? "s" : ""}
-                  {filteredBookings.length !== bookings.length ? ` sur ${bookings.length}` : ""}
+                  
                 </div>
                 {addNotice ? <div className="mt-1 text-xs font-semibold text-emerald-800">{addNotice}</div> : null}
               </div>
@@ -1918,7 +1951,12 @@ export function AdminCalendarPage() {
           </table>
         </div>
       </div>
-      <LoadMore pager={pager} counts={[listed]} reload={reload} />
+      {searchFailed ? <p role="alert" className="mt-3 text-sm font-semibold text-rose-700">La recherche dans tout l’historique a échoué. Seules les réservations déjà chargées sont filtrées.</p> : null}
+      {found && found.key === searchKey ? (
+        <LoadMore pager={searchPager} counts={[found.ids.size]} reload={runSearch} />
+      ) : (
+        <LoadMore pager={pager} counts={[listed]} reload={reload} />
+      )}
 
       {proposal ? (
         <div

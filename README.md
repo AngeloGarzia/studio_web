@@ -24,6 +24,13 @@ TRUST_PROXY=0
 
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/studio_grenadiers?schema=public
 JWT_SECRET=change_me
+# Clé des e-mails en file et des URL iCal (32 caractères minimum). À défaut, dérivée de JWT_SECRET.
+# À fixer avant le premier déploiement : la changer rend ces données illisibles.
+# DATA_ENCRYPTION_KEY=
+
+# Abonnement annuel (T7). Sans ces deux valeurs, les relances d’impayé restent suspendues.
+# SUBSCRIPTION_AMOUNT_CENTS=
+# SUBSCRIPTION_PAYMENT_METHOD=
 
 ADMIN_EMAIL=admin@local.dev
 ADMIN_PASSWORD=ChangeMe123!
@@ -78,4 +85,13 @@ Web: `http://localhost:5173`
 Le build injecte une Content-Security-Policy. `VITE_STORAGE_ORIGIN` (optionnel, ex. `https://<compte>.r2.cloudflarestorage.com`) restreint les dépôts directs à ce stockage. Ajouter aussi dans Render → Headers : `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
 
 En local, ne pas définir `VITE_API_URL` : le proxy Vite vers le port 4000 reste utilisé.
+
+## Synchronisation iCal (P3)
+
+- **Export** : réservations confirmées et blocages manuels, sous le seul libellé « Indisponible ». Les blocages manuels sont exportés parce qu’une période fermée sur balaruc.fr (travaux, usage personnel) ne doit pas rester vendable ailleurs. Leur motif n’est jamais exporté. Les blocs importés ne sont pas réexportés, pour éviter les boucles entre plateformes : Airbnb et Booking doivent rester reliés directement entre eux.
+- **Fraîcheur (P2)** : chaque synchronisation réussie vaut mise à jour du calendrier.
+- **Écho** : un événement générique qui couvre entièrement une plage locale est traité comme un écho ; seules les nuits en trop sont importées. Pour Booking, qui emploie le même libellé pour ses propres réservations, cette règle ne s’applique qu’avec un export actif. Une vraie double réservation Booking couvrant exactement un séjour local peut alors passer inaperçue.
+- **Garde-fou** : un flux illisible ou tronqué ne change rien. Si tous les blocs à venir disparaissent, ou au moins trois et plus de la moitié, la synchronisation est suspendue jusqu’à confirmation. Dans les deux cas, propriétaires et admin reçoivent une alerte.
+- **Dates** : les instants UTC ou avec `TZID` sont ramenés au jour de Paris. Un événement couvre au plus 366 jours à venir. Les `RRULE` simples sont développées (400 occurrences au plus) ; pour les autres, seule la première occurrence est importée avec un avertissement.
+- **URL d’import** : chiffrée en AES-256-GCM. Elle contient un jeton secret et le serveur doit pouvoir la relire, ce qui exclut un simple hachage. Le chiffrement protège contre une fuite de la base ou d’une sauvegarde. Les doublons sont détectés par empreinte HMAC. L’API ne renvoie jamais l’URL.
 

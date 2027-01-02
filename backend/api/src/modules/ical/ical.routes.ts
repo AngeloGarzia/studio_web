@@ -6,6 +6,7 @@ import { currentEstablishmentId } from "../../shared/establishmentContext.js";
 import { asyncHandler, routeParam } from "../../shared/http.js";
 import type { IcalService } from "./ical.service.js";
 
+const SyncBody = z.object({ acceptRelease: z.boolean().optional() });
 const FeedBody = z.object({ url: z.string().trim().min(1).max(2000) });
 
 function ownerOnly(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -21,7 +22,7 @@ export function createIcalRouter(service: IcalService): Router {
   r.post("/admin/ical/feeds", ...guard, write, asyncHandler(async (req, res) =>
     res.status(201).json(await service.addFeed(currentEstablishmentId(), FeedBody.parse(req.body).url))));
   r.post("/admin/ical/feeds/:id/sync", ...guard, write, asyncHandler(async (req, res) =>
-    res.json(await service.sync(currentEstablishmentId(), routeParam(req, "id")))));
+    res.json(await service.sync(currentEstablishmentId(), routeParam(req, "id"), SyncBody.parse(req.body ?? {}).acceptRelease))));
   r.delete("/admin/ical/feeds/:id", ...guard, asyncHandler(async (req, res) =>
     res.json(await service.removeFeed(currentEstablishmentId(), routeParam(req, "id")))));
   r.post("/admin/ical/export", ...guard, write, asyncHandler(async (_req, res) => res.json(await service.createExport(currentEstablishmentId()))));

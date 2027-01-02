@@ -1,3 +1,4 @@
+import { assertNotEmptied, guardsEmptyFields } from "../../shared/listingFields.js";
 import { geocodeAddress } from "../../infra/geocode.js";
 import { DEFAULT_PUBLIC_SETTINGS, type UpdateSettingsBody } from "./settings.dto.js";
 import type { SettingsRepository } from "./settings.repository.js";
@@ -79,6 +80,14 @@ export class SettingsService {
     set("maintenanceMode", body.maintenanceMode);
 
     const existing = await this.settings.findFirst();
+    if (existing && (body.checkInTime !== undefined || body.checkOutTime !== undefined)) {
+      const { prisma } = await import("../../infra/db.js");
+      const { currentEstablishmentId } = await import("../../shared/establishmentContext.js");
+      const lodging = await prisma.establishment.findUnique({ where: { id: currentEstablishmentId() } });
+      if (lodging && guardsEmptyFields(lodging)) {
+        assertNotEmptied({ ...lodging, checkInTime: existing.checkInTime, checkOutTime: existing.checkOutTime }, { checkInTime: body.checkInTime, checkOutTime: body.checkOutTime }, body.acceptEmpty);
+      }
+    }
     const nextAddress = body.address !== undefined ? body.address : (existing?.address ?? null);
     const nextCity = body.city !== undefined ? body.city : (existing?.city ?? null);
     const addressChanged = body.address !== undefined && body.address !== (existing?.address ?? null);

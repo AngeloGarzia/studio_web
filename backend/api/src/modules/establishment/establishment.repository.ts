@@ -1,7 +1,7 @@
 import { CLEARED_UNPAID, initialSubscriptionStatus, subscriptionYear } from "../../shared/subscription.js";
 import { lockLodging } from "../../shared/lodgingLock.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { Page } from "../../shared/pagination.js";
+import { contains, type Page } from "../../shared/pagination.js";
 import { AppError } from "../../shared/http.js";
 import { allocateEstablishmentSlug } from "../../shared/establishmentSlug.js";
 import { buildMediaFolder } from "../../shared/mediaFolder.js";
@@ -186,7 +186,7 @@ export class PrismaEstablishmentRepository {
     // Toute transition manuelle annule le rétablissement automatique après vérification.
     return this.prisma.establishment.update({
       where: { id: establishmentId },
-      data: data.publicationStatus ? { ...data, identityRestoreStatus: null, ...CLEARED_UNPAID } : data
+      data: data.publicationStatus ? { ...data, identityRestoreStatus: null, restoreVisible: null, ...CLEARED_UNPAID } : data
     });
   }
 
@@ -270,7 +270,7 @@ export class PrismaEstablishmentRepository {
 
   findReplacement(establishmentId: string) {
     return this.prisma.establishment.findFirst({
-      where: { id: { not: establishmentId } },
+      where: { id: { not: establishmentId }, archivedAt: null },
       orderBy: { createdAt: "asc" },
       select: { id: true }
     });
@@ -310,6 +310,7 @@ export class PrismaEstablishmentRepository {
     return this.prisma.$transaction(async (tx) => {
       await lockLodging(tx, establishmentId);
       if ((await this.countTraces(establishmentId, tx)) > 0) throw new AppError("ARCHIVE_REQUIRED", 409);
+      if (!(await tx.establishment.findFirst({ where: { id: replacementId, archivedAt: null }, select: { id: true } }))) throw new AppError("LAST_ESTABLISHMENT", 409);
       if (wasDefault) {
         await tx.establishment.update({ where: { id: replacementId }, data: { isDefault: true } });
       }
@@ -641,14 +642,28 @@ export class PrismaEstablishmentRepository {
     return rows.map((row) => row.id);
   }
 
-  async listDirectory(establishmentIds: string[] | undefined, page: Page, masked = false) {
+  async listDirectory(establishmentIds: string[] | undefined, page: Page, masked = false, terms: string[] = []) {
     const account = { select: { id: true, email: true, profileName: true, phone: true, role: true } };
     const scoped = Boolean(establishmentIds);
     const ids = establishmentIds ?? [];
     const maskedIds = masked ? await this.managerVisibleUserIds(ids, page) : null;
+    const inScope = scoped ? { establishmentId: { in: ids } } : {};
+    const person = (c: ReturnType<typeof contains>) => [{ firstName: c }, { lastName: c }];
+    const contact = (c: ReturnType<typeof contains>) => [{ email: c }, { phone: c }, { user: { is: { OR: [{ email: c }, { profileName: c }] } } }];
+    const ownerTerms: Prisma.OwnerWhereInput[] = terms.map(contains).map((c) => ({
+      OR: [
+        ...person(c),
+        { companyName: c },
+        { establishments: { some: { ...inScope, establishment: { name: c } } } },
+        ...(masked ? [] : [...contact(c), { address: c }])
+      ]
+    }));
+    const tenantTerms: Prisma.MonthlyTenantWhereInput[] = terms.map(contains).map((c) => ({
+      OR: [...person(c), ...contact(c), { name: c }, { formerAddress: c }, { visaNumber: c }, { nationality: c }, { establishment: { name: c } }]
+    }));
     return Promise.all([
       this.prisma.owner.findMany({
-        where: scoped ? { establishments: { some: { establishmentId: { in: ids } } } } : undefined,
+        where: { ...(scoped ? { establishments: { some: inScope } } : {}), AND: ownerTerms },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
         ...page,
         include: {
@@ -661,7 +676,7 @@ export class PrismaEstablishmentRepository {
         }
       }),
       this.prisma.monthlyTenant.findMany({
-        where: masked ? { id: { in: [] } } : scoped ? { establishmentId: { in: ids } } : undefined,
+        where: masked ? { id: { in: [] } } : { ...inScope, AND: tenantTerms },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
         ...page,
         include: {

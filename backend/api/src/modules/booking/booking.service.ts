@@ -1,14 +1,15 @@
-import type { DateRange } from "../../shared/pagination.js";
+import type { BookingFilter, DateRange } from "../../shared/pagination.js";
 import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
 import { checkImage } from "../../shared/imageCheck.js";
 import { consumeEmailCode, issueEmailCode } from "../../shared/emailProof.js";
+import { issueSetupLink } from "../../shared/accountLinks.js";
 import { logMailFailure } from "../mail/mailOutbox.js";
 import type { ChatEmitter } from "../../infra/socket.js";
 import { AppError } from "../../shared/http.js";
 import { hashRandomGuestPassword, hashSetupToken, makeSetupToken, normalizeEmail } from "../../shared/password.js";
 import { ancillarySnapshotFromFees, type AncillaryFeeService } from "../ancillaryFee/ancillaryFee.service.js";
 import { signaturesForManager } from "../mail/quittancePdf.js";
-import { quittanceOwnerCopies, type MailService } from "../mail/mail.service.js";
+import { alertUnreachableOwners, quittanceOwnerCopies, type MailService } from "../mail/mail.service.js";
 import type { PricingService } from "../pricing/pricing.service.js";
 import type { AdminCreateBookingBody, AdminUpdateBookingBody, CreateBookingBody, ProposeBookingBody, PublicBookingRequestBody, SendQuittanceBody, SetBookingStatusBody } from "./booking.dto.js";
 import type { BookingRepository } from "./booking.repository.js";
@@ -24,9 +25,19 @@ import type { ExpectedProposal, PriceProposalBody, PriceProposalDecision } from 
 import { parseUiLocale } from "../../shared/uiLocale.js";
 import { mailCopy } from "../mail/mailCopy.js";
 
-function assertExpected(expected: ExpectedProposal, priceCents: number | null, start: Date | null, end: Date | null) {
-  if (!expected) throw new AppError("EXPECTED_REQUIRED", 400);
-  if (expected.priceCents !== priceCents || !start || !end || expected.startDate !== utcYmd(start) || expected.endDate !== utcYmd(end)) {
+type Terms = { depositCents: number | null; ancillaryTotalCents: number };
+
+/** Caution applicable : celle acceptée ou figée, sinon celle de la fiche. */
+function depositOf(b: { agreedTermsFrozenAt: Date | null; agreedDepositCents: number | null; priceProposalStatus: string }, live: number | null) {
+  return b.agreedTermsFrozenAt || b.priceProposalStatus === "ACCEPTED" ? b.agreedDepositCents : live;
+}
+
+function assertExpected(expected: ExpectedProposal, priceCents: number | null, start: Date | null, end: Date | null, terms: Terms) {
+  if (!expected || expected.depositCents === undefined || expected.ancillaryTotalCents === undefined) throw new AppError("EXPECTED_REQUIRED", 400);
+  if (
+    expected.priceCents !== priceCents || !start || !end || expected.startDate !== utcYmd(start) || expected.endDate !== utcYmd(end) ||
+    expected.depositCents !== terms.depositCents || expected.ancillaryTotalCents !== terms.ancillaryTotalCents
+  ) {
     throw new AppError("PROPOSAL_CHANGED", 409);
   }
 }
@@ -153,19 +164,19 @@ export class BookingService {
     if (user?.blockedAt) throw new AppError("ACCOUNT_BLOCKED", 403);
   }
 
-  private async notifyLodgingOwners(establishmentId: string, subject: string, text: string) {
+  private async notifyLodgingOwners(establishmentId: string, subject: string, text: string, event: string) {
     const owners = await prisma.establishmentOwner.findMany({
       where: { establishmentId },
       include: { owner: true }
     });
     for (const link of owners) {
-      const email = link.owner.email?.trim();
-      if (!email) continue;
+      const email = link.owner.email?.trim() ?? "";
       this.mail.notifyNotice({
         to: email,
         name: `${link.owner.firstName} ${link.owner.lastName}`.trim(),
         subject,
-        text
+        text,
+        event: `${event}:${link.ownerId}`
       });
     }
   }
@@ -185,7 +196,7 @@ export class BookingService {
     if (row?.user?.email) {
       const locale = parseUiLocale(row.guestLocale === "en" || row.user.preferredLocale === "en" ? "en" : "fr");
       const copy = mailCopy(locale);
-      this.mail.notifyNotice({ to: row.user.email, name: row.user.profileName, subject: copy.expiredSubject, text: copy.expiredText, locale });
+      this.mail.notifyNotice({ to: row.user.email, name: row.user.profileName, subject: copy.expiredSubject, text: copy.expiredText, locale, event: `expired:${id}` });
     }
     return true;
   }
@@ -225,8 +236,8 @@ export class BookingService {
       where: { id: bookingId },
       data: {
         agreedPriceCents: cents,
-        agreedDepositCents: detail.establishment.depositCents,
-        agreedDepositReturnDays: detail.establishment.depositReturnDays,
+        agreedDepositCents: depositOf(detail, detail.establishment.depositCents),
+        agreedDepositReturnDays: detail.priceProposalStatus === "ACCEPTED" ? detail.agreedDepositReturnDays : detail.establishment.depositReturnDays,
         agreedCancellationPolicy: detail.establishment.cancellationPolicy,
         agreedCheckInTime: detail.establishment.settings?.checkInTime ?? null,
         agreedCheckOutTime: detail.establishment.settings?.checkOutTime ?? null,
@@ -272,23 +283,17 @@ export class BookingService {
     if (detail.user?.id) {
       const user = await prisma.user.findUnique({ where: { id: detail.user.id } });
       if (user?.isGuest) {
-        const setup = makeSetupToken();
-        await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            passwordSetupTokenHash: setup.hash,
-            passwordSetupExpires: new Date(Date.now() + 72 * 60 * 60 * 1000)
-          }
-        });
+        const token = await issueSetupLink(user.id, 72 * 60 * 60 * 1000, { extend: true });
         const locale = parseUiLocale(user.preferredLocale);
         const copy = mailCopy(locale);
-        const url = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${setup.token}`;
+        const url = `${getPrimaryAppOrigin()}/choisir-mot-de-passe?token=${token}`;
         this.mail.notifyNotice({
           to: user.email,
           name: user.profileName,
           subject: copy.confirmedSubject,
           text: copy.confirmedText(url),
-          locale
+          locale,
+          event: `confirmed:${bookingId}`
         });
       }
     }
@@ -319,10 +324,11 @@ export class BookingService {
       }
       return { ok: true as const, verificationRequired: true as const };
     }
-    await consumeEmailCode(emailClean, body.verificationCode);
+    const release = await consumeEmailCode(emailClean, body.verificationCode);
 
     // Ne jamais rattacher une demande anonyme à un compte réel (anti-takeover).
     // Match email uniquement ; pas de match téléphone → compte existant.
+    const reserved = await (async () => {
     const existingByEmail = await this.bookings.findUserByEmailInsensitive(emailClean);
     let client = existingByEmail;
 
@@ -341,6 +347,12 @@ export class BookingService {
         preferredLocale: locale
       });
     } else {
+      await this.assertNotBlocked(client.id);
+      // Compte ouvert par une inscription anonyme : les coordonnées prouvées le complètent.
+      await prisma.user.updateMany({
+        where: { id: client.id, selfRegistered: true, isGuest: true },
+        data: { profileName: body.name.trim(), phone: phoneClean, selfRegistered: false }
+      });
       await this.bookings.updateUser(client.id, { preferredLocale: locale });
     }
     await this.assertNotBlocked(client.id);
@@ -365,6 +377,12 @@ export class BookingService {
         guestLocale: locale
       });
     });
+    return { client, booking, feeRows, ancillaryTotalCents };
+    })().catch(async (e) => {
+      await release().catch(() => {});
+      throw e;
+    });
+    const { client, booking, feeRows, ancillaryTotalCents } = reserved;
 
     const conv = await this.bookings.findOrCreateConversation(client.id);
     const bodyText = await this.buildBookingReservationChatBody({
@@ -408,7 +426,8 @@ export class BookingService {
     await this.notifyLodgingOwners(
       currentEstablishmentId(),
       "Nouvelle demande de réservation",
-      `Une demande de réservation a été envoyée pour votre logement. Vous avez 24 heures pour y répondre.`
+      `Une demande de réservation a été envoyée pour votre logement. Vous avez 24 heures pour y répondre.`,
+      `booking-created:${booking.id}`
     );
 
     return { ok: true as const, bookingId: booking.id, conversationId: conv.id };
@@ -499,7 +518,8 @@ export class BookingService {
         await this.notifyLodgingOwners(
           currentEstablishmentId(),
           "Nouvelle demande de réservation",
-          `Une demande de réservation a été envoyée pour votre logement. Vous avez 24 heures pour y répondre.`
+          `Une demande de réservation a été envoyée pour votre logement. Vous avez 24 heures pour y répondre.`,
+          `booking-created:${booking.id}`
         );
       }
     }
@@ -686,7 +706,8 @@ export class BookingService {
             `pour ${((body.extensionPriceCents ?? 0) / 100).toFixed(2)} €. ` +
             `Vous pouvez accepter ou refuser ici : ${url} ` +
             `Sans votre acceptation, vos dates et le prix convenu restent inchangés.`,
-          locale: parseUiLocale(existing.guestLocale)
+          locale: parseUiLocale(existing.guestLocale),
+          event: `extension:${token.hash}`
         });
       }
       return { ok: true as const, extensionProposalStatus: "PENDING" as const };
@@ -725,7 +746,7 @@ export class BookingService {
       return { user: await this.requireClient(body.clientId), created: false as const };
     }
     const existing = await this.bookings.findUserByEmailInsensitive(normalizeEmail(body.client!.email));
-    if (existing) {
+    if (existing && !existing.selfRegistered) {
       if (!scoped.some((c) => c.id === existing.id)) throw new AppError("CLIENT_UNAVAILABLE", 409, "Impossible d’enregistrer ce client. Contactez l’administrateur.");
       return { user: existing, created: false as const };
     }
@@ -770,6 +791,14 @@ export class BookingService {
     const lastName = input.lastName.trim();
     const profileName = [firstName, lastName].filter(Boolean).join(" ");
     const existing = await this.bookings.findUserByEmailInsensitive(email);
+    if (existing?.selfRegistered && existing.isGuest && !existing.blockedAt) {
+      const taken = await prisma.user.updateMany({
+        where: { id: existing.id, selfRegistered: true, isGuest: true },
+        data: { profileName, firstName, lastName, phone: input.phone.trim(), residenceAddress: input.residenceAddress, selfRegistered: false }
+      });
+      if (taken.count === 0) throw new AppError("CLIENT_UNAVAILABLE", 409, "Impossible d’enregistrer ce client. Contactez l’administrateur.");
+      return { user: await this.requireClient(existing.id), created: true as const };
+    }
     if (existing) {
       if (existing.role !== "CLIENT") throw new AppError("EMAIL_TAKEN", 409);
       const data: Record<string, unknown> = {};
@@ -799,11 +828,13 @@ export class BookingService {
 
   async listMine(userId: string, page: Page = DEFAULT_PAGE) {
     const rows = await this.bookings.findByUser(userId, page);
-    return rows.map(({ establishment, ...row }) => ({ ...row, lodgingName: establishment.name }));
+    return rows.map(({ establishment, ...row }) => ({ ...row, lodgingName: establishment.name, depositCents: depositOf(row, establishment.depositCents) }));
   }
 
-  async adminList(role: AppRole, page: Page = DEFAULT_PAGE, range?: DateRange) {
-    const rows = await this.bookings.findAllWithUser(page, range);
+  async adminList(role: AppRole, page: Page = DEFAULT_PAGE, range?: DateRange, filter: BookingFilter = { terms: [] }) {
+    // La recherche ne doit pas révéler l’identité d’un locataire masqué au gestionnaire.
+    const hidden = role === "MANAGER" && filter.terms.length ? await this.monthlyTenantKeys() : undefined;
+    const rows = await this.bookings.findAllWithUser(page, range, filter, hidden);
     if (role !== "MANAGER") return rows;
     return this.redactMonthlyTenantsFromBookings(rows);
   }
@@ -818,7 +849,8 @@ export class BookingService {
           to: existing.user.email,
           name: existing.user.profileName,
           subject: "Votre demande de réservation a été refusée",
-          text: "Le logement a refusé votre demande de réservation. Elle n’est plus en attente."
+          text: "Le logement a refusé votre demande de réservation. Elle n’est plus en attente.",
+          event: `refused:${id}`
         });
       }
       throw new AppError(
@@ -922,6 +954,7 @@ export class BookingService {
       email,
       ""
     );
+    alertUnreachableOwners("booking-notice", owners.map((link) => link.owner), "Copie du récapitulatif de réservation");
     try {
       await this.mail.sendBookingEmailToGuest({
         bookingId: detail.id,
@@ -1021,22 +1054,31 @@ export class BookingService {
         name: detail.user?.profileName,
         subject: copy.priceSubject,
         text: copy.priceText((body.proposedPriceCents / 100).toFixed(2), body.message.trim(), url),
-        locale
+        locale,
+        event: `price:${token.hash}`
       });
     }
     return { ok: true as const };
   }
 
   private async applyPriceDecision(id: string, accept: boolean, expected?: ExpectedProposal) {
-    const detail = await prisma.booking.findUnique({ where: { id } });
+    const detail = await prisma.booking.findUnique({ where: { id }, include: { establishment: { select: { depositCents: true, depositReturnDays: true } } } });
     if (!detail) throw new AppError("NOT_FOUND", 404);
     if (await this.expireIfDeadlinePassed(id, detail)) throw new AppError("BOOKING_EXPIRED", 409);
     this.assertOpenRequest(detail);
     if (detail.priceProposalStatus !== "PENDING") throw new AppError("NO_PRICE_PROPOSAL", 409);
-    assertExpected(expected, detail.proposedPriceCents, detail.startDate, detail.endDate);
+    const { depositCents, depositReturnDays } = detail.establishment;
+    assertExpected(expected, detail.proposedPriceCents, detail.startDate, detail.endDate, { depositCents, ancillaryTotalCents: detail.ancillaryTotalCents });
     const done = await prisma.booking.updateMany({
-      where: { id, status: "PENDING", priceProposalStatus: "PENDING", proposedPriceCents: detail.proposedPriceCents, startDate: detail.startDate, endDate: detail.endDate },
-      data: { priceProposalStatus: accept ? "ACCEPTED" : "REFUSED", priceDecisionTokenHash: null }
+      where: {
+        id, status: "PENDING", priceProposalStatus: "PENDING", proposedPriceCents: detail.proposedPriceCents, startDate: detail.startDate, endDate: detail.endDate,
+        ancillaryTotalCents: detail.ancillaryTotalCents, establishment: { depositCents, depositReturnDays }
+      },
+      data: {
+        priceProposalStatus: accept ? "ACCEPTED" : "REFUSED",
+        priceDecisionTokenHash: null,
+        ...(accept ? { agreedDepositCents: depositCents, agreedDepositReturnDays: depositReturnDays } : {})
+      }
     });
     if (!done.count) throw new AppError("PROPOSAL_CHANGED", 409);
     return { ok: true as const, priceProposalStatus: accept ? ("ACCEPTED" as const) : ("REFUSED" as const) };
@@ -1056,7 +1098,8 @@ export class BookingService {
   }
 
   private async applyExtensionDecision(id: string, accept: boolean, expected?: ExpectedProposal) {
-    const detail = await prisma.booking.findUnique({ where: { id } });
+    const withDeposit = { establishment: { select: { depositCents: true } } };
+    const detail = await prisma.booking.findUnique({ where: { id }, include: withDeposit });
     if (!detail) throw new AppError("NOT_FOUND", 404);
     if (detail.status !== "CONFIRMED" || detail.extensionStatus !== "PENDING") {
       throw new AppError("NO_EXTENSION_PROPOSAL", 409);
@@ -1068,7 +1111,8 @@ export class BookingService {
       });
       throw new AppError("EXTENSION_EXPIRED", 409);
     }
-    assertExpected(expected, detail.extensionPriceCents, detail.extensionStartDate, detail.extensionEndDate);
+    const terms = (b: typeof detail) => ({ depositCents: depositOf(b, b.establishment.depositCents), ancillaryTotalCents: b.ancillaryTotalCents });
+    assertExpected(expected, detail.extensionPriceCents, detail.extensionStartDate, detail.extensionEndDate, terms(detail));
     if (!accept) {
       await prisma.booking.update({
         where: { id },
@@ -1088,9 +1132,9 @@ export class BookingService {
     await runWithEstablishment(detail.establishmentId, async () => {
       await this.bookings.withLodgingLock(async (bookings) => {
         await this.assertRangeAndAvailability(bookings, start, end, id);
-        const current = await prisma.booking.findUniqueOrThrow({ where: { id } });
+        const current = await prisma.booking.findUniqueOrThrow({ where: { id }, include: withDeposit });
         if (current.extensionStatus !== "PENDING") throw new AppError("NO_EXTENSION_PROPOSAL", 409);
-        assertExpected({ priceCents: detail.extensionPriceCents, startDate: utcYmd(start), endDate: utcYmd(end) }, current.extensionPriceCents, current.extensionStartDate ?? current.startDate, current.extensionEndDate ?? current.endDate);
+        assertExpected({ ...expected!, priceCents: detail.extensionPriceCents, startDate: utcYmd(start), endDate: utcYmd(end) }, current.extensionPriceCents, current.extensionStartDate ?? current.startDate, current.extensionEndDate ?? current.endDate, terms(current));
         await prisma.booking.update({
           where: { id },
           data: {
@@ -1136,7 +1180,8 @@ export class BookingService {
       lodgingName: b.establishment.name,
       startDate: utcYmd(b.startDate),
       endDate: utcYmd(b.endDate),
-      ancillaryTotalCents: b.ancillaryTotalCents
+      ancillaryTotalCents: b.ancillaryTotalCents,
+      depositCents: depositOf(b, b.establishment.depositCents)
     };
     if (kind === "price") {
       this.assertOpenRequest(b);
@@ -1145,7 +1190,6 @@ export class BookingService {
         ...common,
         proposedPriceCents: b.proposedPriceCents,
         initialPriceCents: await this.stayPriceOnLodging(b.establishmentId, b.startDate, b.endDate),
-        depositCents: b.establishment.depositCents,
         expiresAt: b.respondBy
       };
     }
@@ -1208,6 +1252,7 @@ export class BookingService {
       body.bailleurEmail
     );
 
+    alertUnreachableOwners("quittance", owners.map((link) => link.owner), "Copie de quittance");
     try {
       await this.mail.sendQuittance({
         to: email,

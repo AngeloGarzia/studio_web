@@ -166,7 +166,7 @@ describe("lot4.5 décisions éclairées", () => {
   it("T5 : une proposition remplacée entre lecture et acceptation est refusée", async () => {
     const { c, booking } = await offer();
     const agent = await loginCookieClient(c);
-    const expected = { priceCents: 25000, startDate: ymd(0), endDate: ymd(3) };
+    const expected = { depositCents: null, ancillaryTotalCents: 4000, priceCents: 25000, startDate: ymd(0), endDate: ymd(3) };
     await prisma.booking.update({ where: { id: booking.id }, data: { proposedPriceCents: 99000 } });
     const res = await agent.post(`/api/bookings/${booking.id}/price-decision`).send({ accept: true, expected });
     expect(res.body.error).toBe("PROPOSAL_CHANGED");
@@ -190,7 +190,7 @@ describe("lot4.5 décisions éclairées", () => {
     const other = await loginCookieClient(await createClient("autre@test.local"));
     expect((await other.get("/api/bookings/me")).body).toHaveLength(0);
     expect((await other.post(`/api/bookings/${booking.id}/extension-decision`).send({ accept: true })).status).toBe(404);
-    const stale = await agent.post(`/api/bookings/${booking.id}/extension-decision`).send({ accept: true, expected: { priceCents: 100, startDate: ymd(0), endDate: ymd(5) } });
+    const stale = await agent.post(`/api/bookings/${booking.id}/extension-decision`).send({ accept: true, expected: { depositCents: null, ancillaryTotalCents: 4000, priceCents: 100, startDate: ymd(0), endDate: ymd(5) } });
     expect(stale.body.error).toBe("PROPOSAL_CHANGED");
   });
 });

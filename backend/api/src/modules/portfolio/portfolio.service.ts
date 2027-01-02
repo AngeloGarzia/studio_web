@@ -1,8 +1,9 @@
 import { cleanupObject } from "../../shared/storageCleanup.js";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import type { ObjectStorage } from "../../infra/s3.js";
 import { AppError } from "../../shared/http.js";
-import { checkImage, safeSharp, sniffMediaType } from "../../shared/imageCheck.js";
+import { checkImage, safeSharp, sniffMediaType, stripImageMetadata } from "../../shared/imageCheck.js";
 import {
   ALLOWED_CONTENT_TYPES,
   PORTFOLIO_IMAGE_MAX_BYTES,
@@ -82,11 +83,42 @@ export class PortfolioService {
     const media = await this.media.findPublishedById(id);
     if (!media) throw new AppError("NOT_FOUND", 404);
     const key = variant === "thumb" && media.thumbS3Key ? media.thumbS3Key : media.s3Key;
+    let obj: Awaited<ReturnType<ObjectStorage["getObjectStream"]>>;
     try {
-      return await this.storage.getObjectStream(key);
+      obj = await this.storage.getObjectStream(key);
     } catch {
       throw new AppError("NOT_FOUND", 404);
     }
+    if (media.type !== "image" || media.metadataStripped || key !== media.s3Key) return obj;
+    // Photo antérieure au nettoyage : traitée une fois, à la première lecture.
+    let job = this.stripping.get(media.id);
+    if (job) (obj.Body as { destroy?: () => void } | undefined)?.destroy?.();
+    else {
+      job = this.stripLegacy(media.id, key, obj).finally(() => this.stripping.delete(media.id));
+      this.stripping.set(media.id, job);
+    }
+    const done = await job;
+    return { ContentType: done.type, Body: Readable.from([done.body]) };
+  }
+
+  private readonly stripping = new Map<string, Promise<{ body: Buffer; type: string | undefined }>>();
+
+  private async stripLegacy(id: string, key: string, obj: { ContentType?: string; Body?: unknown }) {
+    const raw = await streamToBuffer(obj.Body, PORTFOLIO_VIDEO_MAX_BYTES).catch(() => {
+      throw new AppError("NOT_FOUND", 404);
+    });
+    if (!sniffMediaType(raw)?.startsWith("image/")) return { body: raw, type: obj.ContentType };
+    const clean = await stripImageMetadata(raw).catch(() => {
+      console.error(`[media] métadonnées non retirées ${id}`);
+      throw new AppError("NOT_FOUND", 404);
+    });
+    try {
+      await this.storage.putObjectBuffer(key, clean.body, clean.type);
+      await this.media.markStripped(id);
+    } catch {
+      console.error(`[media] original nettoyé non enregistré ${id}`);
+    }
+    return clean;
   }
 
   async upload(body: UploadPortfolioBody) {
@@ -139,6 +171,7 @@ export class PortfolioService {
       type = real;
       if (media.type === "image") {
         await checkImage(buf);
+        buf = (await stripImageMetadata(buf)).body;
         thumb = await makeThumb(buf).catch(() => {
           throw new AppError("UNSUPPORTED_MEDIA_TYPE", 400);
         });
@@ -155,6 +188,7 @@ export class PortfolioService {
     const updated = await this.media.update(id, {
       s3Key: finalKey,
       uploadPending: false,
+      metadataStripped: media.type === "image",
       isPublished: media.publishOnConfirm,
       ...(thumb ? { thumbS3Key: thumbKey } : {})
     });

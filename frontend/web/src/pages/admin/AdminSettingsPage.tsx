@@ -1,6 +1,7 @@
 import React from "react";
 import { api, parseSocialLinks, readApiError, type AdminSettings, type SocialLink } from "../../lib/api";
 import { L2_COMMUNES } from "../../lib/communes";
+import { acknowledgingEmpty } from "../../components/AdminAction";
 
 type SettingsForm = {
   studioName: string;
@@ -72,6 +73,8 @@ function settingsMessage(e: unknown) {
   if (code === "VALIDATION_ERROR" && issues.some((issue) => Array.isArray(issue.path) && issue.path.includes("email"))) {
     return "L’e-mail n’est pas valide. Laissez le champ vide, ou indiquez une adresse complète.";
   }
+  if (code === "LISTING_FIELDS_EMPTY") return `${(e as { message?: string }).message ?? ""} Rien n’a été enregistré.`;
+  if (code === "FORBIDDEN") return "Vous n’avez pas les droits pour cette action.";
   if (code === "HAS_TENANTS") return "Retirez les locataires avant de passer cet établissement en meublé de tourisme.";
   if (code === "LAST_OWNER") return "Un établissement doit garder au moins un propriétaire.";
   if (code === "LAST_VERIFIED_OWNER") return "Un logement publié doit garder au moins un propriétaire dont l’identité est vérifiée.";
@@ -215,20 +218,20 @@ function AncillaryFeeRowEditor({ row, onDone }: { row: AncillaryFeeRow; onDone: 
     <div className="rounded-2xl border border-slate-200 bg-white/70 p-3 md:p-4">
       <div className="grid grid-cols-1 gap-2 md:grid-cols-12 md:items-end">
         <div className="md:col-span-5">
-          <label htmlFor="f-adminsettingspage-218" className="sdg-label">Libellé</label>
-          <input id="f-adminsettingspage-218" className="sdg-input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex. Ménage fin de séjour" />
+          <label htmlFor={`f-adminsettingspage-218-${row.id}`} className="sdg-label">Libellé</label>
+          <input id={`f-adminsettingspage-218-${row.id}`} className="sdg-input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex. Ménage fin de séjour" />
         </div>
         <div className="md:col-span-5">
-          <label htmlFor="f-adminsettingspage-222" className="sdg-label">Libellé anglais</label>
-          <input id="f-adminsettingspage-222" className="sdg-input" value={labelEn} onChange={(e) => setLabelEn(e.target.value)} placeholder="Ex. End-of-stay cleaning" />
+          <label htmlFor={`f-adminsettingspage-222-${row.id}`} className="sdg-label">Libellé anglais</label>
+          <input id={`f-adminsettingspage-222-${row.id}`} className="sdg-input" value={labelEn} onChange={(e) => setLabelEn(e.target.value)} placeholder="Ex. End-of-stay cleaning" />
         </div>
         <div className="md:col-span-2">
-          <label htmlFor="f-adminsettingspage-226" className="sdg-label">Montant (€)</label>
-          <input id="f-adminsettingspage-226" className="sdg-input" value={euros} onChange={(e) => setEuros(e.target.value)} inputMode="decimal" />
+          <label htmlFor={`f-adminsettingspage-226-${row.id}`} className="sdg-label">Montant (€)</label>
+          <input id={`f-adminsettingspage-226-${row.id}`} className="sdg-input" value={euros} onChange={(e) => setEuros(e.target.value)} inputMode="decimal" />
         </div>
         <div className="md:col-span-2">
-          <label htmlFor="f-adminsettingspage-230" className="sdg-label">Ordre</label>
-          <input id="f-adminsettingspage-230" className="sdg-input" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} inputMode="numeric" />
+          <label htmlFor={`f-adminsettingspage-230-${row.id}`} className="sdg-label">Ordre</label>
+          <input id={`f-adminsettingspage-230-${row.id}`} className="sdg-input" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} inputMode="numeric" />
         </div>
         <label className="flex items-center gap-2 md:col-span-1">
           <input type="checkbox" className="h-4 w-4 accent-water-600" checked={active} onChange={(e) => setActive(e.target.checked)} />
@@ -331,13 +334,13 @@ export function AdminSettingsPage() {
   };
 
   const changeRentalKind = async (next: RentalKind) => {
-    if (!activeEstablishment) return;
+    if (!activeEstablishment || loadState !== "ready") return;
     const previous = rentalKind;
     setRentalKind(next);
     setOwnerStatus(null);
     setOwnerBusy(true);
     try {
-      await api.adminUpdateEstablishment(activeEstablishment.id, { rentalKind: next });
+      await acknowledgingEmpty((acceptEmpty) => api.adminUpdateEstablishment(activeEstablishment!.id, { rentalKind: next, ...(acceptEmpty ? { acceptEmpty } : {}) }));
       setActiveEstablishment({ ...activeEstablishment, rentalKind: next });
     } catch (e: unknown) {
       setRentalKind(previous);
@@ -348,7 +351,7 @@ export function AdminSettingsPage() {
   };
 
   const attachOwner = async (ownerId: string) => {
-    if (!activeEstablishment) return;
+    if (!activeEstablishment || loadState !== "ready") return;
     setOwnerBusy(true);
     setOwnerStatus(null);
     try {
@@ -366,7 +369,7 @@ export function AdminSettingsPage() {
   };
 
   const createAndAttachOwner = async (payload: { firstName: string; lastName: string; email: string; phone: string }) => {
-    if (!activeEstablishment) return;
+    if (!activeEstablishment || loadState !== "ready") return;
     setOwnerBusy(true);
     try {
       const created = await api.adminCreateOwner(payload);
@@ -416,7 +419,8 @@ export function AdminSettingsPage() {
       return;
     }
     try {
-      await api.adminSaveSettings({
+      await acknowledgingEmpty((acceptEmpty) => api.adminSaveSettings({
+        ...(acceptEmpty ? { acceptEmpty } : {}),
         studioName: String(model.studioName ?? "").trim() || "Studio des Grenadiers",
         heroPoints: String(model.heroPoints ?? ""),
         heroPointsEn: String(model.heroPointsEn ?? ""),
@@ -434,7 +438,7 @@ export function AdminSettingsPage() {
         checkOutTime: String(model.checkOutTime ?? "").trim() || null,
         bookingAutoConfirm: Boolean(model.bookingAutoConfirm),
         maintenanceMode: Boolean(model.maintenanceMode)
-      });
+      }));
       const s = await api.adminGetSettings().catch(() => null);
       if (s) {
         setModel((prev) => formFromSettings(prev, s));
@@ -501,7 +505,7 @@ export function AdminSettingsPage() {
               id="settings-rental-kind"
               className="sdg-input md:max-w-md"
               value={rentalKind}
-              disabled={ownerBusy || !activeEstablishment}
+              disabled={ownerBusy || !activeEstablishment || loadState !== "ready"}
               onChange={(e) => void changeRentalKind(e.target.value as RentalKind)}
             >
               <option value="FURNISHED_TOURISM">Meublé de tourisme</option>
@@ -530,7 +534,7 @@ export function AdminSettingsPage() {
                 value={ownerPick}
                 onChange={(e) => setOwnerPick(e.target.value)}
                 aria-label="Propriétaire existant"
-                disabled={ownerBusy || !activeEstablishment}
+                disabled={ownerBusy || !activeEstablishment || loadState !== "ready"}
               >
                 <option value="">Choisir un propriétaire existant…</option>
                 {ownerCatalog
@@ -544,12 +548,12 @@ export function AdminSettingsPage() {
               <button
                 type="button"
                 className="sdg-btn-primary shrink-0"
-                disabled={ownerBusy || !ownerPick}
+                disabled={ownerBusy || !ownerPick || loadState !== "ready"}
                 onClick={() => void attachOwner(ownerPick)}
               >
                 Rattacher
               </button>
-              <button type="button" className="sdg-btn-soft shrink-0" disabled={ownerBusy || !activeEstablishment} onClick={() => setCreateOwnerOpen(true)}>
+              <button type="button" className="sdg-btn-soft shrink-0" disabled={ownerBusy || !activeEstablishment || loadState !== "ready"} onClick={() => setCreateOwnerOpen(true)}>
                 Créer un propriétaire
               </button>
             </div>
@@ -723,6 +727,7 @@ export function AdminSettingsPage() {
           créer ou modifier autant que nécessaire ; seules les lignes <span className="font-semibold">actives</span> sont facturées.
         </p>
 
+        <fieldset disabled={loadState !== "ready"} className="min-w-0 disabled:opacity-60">
         <div className="mt-4 space-y-3">
           {ancillaryFees.map((f) => (
             <AncillaryFeeRowEditor key={f.id} row={f} onDone={() => void reloadAncillaryFees()} />
@@ -798,6 +803,7 @@ export function AdminSettingsPage() {
             </div>
           </div>
         </div>
+        </fieldset>
         {ancillaryStatus ? <div className="mt-3 text-sm font-semibold text-water-900">{ancillaryStatus}</div> : null}
       </div>
       {createOwnerOpen ? (

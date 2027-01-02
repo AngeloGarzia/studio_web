@@ -1,7 +1,6 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { computeStayPricing } from "../modules/pricing/pricing.service.js";
 import { nightCount, parisTodayYmd, utcYmd } from "./parisDate.js";
-import { PUBLIC_SEASONAL_WHERE } from "./publicCatalog.js";
 
 const DAY = 86_400_000;
 type Night = { date: Date; priceCents: number; promoPercent: number | null; promoLabel: string | null; arrivalAllowed: boolean; departureAllowed: boolean };
@@ -50,19 +49,51 @@ function group<T extends { establishmentId: string }>(rows: T[]) {
 
 const nightSelect = { establishmentId: true, date: true, priceCents: true, promoPercent: true, promoLabel: true, arrivalAllowed: true, departureAllowed: true };
 
+/** Même calcul que honestFromPrice, fait en base : une seule ligne remonte par logement. */
 export async function fromPrices(db: PrismaClient, from: Date, onlyId?: string) {
-  const establishment = onlyId ? { id: onlyId } : PUBLIC_SEASONAL_WHERE;
-  const range = { establishmentId: true, startDate: true, endDate: true };
-  const [nights, bookings, blocks, settings] = await Promise.all([
-    db.dayConfig.findMany({ where: { establishment, date: { gte: from } }, select: nightSelect }),
-    db.booking.findMany({ where: { establishment, status: "CONFIRMED", endDate: { gt: from } }, select: range }),
-    db.calendarBlock.findMany({ where: { establishment, endDate: { gt: from } }, select: range }),
-    db.siteSettings.findMany({ where: { establishment }, select: { establishmentId: true, minNights: true } })
-  ]);
-  const busy = group([...bookings, ...blocks]);
-  const mins = new Map(settings.map((s) => [s.establishmentId, s.minNights]));
+  const scope = onlyId
+    ? Prisma.sql`e."id" = ${onlyId}`
+    : Prisma.sql`e."isVisible" AND e."archivedAt" IS NULL AND e."publicationStatus"::text IN ('PUBLISHED', 'PENDING_WITHDRAWAL') AND e."rentalKind"::text = 'FURNISHED_TOURISM'`;
+  const start = from.toISOString();
+  const rows = await db.$queryRaw<Array<{ id: string; week: number | null; night: number }>>`
+    WITH scope AS (
+      SELECT e."id", coalesce(s."minNights", 1) AS min_nights
+      FROM "Establishment" e LEFT JOIN "SiteSettings" s ON s."establishmentId" = e."id"
+      WHERE ${scope}
+    ),
+    busy AS (
+      SELECT b."establishmentId" AS id, b."startDate" AS s, b."endDate" AS e FROM "Booking" b JOIN scope ON scope."id" = b."establishmentId"
+      WHERE b."status"::text = 'CONFIRMED' AND b."endDate" > ${start}::timestamp
+      UNION ALL
+      SELECT c."establishmentId", c."startDate", c."endDate" FROM "CalendarBlock" c JOIN scope ON scope."id" = c."establishmentId"
+      WHERE c."endDate" > ${start}::timestamp
+    ),
+    taken AS (
+      SELECT DISTINCT d."id" FROM busy JOIN "DayConfig" d ON d."establishmentId" = busy.id
+        AND d."date" > busy.s - interval '1 day' AND d."date" < busy.e
+    ),
+    nights AS (
+      SELECT d."establishmentId" AS id, scope.min_nights, d."date", d."arrivalAllowed" AS arr, d."departureAllowed" AS dep,
+        CASE WHEN taken."id" IS NULL
+          THEN greatest(0, d."priceCents" - floor((d."priceCents"::numeric * coalesce(d."promoPercent", 0) + 50) / 100)::int)
+          ELSE 0 END AS net
+      FROM "DayConfig" d JOIN scope ON scope."id" = d."establishmentId" LEFT JOIN taken ON taken."id" = d."id"
+      WHERE d."date" >= ${start}::timestamp
+    ),
+    spans AS (
+      SELECT *,
+        sum(net) OVER w AS total, min(net) OVER w AS low, count(*) OVER w AS n, max("date") OVER w AS last,
+        lead("date", 7) OVER o AS out_date, lead(dep, 7) OVER o AS out_ok
+      FROM nights
+      WINDOW o AS (PARTITION BY id ORDER BY "date"), w AS (PARTITION BY id ORDER BY "date" ROWS BETWEEN CURRENT ROW AND 6 FOLLOWING)
+    )
+    SELECT id,
+      (min(total) FILTER (WHERE min_nights <= 7 AND arr AND n = 7 AND low > 0 AND last = "date" + interval '6 days'
+        AND NOT (out_date IS NOT DISTINCT FROM "date" + interval '7 days' AND out_ok IS FALSE)))::int AS week,
+      min(net)::int AS night
+    FROM spans WHERE net > 0 GROUP BY id`;
   const out = new Map<string, FromPrice | null>();
-  for (const [id, rows] of group(nights)) out.set(id, honestFromPrice(rows, busy.get(id) ?? [], mins.get(id) ?? 1));
+  for (const r of rows) out.set(r.id, r.week != null ? { amountCents: r.week, period: "WEEK" } : { amountCents: r.night, period: "NIGHT" });
   return out;
 }
 

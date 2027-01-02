@@ -1,6 +1,7 @@
 import React from "react";
 import { api, mediaUrl } from "../lib/api";
 import { L2_COMMUNES } from "../lib/communes";
+import { acknowledgingEmpty } from "./AdminAction";
 
 export type EditableEstablishment = {
   id: string;
@@ -44,6 +45,7 @@ function messageOf(e: unknown) {
   if (code === "COVER_NOT_FOUND") return "Choisissez une photo publiée de cet établissement.";
   if (code === "HAS_TENANTS") return "Retirez les locataires avant de passer cet établissement en meublé de tourisme.";
   if (code === "VALIDATION_ERROR") return "Certaines informations saisies ne sont pas valides.";
+  if (code === "LISTING_FIELDS_EMPTY" && typeof (e as { message?: unknown }).message === "string") return `${(e as { message: string }).message} Rien n’a été enregistré.`;
   if (code === "CITY_OUT_OF_SCOPE") {
     return e && typeof e === "object" && "message" in e && typeof (e as { message?: unknown }).message === "string"
       ? String((e as { message: string }).message)
@@ -148,7 +150,8 @@ export function EditEstablishmentModal({
     setBusy(true);
     setError(null);
     try {
-      await api.adminUpdateEstablishment(establishment.id, {
+      await acknowledgingEmpty((acceptEmpty) => api.adminUpdateEstablishment(establishment.id, {
+        ...(acceptEmpty ? { acceptEmpty } : {}),
         name: trimmed,
         address,
         city,
@@ -167,7 +170,7 @@ export function EditEstablishmentModal({
         depositCents: depositInput.trim() ? parseEuroToCents(depositInput) : null,
         depositReturnDays: depositReturnDays.trim() ? Number(depositReturnDays) : null,
         ...(kind === "UNFURNISHED_MONTHLY" ? { monthlyRentCents: rentCents ?? 0, monthlyChargesCents: chargesCents ?? 0 } : {})
-      });
+      }));
       onSaved();
       onClose();
     } catch (e: unknown) {

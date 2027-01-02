@@ -166,6 +166,7 @@ export function ClientBookingsPage() {
                                 value={reviewBody}
                                 onChange={(e) => setReviewBody(e.target.value)}
                                 placeholder={t("client.reviewPlaceholder")}
+                                aria-label={t("client.reviewPlaceholder")}
                               />
                               <button
                                 type="button"

@@ -131,7 +131,7 @@ describe("décisions du propriétaire", () => {
     expect(b.status).toBe(200);
     const owner = await loginCookieClient(w.owner);
     expect((await owner.post(`/api/admin/bookings/${b.body.id}/price-proposal`).send({ proposedPriceCents: 20000, message: "Voici" })).status).toBe(200);
-    const ok = await client.post(`/api/bookings/${b.body.id}/price-decision`).send({ accept: true, expected: { priceCents: 20000, startDate: "2030-06-10", endDate: "2030-06-12" } });
+    const ok = await client.post(`/api/bookings/${b.body.id}/price-decision`).send({ accept: true, expected: { depositCents: null, ancillaryTotalCents: 0, priceCents: 20000, startDate: "2030-06-10", endDate: "2030-06-12" } });
     expect(ok.status).toBe(200);
   });
 
@@ -209,7 +209,7 @@ describe("restes du rapport", () => {
     await seedVisibleEstablishment();
     const g = await guest("g1@test.local");
     const info = await httpClient().post("/api/auth/setup-password/details").send({ token: g.token });
-    expect(info.body).toEqual({ confirmProfile: true, profileName: "Tiers X", phone: "0600000000" });
+    expect(info.body).toEqual({ residenceAddress: "ailleurs", confirmProfile: true, profileName: "Tiers X", phone: "0600000000" });
     expect((await httpClient().post("/api/auth/setup-password/details").send({ token: makeSetupToken().token })).status).toBe(400);
     expect((await httpClient().post("/api/auth/setup-password").send({ token: g.token, password: TEST_PASSWORD })).status).toBe(200);
     expect(await prisma.user.findUniqueOrThrow({ where: { id: g.id } })).toMatchObject({ profileName: null, firstName: null, lastName: null, phone: null, residenceAddress: null });

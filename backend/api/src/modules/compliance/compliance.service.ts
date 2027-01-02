@@ -1,5 +1,6 @@
-import { CLEARED_UNPAID, initialSubscriptionStatus, LAST_FREE_YEAR, subscriptionYear, UNPAID_OWNER } from "../../shared/subscription.js";
+import { CLEARED_UNPAID, initialSubscriptionStatus, LAST_FREE_YEAR, restoreHidden, subscriptionYear } from "../../shared/subscription.js";
 import { DEFAULT_PAGE, type Page } from "../../shared/pagination.js";
+import { authQuotaKey } from "../../shared/accountLinks.js";
 import { prisma } from "../../infra/db.js";
 import { AppError } from "../../shared/http.js";
 import type { AppRole } from "../../shared/roles.js";
@@ -59,11 +60,11 @@ export class ComplianceService {
     return { id: updated.id, ownerReply: updated.ownerReply };
   }
 
-  async listUnverifiedListings() {
+  async listUnverifiedListings(page: Page = DEFAULT_PAGE) {
     const rows = await prisma.establishment.findMany({
       where: { identityRestoreStatus: { not: null } },
       orderBy: [{ name: "asc" }, { id: "asc" }],
-      take: 200,
+      ...page,
       select: {
         id: true,
         name: true,
@@ -135,7 +136,8 @@ export class ComplianceService {
     this.mail.notifyNotice({
       to: getEnv().ADMIN_EMAIL,
       subject: "Signalement d’un locataire",
-      text: `Un compte a été signalé. Motif : ${reason.trim()}`
+      text: `Un compte a été signalé. Motif : ${reason.trim()}`,
+      event: `user-report:${row.id}`
     });
     return { id: row.id };
   }
@@ -166,6 +168,7 @@ export class ComplianceService {
     if (!user) throw new AppError("NOT_FOUND", 404);
     await prisma.$transaction(async (tx) => {
       await tx.emailProof.deleteMany({ where: { email: user.email.trim().toLowerCase() } });
+      await tx.authMailQuota.deleteMany({ where: { key: authQuotaKey(user.email) } });
       await tx.mailOutbox.deleteMany({ where: { toEmail: user.email.trim().toLowerCase() } });
       await tx.message.updateMany({
         where: { senderId: userId },
@@ -189,7 +192,7 @@ export class ComplianceService {
               publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
               owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
             },
-            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, ...CLEARED_UNPAID }
+            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, restoreVisible: null, archivedStatus: null, ...CLEARED_UNPAID }
           });
         }
         await tx.owner.update({
@@ -228,6 +231,8 @@ export class ComplianceService {
                 publicationStatus: "HIDDEN",
                 isVisible: false,
                 identityRestoreStatus: null,
+                restoreVisible: null,
+                archivedStatus: null,
                 ...CLEARED_UNPAID
               }
             });
@@ -331,6 +336,10 @@ export class ComplianceService {
           phone: null,
           residenceAddress: null,
           passwordHash: "deleted",
+          passwordSetupTokenHash: null,
+          passwordSetupExpires: null,
+          passwordSetupSeed: null,
+          selfRegistered: false,
           isGuest: true,
           role: "CLIENT",
           blockedAt: new Date(),
@@ -376,7 +385,7 @@ export class ComplianceService {
               publicationStatus: { in: ["PUBLISHED", "PENDING_WITHDRAWAL"] },
               owners: { some: { ownerId: owner.id }, none: { ownerId: { not: owner.id }, owner: { identityVerifiedAt: { not: null } } } }
             },
-            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, ...CLEARED_UNPAID }
+            data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, restoreVisible: null, archivedStatus: null, ...CLEARED_UNPAID }
           });
         }
         await tx.owner.update({
@@ -406,7 +415,7 @@ export class ComplianceService {
           if (otherOwners.some((other) => other.owner.userId)) continue;
           await tx.establishment.update({
             where: { id: link.establishmentId },
-            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, ...CLEARED_UNPAID }
+            data: { tenantName: null, tenantEmail: null, publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, restoreVisible: null, archivedStatus: null, ...CLEARED_UNPAID }
           });
           await tx.siteSettings.updateMany({
             where: { establishmentId: link.establishmentId },
@@ -481,7 +490,8 @@ export class ComplianceService {
     this.mail.notifyNotice({
       to: getEnv().ADMIN_EMAIL,
       subject: "Signalement d’une annonce",
-      text: `L’annonce « ${lodging.name} » a été signalée. Contactez d’abord le propriétaire avant toute mesure.`
+      text: `L’annonce « ${lodging.name} » a été signalée. Contactez d’abord le propriétaire avant toute mesure.`,
+      event: `listing-report:${row.id}`
     });
     return { id: row.id };
   }
@@ -502,8 +512,9 @@ export class ComplianceService {
     if (!report.ownerContactedAt) throw new AppError("OWNER_NOT_CONTACTED", 409);
     await prisma.establishment.update({
       where: { id: report.establishmentId },
-      data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, ...CLEARED_UNPAID }
+      data: { publicationStatus: "HIDDEN", isVisible: false, identityRestoreStatus: null, restoreVisible: null, ...CLEARED_UNPAID }
     });
+    await prisma.establishment.updateMany({ where: { id: report.establishmentId, archivedAt: { not: null } }, data: { archivedStatus: "HIDDEN" } });
     return { ok: true as const };
   }
 
@@ -582,26 +593,7 @@ export class ComplianceService {
         create: { ownerId, year, ...settled },
         update: settled
       });
-      const verified = { owner: { identityVerifiedAt: { not: null } } };
-      const where = {
-        hiddenForUnpaid: true,
-        publicationStatus: "HIDDEN" as const,
-        archivedAt: null,
-        identityRestoreStatus: null,
-        owners: { some: { ownerId }, none: UNPAID_OWNER }
-      };
-      for (const restore of ["PUBLISHED", "PENDING_WITHDRAWAL"] as const) {
-        const target = { ...where, unpaidRestoreStatus: restore };
-        await tx.establishment.updateMany({
-          where: { ...target, AND: [{ owners: { some: verified } }] },
-          data: { publicationStatus: restore, isVisible: true, ...CLEARED_UNPAID }
-        });
-        // P1 : sans propriétaire vérifié, le bien attend la vérification.
-        await tx.establishment.updateMany({
-          where: { ...target, AND: [{ owners: { none: verified } }] },
-          data: { identityRestoreStatus: restore, ...CLEARED_UNPAID }
-        });
-      }
+      await restoreHidden(tx, { owners: { some: { ownerId } }, hiddenForUnpaid: true });
     });
     return { year, status, paymentEnabled: false };
   }
