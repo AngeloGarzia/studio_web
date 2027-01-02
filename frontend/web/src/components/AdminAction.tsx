@@ -4,6 +4,12 @@ import { readApiError } from "../lib/api";
 type Feedback = { kind: "ok" | "error"; text: string } | null;
 
 const MESSAGES: Record<string, string> = {
+  ICAL_URL_REFUSED: "Saisissez un lien iCal Airbnb ou Booking valide, commençant par https://.",
+  ICAL_DUPLICATE: "Ce calendrier est déjà ajouté.",
+  ICAL_TOO_MANY: "Cinq calendriers au maximum par logement.",
+  ICAL_UNAVAILABLE: "La synchronisation est réservée aux locations saisonnières actives.",
+  ICAL_SYNC_FAILED: "La synchronisation a échoué.",
+  RATE_LIMITED: "Trop de tentatives. Réessayez dans quelques minutes.",
   ALREADY_PUBLISHED: "Ce logement est déjà publié.",
   NOT_PUBLISHED: "Ce logement n’est pas publié.",
   LISTING_INCOMPLETE: "Fiche incomplète : une photo publiée, un prix et une description sont nécessaires.",

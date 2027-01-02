@@ -18,7 +18,7 @@ export async function logAccess(req: AuthedRequest, _res: Response, next: NextFu
         ip: req.ip,
         forwardedFor: getForwardedFor(req)?.slice(0, 200),
         method: req.method,
-        path: req.originalUrl.slice(0, 500),
+        path: req.originalUrl.replace(/(\/ical\/)[^/?#]+/i, (all, pre) => (/\/public\/ical\//i.test(req.originalUrl) ? `${pre}[masqué]` : all)).slice(0, 500),
         userAgent: req.headers["user-agent"]?.slice(0, 300) ?? null,
         referer: req.headers.referer?.split("?")[0]!.slice(0, 300) ?? null,
         userId: req.auth?.sub ?? null,

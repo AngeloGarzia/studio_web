@@ -1,3 +1,4 @@
+import { IcalConflicts } from "../../components/IcalPanel";
 import React from "react";
 import { LoadMore, usePages } from "../../components/LoadMore";
 import { AdminFeedback, useAdminAction } from "../../components/AdminAction";
@@ -13,6 +14,7 @@ export function AdminCompliancePanel() {
 
   const [unverified, setUnverified] = React.useState<Awaited<ReturnType<typeof api.adminUnverifiedListings>>>([]);
   const [storage, setStorage] = React.useState<Awaited<ReturnType<typeof api.adminStorageFailures>>>([]);
+  const [conflicts, setConflicts] = React.useState<Awaited<ReturnType<typeof api.adminIcalConflicts>>>([]);
   const pager = usePages();
   const { pages } = pager;
 
@@ -34,6 +36,7 @@ export function AdminCompliancePanel() {
     ]);
     setUnverified(nextUnverified);
     setStorage(nextStorage);
+    setConflicts(await api.adminIcalConflicts().catch(() => []));
   }, [pages]);
 
   React.useEffect(() => {
@@ -59,6 +62,8 @@ export function AdminCompliancePanel() {
           </ul>
         </div>
       ) : null}
+
+      <IcalConflicts conflicts={conflicts} showLodging />
 
       {storage.length > 0 ? (
         <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">

@@ -1,3 +1,4 @@
+import { IcalPanel } from "../../components/IcalPanel";
 import { LoadMore, usePages } from "../../components/LoadMore";
 import { PAGE_SIZE } from "../../lib/api";
 import React from "react";
@@ -19,6 +20,7 @@ import {
 
 function calendarError(e: unknown, fallback = "Erreur"): string {
   const parsed = readApiError(e);
+  if (parsed.code === "ICAL_BLOCK" && parsed.message) return parsed.message;
   return parsed.code || parsed.message || fallback;
 }
 import { DateField } from "../../lib/dateField";
@@ -308,8 +310,12 @@ function NoEntryIcon({ title, className }: { title: string; className: string })
 
 export function AdminCalendarPage() {
   const [canEditClient, setCanEditClient] = React.useState(false);
+  const [canSync, setCanSync] = React.useState(false);
   React.useEffect(() => {
-    api.me().then((me) => setCanEditClient(me.role === "ADMIN")).catch(() => setCanEditClient(false));
+    api.me().then((me) => {
+      setCanEditClient(me.role === "ADMIN");
+      setCanSync(me.role === "ADMIN" || me.role === "OWNER");
+    }).catch(() => setCanEditClient(false));
   }, []);
   const [wide, setWide] = React.useState<boolean>(() => (typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : false));
   const calRef = React.useRef<FullCalendar | null>(null);
@@ -1911,6 +1917,7 @@ export function AdminCalendarPage() {
         </div>
       </div>
       <LoadMore pager={pager} counts={[listed]} reload={reload} />
+      {canSync ? <IcalPanel onChanged={reload} /> : null}
 
       {proposal ? (
         <div

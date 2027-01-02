@@ -184,6 +184,8 @@ model Establishment {
   activeFor          User[]                 @relation("UserActiveEstablishment")
   settings           SiteSettings?
   bookings           Booking[]
+  icalFeeds          IcalFeed[]
+  icalExport         IcalExport?
   ancillaryFees      AncillaryFee[]
   calendarBlocks     CalendarBlock[]
   dayConfigs         DayConfig[]
@@ -428,6 +430,7 @@ model Booking {
   /** Messages de chat créés avec la demande. Supprimés avec la réservation. */
   messages Message[]
   review   Review?
+  icalConflicts IcalConflict[]
 
   @@index([userId, createdAt])
   @@index([status, respondBy])
@@ -449,6 +452,44 @@ model AncillaryFee {
   establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
 }
 
+/// Flux iCal externe. L’URL contient un secret de la plateforme et ne ressort jamais de l’API.
+model IcalFeed {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  establishmentId String
+  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  url             String
+  provider        String
+  lastSyncAt      DateTime?
+  lastAttemptAt   DateTime?
+  lastError       String?
+  blocks          CalendarBlock[]
+  conflicts       IcalConflict[]
+
+  @@unique([establishmentId, url])
+  @@index([lastAttemptAt])
+}
+
+model IcalExport {
+  establishmentId String   @id
+  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  tokenHash       String   @unique
+  createdAt       DateTime @default(now())
+}
+
+model IcalConflict {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  feedId    String
+  feed      IcalFeed @relation(fields: [feedId], references: [id], onDelete: Cascade)
+  bookingId String
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  startDate DateTime
+  endDate   DateTime
+
+  @@unique([feedId, bookingId])
+}
+
 model CalendarBlock {
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
@@ -457,9 +498,14 @@ model CalendarBlock {
   startDate DateTime
   endDate   DateTime
   reason    String?
+  icalFeedId String?
+  icalFeed  IcalFeed? @relation(fields: [icalFeedId], references: [id], onDelete: Cascade)
+  icalUid   String?
 
   establishmentId String
   establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+
+  @@unique([icalFeedId, icalUid])
 }
 
 model DayConfig {

@@ -94,7 +94,9 @@ export function establishmentContext(req: AuthedRequest, _res: Response, next: N
     path.startsWith("/admin/deletion-requests") ||
     path.startsWith("/admin/users/") ||
     path === "/admin/subscription" ||
-    path === "/admin/mail-failures"
+    path === "/admin/mail-failures" ||
+    path === "/admin/ical-conflicts" ||
+    path.startsWith("/public/ical/")
   ) {
     return next();
   }

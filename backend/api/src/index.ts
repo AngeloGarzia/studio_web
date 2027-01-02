@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { startIcalSync } from "./modules/ical/ical.service.js";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { getEnv } from "./config/env.js";
@@ -31,6 +32,7 @@ const jobsMail = new MailService(createMailSender(), new PrismaSettingsRepositor
 // Aucun bien sans propriétaire vérifié n’est servi, même juste après le démarrage.
 await enforceVerifiedOwners(jobsMail);
 startComplianceJobs(jobsMail);
+startIcalSync(jobsMail);
 httpServer.listen(env.PORT, () => {
   console.log(`API running on http://localhost:${env.PORT}`);
 });

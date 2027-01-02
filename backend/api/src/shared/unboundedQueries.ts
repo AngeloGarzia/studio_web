@@ -15,6 +15,7 @@ export const UNBOUNDED_QUERIES: Record<string, { count: number; why: string }> =
   "modules/compliance/complianceJobs.ts": { count: 3, why: "Jobs de conformité : chaque demande en attente, logement publié et abonnement dû de l’année doit être traité." },
   "modules/establishment/establishment.repository.ts": { count: 14, why: "Catalogue et sitemap limités aux 12 communes L2, triés en JavaScript ; sélecteurs de logements et de propriétaires ; disponibilités, liens de propriété et contrôles P1 qui doivent être complets." },
   "modules/establishment/establishment.service.ts": { count: 2, why: "Abonnements d’une page de propriétaires et fichiers à supprimer avec un logement." },
+  "modules/ical/ical.service.ts": { count: 3, why: "Réservations à venir, blocs et conflits d’un seul logement ou flux : tronquer manquerait un conflit." },
   "modules/portfolio/portfolio.repository.ts": { count: 5, why: "Médias d’un seul logement et maintenance de stockage réservée à l’admin." },
   "modules/pricing/pricing.repository.ts": { count: 2, why: "Tarifs et promotions d’un logement sur le séjour demandé : tronquer fausserait le prix." },
   "modules/stayPromo/stayPromo.repository.ts": { count: 3, why: "Promotions d’un seul logement, nécessaires au calcul et au contrôle des chevauchements." },

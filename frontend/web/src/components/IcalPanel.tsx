@@ -1,0 +1,124 @@
+import React from "react";
+import { api, apiUrl, type IcalConflict, type IcalOverview } from "../lib/api";
+import { stayDay } from "../lib/money";
+import { AdminFeedback, useAdminAction } from "./AdminAction";
+
+const ERRORS: Record<string, string> = {
+  ICAL_TIMEOUT: "la plateforme n’a pas répondu à temps.",
+  ICAL_TOO_LARGE: "le calendrier est trop volumineux.",
+  ICAL_INVALID: "le contenu reçu n’est pas un calendrier iCal valide.",
+  ICAL_HTTP: "la plateforme a refusé l’accès. Vérifiez le lien.",
+  ICAL_FORBIDDEN_ADDRESS: "l’adresse du serveur est refusée.",
+  ICAL_UNREACHABLE: "la plateforme est injoignable."
+};
+const when = (iso: string) => new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+const span = (a: string, b: string) => `du ${stayDay(a, "fr")} au ${stayDay(b, "fr")}`;
+
+export function IcalConflicts({ conflicts, showLodging = false }: { conflicts: IcalConflict[]; showLodging?: boolean }) {
+  if (!conflicts.length) return null;
+  return (
+    <div role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+      <h3 className="font-bold">Conflits de calendrier</h3>
+      <ul className="mt-1 space-y-1">
+        {conflicts.map((c) => (
+          <li key={c.id}>
+            {showLodging ? `${c.lodgingName} · ` : ""}Réservation confirmée {span(c.bookingStart, c.bookingEnd)}, chevauchée par {c.provider} {span(c.startDate, c.endDate)}.
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1">Aucune réservation n’a été annulée. Vérifiez les deux calendriers.</p>
+    </div>
+  );
+}
+
+export function IcalPanel({ onChanged }: { onChanged?: () => Promise<unknown> }) {
+  const [data, setData] = React.useState<IcalOverview | null>(null);
+  const [url, setUrl] = React.useState("");
+  const [exportUrl, setExportUrl] = React.useState("");
+  const [loadFailed, setLoadFailed] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    const next = await api.adminIcal();
+    setData(Array.isArray(next?.feeds) ? next : null);
+    setLoadFailed(false);
+  }, []);
+  React.useEffect(() => {
+    void load().catch(() => setLoadFailed(true));
+  }, [load]);
+  const action = useAdminAction(async () => {
+    await load();
+    await onChanged?.();
+  });
+
+  return (
+    <section className="sdg-card mt-6 p-4 md:p-5">
+      <h2 className="text-sm font-extrabold tracking-tight text-slate-900">Synchronisation Airbnb et Booking (iCal)</h2>
+      {loadFailed ? <p role="alert" className="mt-2 text-sm text-rose-700">La synchronisation n’a pas pu être chargée.</p> : null}
+      <AdminFeedback feedback={action.feedback} />
+      <IcalConflicts conflicts={data?.conflicts ?? []} />
+
+      <h3 className="mt-3 text-sm font-bold text-slate-800">Importer des dates occupées</h3>
+      <p className="mt-1 text-sm text-slate-600">Collez le lien d’export iCal fourni par Airbnb ou Booking. Il est relu environ toutes les heures.</p>
+      <form
+        className="mt-2 flex flex-wrap gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void action.run(async () => {
+            await api.adminAddIcalFeed(url.trim());
+            setUrl("");
+          }, "Calendrier ajouté.");
+        }}
+      >
+        <input className="sdg-input min-w-0 flex-1" type="url" required aria-label="Lien iCal Airbnb ou Booking" placeholder="https://www.airbnb.fr/calendar/ical/…" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <button className="sdg-btn-primary" type="submit" disabled={action.busy || !url.trim()}>Ajouter</button>
+      </form>
+      <ul className="mt-3 space-y-2">
+        {(data?.feeds ?? []).map((f) => (
+          <li key={f.id} className="rounded-xl border border-slate-200 p-3 text-sm">
+            <p className="font-semibold">{f.provider} · {f.blocks} période{f.blocks > 1 ? "s" : ""} bloquée{f.blocks > 1 ? "s" : ""}</p>
+            <p className="text-slate-600">{f.lastSyncAt ? `Dernière synchronisation : ${when(f.lastSyncAt)}` : "Aucune synchronisation réussie."}</p>
+            {f.lastError ? (
+              <p role="alert" className="mt-1 font-semibold text-rose-700">
+                Échec de la synchronisation{f.lastAttemptAt ? ` du ${when(f.lastAttemptAt)}` : ""} : {ERRORS[f.lastError] ?? "erreur inconnue."} Les dates déjà importées restent bloquées.
+              </p>
+            ) : null}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
+                const r = await api.adminSyncIcalFeed(f.id);
+                if (r.lastError) {
+                  await load();
+                  throw { error: "ICAL_SYNC_FAILED" };
+                }
+              }, "Calendrier synchronisé.")}>Synchroniser maintenant</button>
+              <button type="button" className="sdg-btn-danger" disabled={action.busy} onClick={() => void action.run(() => api.adminRemoveIcalFeed(f.id), "Calendrier supprimé.", "Supprimer ce calendrier ? Les dates qu’il bloque seront libérées.")}>Supprimer</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <h3 className="mt-4 text-sm font-bold text-slate-800">Exporter vos réservations confirmées</h3>
+      <p className="mt-1 text-sm text-slate-600">Ce lien ne contient que les dates, sans aucune information sur vos locataires.</p>
+      {data?.exportCreatedAt ? <p className="mt-1 text-sm text-slate-700">Lien actif depuis le {when(data.exportCreatedAt)}.</p> : null}
+      {exportUrl ? (
+        <div className="mt-2">
+          <input className="sdg-input" readOnly aria-label="Lien d’export iCal" value={exportUrl} onFocus={(e) => e.target.select()} />
+          <p className="mt-1 text-xs text-slate-600">Copiez ce lien maintenant : il ne sera plus affiché.</p>
+        </div>
+      ) : null}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" className="sdg-btn-soft" disabled={action.busy} onClick={() => void action.run(async () => {
+          const { path } = await api.adminCreateIcalExport();
+          setExportUrl(new URL(apiUrl(path), window.location.origin).toString());
+        }, "Lien d’export créé.", data?.exportCreatedAt ? "Remplacer le lien ? L’ancien cessera de fonctionner." : undefined)}>
+          {data?.exportCreatedAt ? "Créer un nouveau lien" : "Créer un lien d’export"}
+        </button>
+        {data?.exportCreatedAt ? (
+          <button type="button" className="sdg-btn-danger" disabled={action.busy} onClick={() => void action.run(async () => {
+            await api.adminRevokeIcalExport();
+            setExportUrl("");
+          }, "Lien révoqué.", "Révoquer ce lien ? Les plateformes ne recevront plus vos dates.")}>Révoquer le lien</button>
+        ) : null}
+      </div>
+    </section>
+  );
+}

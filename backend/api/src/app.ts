@@ -67,6 +67,7 @@ export function createApp(routers: AppRouters) {
   api.use(routers.portfolio);
   api.use(routers.chat);
   api.use(routers.compliance);
+  api.use(routers.ical);
 
   app.use("/api", api);
   app.use(errorHandler);

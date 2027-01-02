@@ -413,7 +413,18 @@ async function requestDirectory(pages = 1): Promise<DirectoryPayload> {
   return all;
 }
 
+export type IcalFeed = { id: string; provider: string; lastSyncAt: string | null; lastAttemptAt: string | null; lastError: string | null; blocks: number };
+export type IcalConflict = { id: string; provider: string; lodgingName: string; startDate: string; endDate: string; bookingStart: string; bookingEnd: string };
+export type IcalOverview = { feeds: IcalFeed[]; exportCreatedAt: string | null; conflicts: IcalConflict[] };
+
 export const api = {
+  adminIcal: () => request<IcalOverview>("/admin/ical"),
+  adminAddIcalFeed: (url: string) => request<IcalFeed>("/admin/ical/feeds", { method: "POST", body: JSON.stringify({ url }) }),
+  adminSyncIcalFeed: (id: string) => request<IcalFeed>(`/admin/ical/feeds/${id}/sync`, { method: "POST" }),
+  adminRemoveIcalFeed: (id: string) => request<{ ok: true }>(`/admin/ical/feeds/${id}`, { method: "DELETE" }),
+  adminCreateIcalExport: () => request<{ path: string }>("/admin/ical/export", { method: "POST" }),
+  adminRevokeIcalExport: () => request<{ ok: true }>("/admin/ical/export", { method: "DELETE" }),
+  adminIcalConflicts: () => request<IcalConflict[]>("/admin/ical-conflicts"),
   adminStorageFailures: () => request<Array<{ id: string; key: string; lastError: string; createdAt: string }>>("/admin/storage-failures"),
   adminUnverifiedListings: () =>
     request<Array<{ id: string; name: string; owners: Array<{ id: string; firstName: string; lastName: string; email: string | null; phone: string | null }> }>>("/admin/unverified-listings"),

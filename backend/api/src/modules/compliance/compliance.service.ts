@@ -217,6 +217,8 @@ export class ComplianceService {
           });
           const hasActiveCoOwner = otherOwners.some((other) => other.owner.userId);
           if (!hasActiveCoOwner) {
+            await tx.icalFeed.deleteMany({ where: { establishmentId: link.establishmentId } });
+            await tx.icalExport.deleteMany({ where: { establishmentId: link.establishmentId } });
             await tx.establishment.update({
               where: { id: link.establishmentId },
               data: {

@@ -1,3 +1,5 @@
+import { IcalService } from "./modules/ical/ical.service.js";
+import { createIcalRouter } from "./modules/ical/ical.routes.js";
 import type { Server as SocketServer } from "socket.io";
 import type { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
@@ -82,6 +84,7 @@ export type AppRouters = {
   accessLog: Router;
   establishment: Router;
   compliance: Router;
+  ical: Router;
 };
 
 export function createCompositionRoot(io: SocketServer): {
@@ -138,7 +141,8 @@ export function createCompositionRoot(io: SocketServer): {
     establishment: createEstablishmentRouter(
       new EstablishmentController(new EstablishmentService(new PrismaEstablishmentRepository(db), mailService, socketAccess, storage))
     ),
-    compliance: createComplianceRouter(complianceService)
+    compliance: createComplianceRouter(complianceService),
+    ical: createIcalRouter(new IcalService(mailService))
   };
 
   return { routers, prisma: db };
